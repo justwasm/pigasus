@@ -15,6 +15,7 @@ func DefaultCatalog() *Catalog {
 	RegisterAdvancedStepsStories(c)
 	RegisterStatusStories(c)
 	RegisterStatusExtendedStories(c)
+	RegisterTranscriptStories(c)
 	RegisterAtomicStories(c)
 	RegisterHerdrStories(c)
 	return c

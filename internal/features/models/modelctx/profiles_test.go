@@ -1,16 +1,17 @@
 // profiles_test.go — the cascade catalogue against the binary's own
 // document.
 //
-// 【一手】 agy 1.4.8 embeds model_profiles.json (file offset 0x9ab160a,
-// 57 984 bytes). The document is committed verbatim at
-// testdata/model_profiles_1.4.8.json, and these tests re-derive every
-// number the clone uses from it — so a table edit that drifts from the
-// binary fails here, and a *binary* that drifts from the document fails
-// the same way.
+// 【一手】 agy 1.5.19 embeds a JSON document — model_profiles.json — that
+// carries 13 profile families, 56 aliases and one variant payload. The
+// document is committed verbatim at testdata/model_profiles_1.5.19.json,
+// and these tests re-derive every number the clone uses from it — so a
+// table edit that drifts from the binary fails here, and a *binary* that
+// drifts from the document fails the same way.
 //
-// The 1.4.7 document stays on disk as the previous release's evidence;
-// TestProfilesDeltaFromThePreviousRelease pins what moved between the
-// two documents.
+// The 1.5.4, 1.5.3, 1.4.8 and 1.4.7 documents stay on disk as earlier
+// evidence; TestProfilesDeltaFromThe153Document pins what moved between
+// the 1.5.3 baseline and this one, and TestProfilesDeltaFromThePreviousRelease
+// keeps the older 1.4.7 → 1.4.8 record intact.
 
 package modelctx
 
@@ -40,16 +41,23 @@ type document struct {
 }
 
 // loadDocument reads the committed copy of the binary's embedded
-// document.
+// document — the current baseline, agy 1.5.19's.
 func loadDocument(t *testing.T) document {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "model_profiles_1.4.8.json"))
+	return loadDocumentAt(t, "model_profiles_1.5.19.json")
+}
+
+// loadDocumentAt reads one of the committed documents by name, so a test
+// that pins an older release's delta does not have to parse JSON itself.
+func loadDocumentAt(t *testing.T, name string) document {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
-		t.Fatalf("read the embedded document: %v", err)
+		t.Fatalf("read %s: %v", name, err)
 	}
 	var d document
 	if err := json.Unmarshal(raw, &d); err != nil {
-		t.Fatalf("parse the embedded document: %v", err)
+		t.Fatalf("parse %s: %v", name, err)
 	}
 	return d
 }
@@ -265,8 +273,51 @@ func TestProfilesMatchTheEmbeddedDocument(t *testing.T) {
 			compareProfiles(t, name+"/"+variant, want, got)
 		}
 	}
-	if len(profiles) != len(d.ModelProfiles) {
-		t.Errorf("the clone has %d profiles, the document has %d", len(profiles), len(d.ModelProfiles))
+	// The table must cover exactly the families that ship a checkpointer
+	// payload — no more, no fewer. A family the document carries without
+	// one (MODEL_PLACEHOLDER_M578 at 1.5.19) has no entry on purpose:
+	// the reference falls back to a derived default config for it.
+	withPayload := 0
+	for name, entries := range d.ModelProfiles {
+		if _, ok := entries["CASCADE_USE_EXPERIMENT_CHECKPOINTER"]; ok {
+			withPayload++
+		} else if _, ok := profiles[name]; ok {
+			t.Errorf("the clone has a profile %q, the document ships none for it", name)
+		}
+	}
+	if len(profiles) != withPayload {
+		t.Errorf("the clone has %d profiles, the document ships %d checkpointer payloads", len(profiles), withPayload)
+	}
+}
+
+// TestEveryAliasResolvesToAProfile pins the whole lookup chain: every one
+// of the document's 56 aliases must land on a family the table carries, so
+// no catalogue id is silently profile-less by accident.
+//
+// MODEL_PLACEHOLDER_M578 is the one alias whose family ships no payload;
+// it is the only id this test allows to miss, and it must miss for that
+// documented reason rather than because of a typo in the table.
+func TestEveryAliasResolvesToAProfile(t *testing.T) {
+	d := loadDocument(t)
+	const noPayload = "MODEL_PLACEHOLDER_M578"
+
+	missing := 0
+	for enum, family := range d.Models {
+		if _, ok := profileAliases[enum]; !ok {
+			t.Errorf("the document aliases %q but the clone does not", enum)
+			continue
+		}
+		if _, ok := profiles[family]; ok {
+			continue
+		}
+		if family == noPayload {
+			missing++
+			continue
+		}
+		t.Errorf("alias %q folds onto %q, which has no profile", enum, family)
+	}
+	if missing != 1 {
+		t.Errorf("%d aliases folded onto a payload-less family, want exactly 1 (%s)", missing, noPayload)
 	}
 }
 
@@ -460,7 +511,9 @@ func TestProfilesDeltaFromThePreviousRelease(t *testing.T) {
 	if err := json.Unmarshal(raw, &previous); err != nil {
 		t.Fatalf("parse the 1.4.7 document: %v", err)
 	}
-	current := loadDocument(t)
+	// This is the historical 1.4.7 → 1.4.8 record, so "current" is pinned
+	// to the 1.4.8 document rather than to the baseline loadDocument picks.
+	current := loadDocumentAt(t, "model_profiles_1.4.8.json")
 
 	// The alias map grew by three model ids, all of them folding onto
 	// the M408 profile.

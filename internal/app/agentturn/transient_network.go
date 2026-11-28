@@ -35,6 +35,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+
+	"github.com/justwasm/pigasus/internal/core/apierror"
 )
 
 // transientNetworkSubstrings is the verbatim phrase list AGY's
@@ -55,6 +57,19 @@ var transientNetworkSubstrings = []string{
 	"http2: client connection lost",
 	"http2: stream closed",
 	"http2: client disconnected",
+	"http2: client conn is closed",
+	"http2: client conn not usable",
+	// An HTTP/2 RST_STREAM. The typed form is matched by
+	// apierror.HTTP2StreamReset below; these phrases cover the text-only
+	// shapes — a proxy that re-words the frame, or a peer that speaks
+	// HTTP/2 over a non-Go hop — and the connection-level errors whose type
+	// net/http does not export (its http2.ConnectionError is a bare ErrCode
+	// with no As method).
+	"stream error: stream id",
+	"connection error: ",
+	"received from peer",
+	"http2: server sent goaway",
+	"graceful shutdown goaway",
 	"connection reset by peer",
 	"connection refused",
 	"connection timed out",
@@ -110,6 +125,18 @@ func IsTransientNetworkErr(err error) bool {
 	// auto-continue would burn quota on a session the user no
 	// longer wants.
 	if errors.Is(err, context.Canceled) || err == context.DeadlineExceeded {
+		return false
+	}
+	// A typed HTTP/2 RST_STREAM is decided by its code, not by its wording:
+	// the phrase table below cannot tell INTERNAL_ERROR (a peer-side fault a
+	// fresh request survives) from PROTOCOL_ERROR (a request we built wrong
+	// and a retry would reproduce). Without this branch a single
+	// `stream error: stream ID 81; INTERNAL_ERROR` fell through to the
+	// three-attempt ceiling instead of the network budget.
+	switch apierror.HTTP2StreamReset(err) {
+	case apierror.StreamResetRetryable:
+		return true
+	case apierror.StreamResetTerminal:
 		return false
 	}
 	// Walk the error chain so a wrapped *net.OpError surfaces its

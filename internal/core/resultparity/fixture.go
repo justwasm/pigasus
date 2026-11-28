@@ -10,10 +10,15 @@
 // reached the model for months that way, and was found by grep rather than by
 // a test.
 //
-// Load parses the capture into sections; replay_test.go replays every section
-// it can and records an explicit, reasoned skip for the rest. A section that is
-// neither replayed nor skipped fails TestCaptureIsFullyAccountedFor, so the
-// fixture cannot quietly stop being read.
+// Load parses the capture into sections. The replay lives one tier up, in
+// internal/app/resultparity/replay_test.go: it needs the executors this
+// package must not import. That test replays every section it can and records
+// an explicit, reasoned skip for the rest; a section that is neither replayed
+// nor skipped fails TestCaptureIsFullyAccountedFor, so the fixture cannot
+// quietly stop being read.
+//
+// The split is why this package has no test files of its own: the parsing here
+// is exercised through the replay, which is the only consumer.
 package resultparity
 
 import (

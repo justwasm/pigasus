@@ -168,8 +168,10 @@ func anthropicMockHandler(t *testing.T) http.Handler {
 			}{{Type: "text", Text: "hello-ant"}},
 			StopReason: "end_turn",
 			Usage: struct {
-				InputTokens  int `json:"input_tokens"`
-				OutputTokens int `json:"output_tokens"`
+				InputTokens              int `json:"input_tokens"`
+				OutputTokens             int `json:"output_tokens"`
+				CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+				CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 			}{InputTokens: 4, OutputTokens: 2},
 		})
 	})

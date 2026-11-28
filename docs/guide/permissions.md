@@ -195,7 +195,7 @@ Two things that look like they say otherwise and do not:
   available and `""` when it is not). It does not remove `default` from the
   cycle or from `/config`.
 - **`permissions.CycleHint`** — `Press shift+tab to cycle modes (default,
-  accept-edits, plan).` is verbatim in agy 1.5.18 and still omits `auto`,
+  accept-edits, plan).` is verbatim in agy 1.5.18 and 1.5.19 (re-checked against 1.5.19's string table) and still omits `auto`,
   which landed in 1.3.5. It is a stale recovered string, kept for the record;
   nothing renders it, and it is not the cycle's definition.
 

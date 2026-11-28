@@ -300,6 +300,9 @@ func (p *Panel) HandleKey(key tea.Key) (bool, tea.Cmd) {
 // it would swallow "j", "k", "h", "l", "g" and "q" as navigation, and
 // those are ordinary characters in a field.)
 func (p *Panel) handleFormKey(key tea.Key) (bool, tea.Cmd) {
+	if p == nil {
+		return false, nil
+	}
 	// Cmd+V / Ctrl+V / ModSuper+V / ModMeta+V paste from clipboard
 	if (key.Code == 'v' || key.Code == 'V') && (key.Mod.Contains(tea.ModCtrl) || key.Mod.Contains(tea.ModSuper) || key.Mod.Contains(tea.ModMeta)) {
 		if p.form.Field().Kind != FieldChoice {

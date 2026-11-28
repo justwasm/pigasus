@@ -118,8 +118,8 @@ case "$MODE" in
     echo "==> Running architecture layering guard..."
     go test ./internal/core/architecture/...
 
-    echo "==> Running alignment suites (tuialign & wirealign)..."
-    go test ./devutils/tuialign/... ./devutils/wirealign/...
+    echo "==> Running alignment suites (tuialign, wirealign, nilguard)..."
+    go test ./devutils/tuialign/... ./devutils/wirealign/... ./devutils/nilguard/...
 
     echo "==> Running cmd & public package suite..."
     go test -count=1 -timeout 10m \

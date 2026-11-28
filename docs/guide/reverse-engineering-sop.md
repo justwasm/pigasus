@@ -80,7 +80,7 @@ make check-reproducibility
 ```
 
 该测试将：
-1. **`agy` 校验**：在独立沙箱临时目录中重新解构 `agy`，比对文件与 `out/extracted-1.5.18` 的 SHA-256，断言 0 差异；
+1. **`agy` 校验**：在独立沙箱临时目录中重新解构 `agy`，比对文件与 `out/extracted-1.5.19` 的 SHA-256，断言 0 差异；
 2. **`language_server` 校验**：在临时沙箱中重新解包，验证 `seeds`、`embed-fs`、`protos`、`ide-js` 与 `out/ide-language-server-2.34.0` 完全一致；
 3. **`localharness` 校验**：进行两次独立解包并比对 Run A 与 Run B，同时与 `out/localharness-0.1.24` 黄金基线逐字节比对，断言 8 个 `.proto` 文件与函数符号表完全重现。
 
@@ -115,10 +115,10 @@ make drift-check
 
 ## 7. 上游 Changelog 获取与逐条功能对齐 SOP
 
-`agy` 二进制内置的 `agy changelog` 始终**滞后一个版本**（例如 `1.5.18` 二进制打印的 feed 最高只包含 `1.5.17:` 节），而当前版本自身的完整发布说明发布在官方 GitHub 仓库的 `CHANGELOG.md` 中。因此每次版本对齐必须同时维护两份 Changelog 契约：
+`agy changelog` **不是内嵌常量**：它从官方 GitHub 仓库抓取 `CHANGELOG.md`，缓存到 `~/.gemini/antigravity-cli/cache/CHANGELOG.md`，再按自己的格式重渲染。**输出取决于缓存状态**（2026-11-28 于 1.5.19 实测）：缓存已热时打印完整 feed，含二进制自身的 `1.5.19:` 节（277,620 B / 1,430 行）；全新 `$HOME` 冷抓取时会丢掉最新一节，停在 `1.5.18:`（275,201 B / 1,416 行）。把热缓存文件拷进 throwaway `$HOME` 可逐字节复现热态输出，故差异来自缓存而非网络。因此抓取基线必须**预热缓存**，否则会误把冷态路径当成「恒定滞后一版」的规则（本仓库早前正是如此记录，已在 `docs/guide/reference-drift.md` 更正）。当前版本自身的完整发布说明另行发布在官方 GitHub 仓库的 `CHANGELOG.md` 中，故每次版本对齐必须同时维护两份 Changelog 契约：
 
 1. **二进制内置 Feed（`internal/cli/testdata/changelog_reference.txt`）**：
-   - 运行新版本 `agy changelog > internal/cli/testdata/changelog_reference.txt`；
+   - 预热缓存后运行 `agy changelog > internal/cli/testdata/changelog_reference.txt`（缓存未预热会少掉最新一节）；
    - 同步更新 `internal/cli/changelog_data_test.go` 中的 5 个校验常量（字节数、行数、节数、bullet 数、SHA-256）及 `internal/infra/referencedrift/reference.lock.json`。
 2. **官方发布说明（`internal/cli/testdata/changelog_upstream_<version>.md`）**：
    - 运行 `make fetch-changelog`（或 `python3 scripts/re/fetch_changelog.py --version <version>`），从 `https://raw.githubusercontent.com/google-antigravity/antigravity-cli/main/CHANGELOG.md` 抽取目标版本小节；

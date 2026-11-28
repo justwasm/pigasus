@@ -1,3 +1,26 @@
+1.5.19:
+· Added `agy conversations list` to show saved conversations and their disk usage, and `agy conversations clean` (with `--dry-run`, `--older-than`, `--keep-recent`, `--min-size`, or explicit conversation IDs) to delete old or oversized conversations together with their subagents.
+· Added transcript mode: press `Esc` twice on an empty prompt in full-screen mode to browse the conversation, search it with `/`, and jump between your prompts with `[` and `]`.
+· Added a quick way to rewind the conversation: in transcript mode, press `r` to go back to a prompt and load it into the input box to edit and resend, leaving your files untouched. In inline mode, pressing `Esc` twice on an empty prompt opens the same chat-only rewind picker.
+· Improved `/rename` so it works before you send your first message: it creates an empty conversation and names it instead of failing with "no active conversation".
+· Improved conversation search for Gemini API key sessions: the `/resume` picker and `@conversation:` completions now match the text of past conversations, not just their titles.
+· Improved the default auto-compaction behavior for Gemini API key sessions.
+· Improved sessions that go quiet while background tasks or subagents are still running, so they now resume on their own instead of stalling indefinitely.
+· Improved how the CLI explains that Auto mode can't run because the terminal sandbox is unavailable: `Agent Mode` in `/config` now shows a warning with the reason (for example, an AppArmor restriction on unprivileged user namespaces), and `-p --mode auto` includes that reason in its fallback warning.
+· Improved responsiveness in long conversations when you background a shell command with `Ctrl+B` or a shell or slash command finishes: the CLI now redraws only that command's output instead of the whole transcript.
+· Improved the `↓ N lines` scroll indicator in full-screen mode: clicking it now jumps straight back to the bottom of the conversation.
+· Fixed saved "Always allow" permission rules that an admin policy had removed coming back mid-turn and auto-approving actions the admin settings should have blocked or required approval for.
+· Fixed `agy acp` leaving the output of successful MCP tool calls and file reads out of tool call updates, both live and when a session is reloaded, and stopped timestamp headers from leaking into MCP tool output shown in the terminal.
+
+1.5.18:
+· Fixed the agent attaching truncated or corrupt images to the conversation when viewing files; it now rejects them with an error, so a half-written image no longer makes later model requests fail and retry.
+· Fixed plugins not loading on Windows when your workspace is on a different drive than your Antigravity configuration directory.
+· Fixed file permission rules and approval prompts not applying to files the agent reads or edits through `file:///` URIs; those paths now resolve to the real file before permissions are checked.
+· Fixed copying from code blocks and from raw Markdown or code file views in the Remote Control browser view dropping blank lines, so pasted text keeps its original spacing.
+· Fixed LaTeX equations in subagent replies showing as raw TeX in the Remote Control browser view; they now render as formatted math like the rest of the conversation.
+· Fixed shell variables in chat text in the Remote Control browser view, such as `cp $src_dir/$name .` or `http://$host:$port/api`, being rendered as LaTeX math; they now show as plain text and links keep their correct addresses.
+· Fixed the model quota section of the Remote Control browser view's settings spinning forever when quota fails to load; it now shows an empty state or the last known quota, and `Refresh` works again.
+
 1.5.17:
 · Added mouse cursor placement and text selection inside the prompt box in the `full screen (altscreen)` rendering mode: click to move the cursor, or drag and double-click (and double-click-drag by word) to highlight text for typing or paste replacement, `Backspace`/`Delete`, `Ctrl+C` copy, and `Ctrl+X` cut without overwriting your clipboard on release. When Vim mode is on, mouse selections outside Insert mode enter characterwise Visual mode so Vim operators and motions act on the selection, and Normal-mode clicks past the end of a line land on the last character.
 · Improved background shell command tracking by letting `run_command` set a `NotificationTimeoutSeconds` wakeup, so the CLI automatically notifies the agent when a long-running command is still running instead of spending extra turns on separate polling timers.

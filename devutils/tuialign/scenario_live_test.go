@@ -63,15 +63,35 @@ var assertActions = map[string]bool{
 //
 // This is the whole point of running the scenarios: a `【一手】` note is
 // true of the version it was written against, and nothing in the repo
-// noticed when 1.5.14 became 1.5.18. A scenario here still runs — it is
+// noticed when 1.5.14 became 1.5.18 — or again when 1.5.18 became 1.5.19.
+// A scenario here still runs — it is
 // reported as a skip with the reason — so the day somebody re-pins the
 // reference, removing the entry is all it takes to re-arm the test.
 var referenceDrift = map[string]string{
-	// 42 asserts /swarm appears in *both* panes. It does on pigasus, but
-	// agy 1.5.18 no longer offers /swarm (it was a 1.5.14 feature), so the
-	// shared EXPECT_TEXT times out. Verified: the scenario passes with
-	// `TARGET pigasus` and fails on `TARGET both`.
-	"42_swarm_command_and_board.align": "agy 1.5.18 no longer ships /swarm (a 1.5.14 feature); the scenario passes against pigasus alone",
+	// 42 asserts /swarm appears in *both* panes. It does on pigasus, but the
+	// reference does not register /swarm as a picker command on this install,
+	// so the shared EXPECT_TEXT times out on the reference pane. Verified: the
+	// scenario passes with `TARGET pigasus` and fails on `TARGET both`.
+	//
+	// Re-measured on 1.5.19 rather than inherited, because the previous
+	// wording ("1.5.18 no longer offers /swarm (a 1.5.14 feature)") was wrong
+	// twice over: the changelog added swarms as a preview in 1.5.5, not 1.5.14,
+	// and the feature was never removed. What is actually true, measured:
+	//
+	//   - `TYPE "/swarm"` in a 100×45 reference pane shows "No matches"; the
+	//     full picker enumeration contains no /swarm row.
+	//   - `TYPE "/swarm board"` + ENTER goes out as an ordinary model turn —
+	//     the mock answered it — so the text is not dispatched as a command.
+	//   - `agy plugin list` omits swarm, though the payload ships at
+	//     ~/.gemini/antigravity-cli/builtin/plugins/swarm/ (plugin.json plus the
+	//     swarm_board sidecar).
+	//   - The binary still carries the swarm skill frontmatter and
+	//     "No swarm in this conversation. Start one with /swarm <task>."
+	//
+	// So this is a *registration* difference on this install, not a removal
+	// from the reference. If a future build registers the command the scenario
+	// starts passing and this entry has to go — which the runner enforces.
+	"42_swarm_command_and_board.align": "the reference's picker does not register /swarm on this install (36-command enumeration, /swarm → \"No matches\"; `agy plugin list` omits the builtin swarm plugin although builtin/plugins/swarm/ ships); the scenario passes against pigasus alone",
 }
 
 // TestScenariosPass executes every scenario that asserts something.

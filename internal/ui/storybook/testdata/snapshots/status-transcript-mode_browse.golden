@@ -1,0 +1,51 @@
+=== 2D SCREEN BUFFER [80x24] ===
+--- TEXT MATRIX ---
+00: |  transcript  ↑/↓ scroll · [ ] prev/next prompt · r rewind · / search · g/G top/|
+01: |bottom · esc close                                                              |
+02: |                                                                                |
+03: |                                                                                |
+04: |                                                                                |
+05: |                                                                                |
+06: |                                                                                |
+07: |                                                                                |
+08: |                                                                                |
+09: |                                                                                |
+10: |                                                                                |
+11: |                                                                                |
+12: |                                                                                |
+13: |                                                                                |
+14: |                                                                                |
+15: |                                                                                |
+16: |                                                                                |
+17: |                                                                                |
+18: |                                                                                |
+19: |                                                                                |
+20: |                                                                                |
+21: |                                                                                |
+22: |                                                                                |
+23: |                                                                                |
+--- ATTRIBUTE MATRIX ---
+00: [2:12] fg=#e8710a,bold | [14:17] fg=#4285f4,bold | [17:27] fg=#5f6368 | [27:30] fg=#4285f4,bold | [30:50] fg=#5f6368 | [50:51] fg=#4285f4,bold | [51:61] fg=#5f6368 | [61:62] fg=#4285f4,bold | [62:72] fg=#5f6368 | [72:75] fg=#4285f4,bold | [75:80] fg=#5f6368
+01: [0:9] fg=#5f6368 | [9:12] fg=#4285f4,bold | [12:18] fg=#5f6368
+02: (plain)
+03: (plain)
+04: (plain)
+05: (plain)
+06: (plain)
+07: (plain)
+08: (plain)
+09: (plain)
+10: (plain)
+11: (plain)
+12: (plain)
+13: (plain)
+14: (plain)
+15: (plain)
+16: (plain)
+17: (plain)
+18: (plain)
+19: (plain)
+20: (plain)
+21: (plain)
+22: (plain)
+23: (plain)

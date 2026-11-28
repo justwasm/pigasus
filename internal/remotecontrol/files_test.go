@@ -112,13 +112,6 @@ func dispatchFile(t *testing.T, d *Dispatcher, method string, params any) (map[s
 // coerces it to a float64. Tests should use this helper
 // rather than asserting a concrete numeric type so they
 // pass in both shapes.
-
-// codeAsInt coerces an error code from the dispatcher
-// envelope to an int. In-process, the dispatcher stores
-// the code as a Go int; over the wire, json.Unmarshal
-// coerces it to a float64. Tests should use this helper
-// rather than asserting a concrete numeric type so they
-// pass in both shapes.
 func codeAsInt(t *testing.T, v any) int {
 	t.Helper()
 	switch x := v.(type) {
@@ -131,10 +124,6 @@ func codeAsInt(t *testing.T, v any) int {
 		return 0
 	}
 }
-
-// sizeAsInt coerces a numeric field (size / total_entries)
-// from the dispatcher envelope to an int. Same shape as
-// codeAsInt: in-process is int, over the wire is float64.
 
 // sizeAsInt coerces a numeric field (size / total_entries)
 // from the dispatcher envelope to an int. Same shape as
@@ -153,12 +142,6 @@ func sizeAsInt(t *testing.T, v any) int {
 		return 0
 	}
 }
-
-// TestFSProvider_MemFS_AllowsAllowed covers the
-// happy-path ResolvePolicy. MemFS has no policy of its
-// own (it returns the path verbatim); the test pins
-// that the dispatcher accepts the canonical path the
-// MemFS surfaces without modification.
 
 // TestFSProvider_MemFS_AllowsAllowed covers the
 // happy-path ResolvePolicy. MemFS has no policy of its
@@ -189,13 +172,6 @@ func TestFSProvider_MemFS_AllowsAllowed(t *testing.T) {
 		t.Errorf("size = %v, want %d", size, len(want))
 	}
 }
-
-// TestFSProvider_MemFS_RejectsSecret covers the
-// "production WorkdirScope rejects an out-of-workspace
-// path" path. The MemFS has a /secret directory; the
-// WorkdirScope's Workspace is /allowed, so the policy
-// returns ErrPathNotAllowed and the dispatcher maps
-// it to -32007.
 
 // TestFSProvider_MemFS_RejectsSecret covers the
 // "production WorkdirScope rejects an out-of-workspace
@@ -253,10 +229,6 @@ func (p *policyOverFS) ReadDir(canonical string, maxEntries int) (entries []file
 // TestReadRemoteAgentFile_Ok_UTF8 covers the happy
 // path through the dispatcher: a small text file comes
 // back with encoding=utf-8 and the original bytes.
-
-// TestReadRemoteAgentFile_Ok_UTF8 covers the happy
-// path through the dispatcher: a small text file comes
-// back with encoding=utf-8 and the original bytes.
 func TestReadRemoteAgentFile_Ok_UTF8(t *testing.T) {
 	m := fsMemFS(t)
 	d := newFSDispatcher(t, m)
@@ -274,12 +246,6 @@ func TestReadRemoteAgentFile_Ok_UTF8(t *testing.T) {
 		t.Errorf("content mismatch: %v", res["content"])
 	}
 }
-
-// TestReadRemoteAgentFile_Binary covers the binary
-// path: synthetic binary content (NUL bytes in the
-// first 8 KiB) comes back with encoding=binary and
-// the base64-decoded content equals the original
-// bytes.
 
 // TestReadRemoteAgentFile_Binary covers the binary
 // path: synthetic binary content (NUL bytes in the
@@ -315,10 +281,6 @@ func TestReadRemoteAgentFile_Binary(t *testing.T) {
 // TestReadRemoteAgentFile_Truncated covers the cap path:
 // file is 100 KiB; client requests maxBytes=4096; result
 // has truncated=true and content length 4096.
-
-// TestReadRemoteAgentFile_Truncated covers the cap path:
-// file is 100 KiB; client requests maxBytes=4096; result
-// has truncated=true and content length 4096.
 func TestReadRemoteAgentFile_Truncated(t *testing.T) {
 	m := fsMemFS(t)
 	d := newFSDispatcher(t, m)
@@ -340,10 +302,6 @@ func TestReadRemoteAgentFile_Truncated(t *testing.T) {
 		t.Errorf("content length = %d, want 4096", len(content))
 	}
 }
-
-// TestReadRemoteAgentFile_OffsetBeyondSize covers the
-// "offset > size" path: the dispatcher returns -32603
-// with an explanatory message.
 
 // TestReadRemoteAgentFile_OffsetBeyondSize covers the
 // "offset > size" path: the dispatcher returns -32603
@@ -370,10 +328,6 @@ func TestReadRemoteAgentFile_OffsetBeyondSize(t *testing.T) {
 // TestReadRemoteAgentFile_PathNotAllowed covers the
 // policy rejection path: a path outside the
 // WorkdirScope's workspace returns -32007.
-
-// TestReadRemoteAgentFile_PathNotAllowed covers the
-// policy rejection path: a path outside the
-// WorkdirScope's workspace returns -32007.
 func TestReadRemoteAgentFile_PathNotAllowed(t *testing.T) {
 	m := fsMemFS(t)
 	scope := &files.WorkdirScope{Workspace: "/allowed"}
@@ -389,10 +343,6 @@ func TestReadRemoteAgentFile_PathNotAllowed(t *testing.T) {
 		t.Errorf("code = %v, want -32007 (Path not allowed)", errObj["code"])
 	}
 }
-
-// TestReadRemoteAgentFile_NotRegularFile covers the
-// directory-rejection path: requesting a directory
-// returns -32008 "Not a regular file".
 
 // TestReadRemoteAgentFile_NotRegularFile covers the
 // directory-rejection path: requesting a directory
@@ -415,10 +365,6 @@ func TestReadRemoteAgentFile_NotRegularFile(t *testing.T) {
 // TestReadRemoteAgentFile_MaxBytesTooLarge covers the
 // "maxBytes > 16 MiB" rejection at the param-validation
 // step (no FS call happens).
-
-// TestReadRemoteAgentFile_MaxBytesTooLarge covers the
-// "maxBytes > 16 MiB" rejection at the param-validation
-// step (no FS call happens).
 func TestReadRemoteAgentFile_MaxBytesTooLarge(t *testing.T) {
 	m := fsMemFS(t)
 	d := newFSDispatcher(t, m)
@@ -434,9 +380,6 @@ func TestReadRemoteAgentFile_MaxBytesTooLarge(t *testing.T) {
 		t.Errorf("code = %v, want -32602 (Invalid params)", errObj["code"])
 	}
 }
-
-// TestReadRemoteAgentFile_NegativeOffset covers the
-// "offset < 0" rejection.
 
 // TestReadRemoteAgentFile_NegativeOffset covers the
 // "offset < 0" rejection.
@@ -460,11 +403,6 @@ func TestReadRemoteAgentFile_NegativeOffset(t *testing.T) {
 // "FS not installed" path: cfg.FS == nil surfaces as
 // -32603 (the dispatcher can't reach a filesystem
 // without a provider).
-
-// TestReadRemoteAgentFile_NoFSProvider covers the
-// "FS not installed" path: cfg.FS == nil surfaces as
-// -32603 (the dispatcher can't reach a filesystem
-// without a provider).
 func TestReadRemoteAgentFile_NoFSProvider(t *testing.T) {
 	d := newFSDispatcher(t, nil)
 	_, errObj := dispatchFile(t, d, "ReadRemoteAgentFile", map[string]any{
@@ -477,10 +415,6 @@ func TestReadRemoteAgentFile_NoFSProvider(t *testing.T) {
 		t.Errorf("code = %v, want -32603 (Internal error)", errObj["code"])
 	}
 }
-
-// TestReadRemoteAgentDir_Ok covers the happy path:
-// the dispatcher returns the entry list for the
-// /allowed directory.
 
 // TestReadRemoteAgentDir_Ok covers the happy path:
 // the dispatcher returns the entry list for the
@@ -540,11 +474,6 @@ func TestReadRemoteAgentDir_Ok(t *testing.T) {
 // the cap-by-maxEntries path: maxEntries=2 on a
 // 4-entry directory produces truncated=true and
 // only the first 2 (alphabetical) entries.
-
-// TestReadRemoteAgentDir_TruncatedByMaxEntries covers
-// the cap-by-maxEntries path: maxEntries=2 on a
-// 4-entry directory produces truncated=true and
-// only the first 2 (alphabetical) entries.
 func TestReadRemoteAgentDir_TruncatedByMaxEntries(t *testing.T) {
 	m := fsMemFS(t)
 	d := newFSDispatcher(t, m)
@@ -575,11 +504,6 @@ func TestReadRemoteAgentDir_TruncatedByMaxEntries(t *testing.T) {
 // policy rejection path for the directory method:
 // a path outside the WorkdirScope's workspace
 // returns -32007.
-
-// TestReadRemoteAgentDir_PathNotAllowed covers the
-// policy rejection path for the directory method:
-// a path outside the WorkdirScope's workspace
-// returns -32007.
 func TestReadRemoteAgentDir_PathNotAllowed(t *testing.T) {
 	m := fsMemFS(t)
 	scope := &files.WorkdirScope{Workspace: "/allowed"}
@@ -598,9 +522,6 @@ func TestReadRemoteAgentDir_PathNotAllowed(t *testing.T) {
 
 // TestReadRemoteAgentDir_MaxEntriesTooLarge covers
 // the "maxEntries > 10000" rejection.
-
-// TestReadRemoteAgentDir_MaxEntriesTooLarge covers
-// the "maxEntries > 10000" rejection.
 func TestReadRemoteAgentDir_MaxEntriesTooLarge(t *testing.T) {
 	m := fsMemFS(t)
 	d := newFSDispatcher(t, m)
@@ -616,9 +537,6 @@ func TestReadRemoteAgentDir_MaxEntriesTooLarge(t *testing.T) {
 		t.Errorf("code = %v, want -32602 (Invalid params)", errObj["code"])
 	}
 }
-
-// TestReadRemoteAgentFile_EmptyPath covers the
-// "missing path" param-validation path.
 
 // TestReadRemoteAgentFile_EmptyPath covers the
 // "missing path" param-validation path.

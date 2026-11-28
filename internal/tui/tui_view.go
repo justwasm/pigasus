@@ -531,6 +531,12 @@ func (m *RootModel) renderBodyPrompt(b *strings.Builder) int {
 		cursorY += m.prompt.input.Line()
 	}
 	b.WriteString(m.promptRule(false) + "\n")
+	// Transcript mode's one row (agy 1.5.19) sits between the composer's
+	// bottom rule and the status row — it is part of the frame, not a
+	// panel, so it takes a transcript row the way the reference's does.
+	if bar := m.transcriptBarRow(); bar != "" {
+		b.WriteString(bar + "\n")
+	}
 	if m.overlays.panel.kind == panelregistry.None {
 		if activeView := m.activeItems.Panel.Rows(); activeView != "" {
 			b.WriteString(activeView + "\n")

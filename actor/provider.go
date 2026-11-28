@@ -18,13 +18,13 @@ const (
 
 // ConversationMessage is an individual message sent to the model backend.
 type ConversationMessage struct {
-	Role       Role       `json:"role"`
-	Content    string     `json:"content"`
+	Role       Role        `json:"role"`
+	Content    string      `json:"content"`
 	Images     []ImagePart `json:"images,omitempty"`
-	Thought    string     `json:"thought,omitempty"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
-	ToolName   string     `json:"tool_name,omitempty"`
+	Thought    string      `json:"thought,omitempty"`
+	ToolCalls  []ToolCall  `json:"tool_calls,omitempty"`
+	ToolCallID string      `json:"tool_call_id,omitempty"`
+	ToolName   string      `json:"tool_name,omitempty"`
 }
 
 // GenerateRequest bundles parameters for a model generation turn.

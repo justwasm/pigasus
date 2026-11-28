@@ -449,6 +449,12 @@ func (d *Dispatcher) Dispatch(ctx context.Context, raw []byte) map[string]any {
 // dispatch_route.go; this function is a thin fan-out so the
 // hot-path stays small.
 func (d *Dispatcher) routeMethod(ctx context.Context, method string, params json.RawMessage) (any, *rpc.ErrorBody) {
+	if d == nil {
+		// A nil dispatcher is the "server was never built" state, not an
+		// unknown method: report it as an internal error so a client does not
+		// read it as a version mismatch.
+		return nil, &rpc.ErrorBody{Code: -32603, Message: "Internal error", Data: "dispatcher is nil"}
+	}
 	// The quota route is checked before the LanguageServerService
 	// table: RetrieveUserQuotaSummary is a LanguageServerService
 	// method, but it has its own file (dispatch_quota.go) because its
@@ -513,7 +519,10 @@ func (d *Dispatcher) DispatchDirect(ctx context.Context, method string, payloadT
 	}
 	result, rpcErr := d.routeMethod(ctx, method, json.RawMessage(payloadText))
 	if rpcErr != nil {
-		return "", &rpc.CodedError{Code: rpcErr.Code, Message: rpcErr.Message, Data: rpcErr.Data, Status: rpcErr.Status}
+		// ErrorBody is already the error: its code, message, detail and
+		// gRPC status are what the transport reads, so handing it over
+		// through the error slot is the whole conversion.
+		return "", rpcErr
 	}
 	if result == nil {
 		return "{}", nil

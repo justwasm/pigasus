@@ -103,6 +103,12 @@ type openAIResponseBody struct {
 		PromptTokens     int `json:"prompt_tokens"`
 		CompletionTokens int `json:"completion_tokens"`
 		TotalTokens      int `json:"total_tokens"`
+		// PromptTokensDetails is the [OI] cache split; DeepSeek spells
+		// the same number as prompt_cache_hit_tokens.
+		PromptTokensDetails struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+		PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
 	} `json:"usage"`
 }
 
@@ -131,6 +137,7 @@ func (p *openAIShapeProvider) Chat(ctx context.Context, req ChatRequest) (ChatRe
 		PromptTokens: parsed.Usage.PromptTokens,
 		OutputTokens: parsed.Usage.CompletionTokens,
 		TotalTokens:  parsed.Usage.TotalTokens,
+		CachedTokens: firstNonZero(parsed.Usage.PromptTokensDetails.CachedTokens, parsed.Usage.PromptCacheHitTokens),
 	}
 	if len(parsed.Choices) > 0 {
 		out.Content = parsed.Choices[0].Message.Content
@@ -195,9 +202,13 @@ func (p *openAIShapeProvider) processSSEFrame(
 	var envelope struct {
 		Choices []openAIChoiceDelta `json:"choices"`
 		Usage   *struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-			TotalTokens      int `json:"total_tokens"`
+			PromptTokens        int `json:"prompt_tokens"`
+			CompletionTokens    int `json:"completion_tokens"`
+			TotalTokens         int `json:"total_tokens"`
+			PromptTokensDetails struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+			PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal([]byte(payload), &envelope); err != nil {
@@ -213,6 +224,10 @@ func (p *openAIShapeProvider) processSSEFrame(
 			PromptTokens:     envelope.Usage.PromptTokens,
 			CompletionTokens: envelope.Usage.CompletionTokens,
 			TotalTokens:      envelope.Usage.TotalTokens,
+			CachedTokens: firstNonZero(
+				envelope.Usage.PromptTokensDetails.CachedTokens,
+				envelope.Usage.PromptCacheHitTokens,
+			),
 		}
 	}
 	return p.handleChoices(ctx, envelope.Choices, out, partial)

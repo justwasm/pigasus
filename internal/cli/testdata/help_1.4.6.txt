@@ -37,6 +37,7 @@ Available subcommands:
   agent           List available agents
   agents          List available agents
   changelog       Show changelog and release notes
+  conversations   Manage saved conversations (list, clean)
   halloween       Print the seasonal banner art
   help            Show help for subcommands
   install         Configure environment paths and shell settings

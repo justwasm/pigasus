@@ -397,6 +397,91 @@ declarations need `--agent`, the model declarations need a sandboxed
 `streamGenerateContent` body), and `reference.lock.json`'s `lag_note` says so
 rather than implying verification.
 
+## The 1.5.18 → 1.5.19 delta
+
+> Recorded 2026-11-28. The `out/extracted-1.5.18/` tree was retired in the
+> same change, so the differences are written down here rather than left
+> implicit in a directory that no longer exists.
+
+Extracted with `python3 scripts/re/extract_agy.py --bin ~/.local/bin/agy` into
+`out/extracted-1.5.19/` (68 MB, 1,004 files). The release notes came from
+`python3 scripts/re/fetch_changelog.py --version 1.5.19`, stored as
+`internal/cli/testdata/changelog_upstream_1.5.19.md` (12 bullets).
+
+Reference binary: 229,574,304 B, sha256 `757cf6cc4e88ca12…` — the installed
+`~/.local/bin/agy` prints `1.5.19`. The vendor's auto-updater manifest
+(`darwin_arm64.json`) reports `1.5.19-4821414830800896` at 100 % rollout,
+sha512 `d798b1b2…`.
+
+### `agy changelog`'s "one release behind" rule is a COLD-CACHE path
+
+The 1.5.17 → 1.5.18 section above states that the reference "drops the newest
+section (the binary always ships one release behind)". That is only true when
+the vendor's `CHANGELOG.md` is not already cached. Measured on 1.5.19
+(2026-11-28), same binary, same machine, only `$HOME` differing:
+
+| Cache state | First section | Size | Lines | Sections | Bullets |
+|---|---|---|---|---|---|
+| warm (`~/.gemini/antigravity-cli/cache/CHANGELOG.md` present) | `1.5.19:` | 277,620 B | 1,430 | 103 | 1,225 |
+| cold (fresh `$HOME`, fetched in the same run) | `1.5.18:` | 275,201 B | 1,416 | 102 | 1,213 |
+
+Copying the warm cache file into a throwaway `$HOME` reproduces the warm output
+**byte for byte** (`1b57d604…`), so the difference is cache state, not network
+or timing. A warm run prints the binary's own release section; a cold fetch
+drops it. The tracked fixture is the warm capture, i.e. the complete changelog,
+and `changelog_data_test.go` records both measurements so the next bump does
+not have to rediscover them.
+
+### Changed
+
+| Field | 1.5.18 | 1.5.19 |
+|---|---|---|
+| Binary | 228,748,896 B, `89d0b97a…` | **229,574,304 B**, `757cf6cc…` |
+| pclntab seeds | 190,274 names | **191,193** names (+985 / −68 unique symbols) |
+| `agy changelog` feed (warm) | 273,878 B / 1,407 lines / 101 sections / 1,206 bullets | **277,620 B / 1,430 / 103 / 1,225**, `ef967da8…` → `1b57d604…` |
+| `agy --help` | 13 commands | **14** — `conversations   Manage saved conversations (list, clean)` |
+| `cortex` proto | 5,589 lines | **5,594** lines |
+| `remote_agent_proxy` proto | 2,993 lines | **3,133** lines |
+| `//go:embed` tree | 450 files | 450 files, **four changed**: `swarm/sidecars/swarm_board/{app.js,board_cache.mjs,main.mjs}` and `skills/generative_ui/SKILL.md` |
+| Behavioural pin (`version.Reference`) | 1.5.18 | **1.5.19** |
+
+The new `conversations` subcommand is backed by a whole `jetski/cli/conversations`
+package (`List`, `PlanClean`, `ExecuteClean`, `ParseByteSize`, `ParseDuration`,
+`FormatBytes`, `buildCleanTree`, `collectGuardIDs`, `anyLockHeld`,
+`isOwnedSideQuestion`, …) plus `main.handleConversation{,List,Clean}`. The TUI
+side gained eighteen `ConversationModel` methods for the transcript/rewind
+surface: `doubleEscPromptAvailable`, `transcriptPromptItems`,
+`selectTranscriptPrompt`, `rewindFromTranscript`, `canRewindInTranscript`,
+`hasRewindablePrompt`, `hasVisibleRewindablePrompt`, `inlineRewindAvailable`,
+`openInlineConversationRewind`, `highlightTranscriptSelectedPrompt`,
+`isRewindableTranscriptStep`, `transcriptRewindTarget`,
+`activeSelectedPromptStep`, `scrollIndicatorAt`, `frameScrollIndicatorSpan`,
+`jumpToBottom`, `pendingLineLayout`, `hintLineLayout`.
+
+New symbols also name the other 1.5.19 fixes directly:
+`oneharness/internal/agentexecutor.(*idleNudger)` (`.run`, `.maybeStart`,
+`.workStatus`, `.stop`, `formatIdleNudgeMessage`) and
+`jetski/cli/backend.applyBackgroundTaskIdleNudgeOverride` with
+`CascadeExecutorConfig.BackgroundTaskIdleNudgeSeconds` — the quiet-session
+resume; `cortex_go_proto.(*PermissionConfig).AdminControlsApplied` and the
+`management_service.AdminControls_AgentControls_PermissionPreset` enum — the
+admin-removed permission rule fix; `statusSlot.fitWithScroll` — the scroll
+indicator.
+
+### Unchanged
+
+| Surface | Evidence |
+|---|---|
+| CLI flags | 29 → **29**, no additions or removals (`drift_check.sh`) |
+| Slash commands | 47 → **47**, no additions or removals |
+| Model tool schemas | 13 → **13**, no added / removed / modified tools |
+| `trajectory`, `trajectory_steps` protos | unchanged (189 / 128 lines) |
+| Embedded chroma lexers | unchanged file set and bytes |
+
+Drift gate result for this bump: **255 alerts, all `WARNING`, zero `CRITICAL`**,
+and every one of them a symbol addition in an unreleased-by-the-clone subsystem.
+No live parity was performed — the reference account is suspended.
+
 <!-- BEGIN AUTOMATED DRIFT REPORT -->
 ## Automated Reference Drift Inspection & Parity Audit
 

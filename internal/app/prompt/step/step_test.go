@@ -197,3 +197,53 @@ func TestSendCommandInputString(t *testing.T) {
 		t.Errorf("the finished step string does not report the exit code:\n%q", got)
 	}
 }
+
+// TestStepGettersAreNilSafe pins the nil-receiver rule every Get* method
+// carries: a nil *Step is a legitimate "absent step" value in the prompt
+// builder, so the getters must answer the zero value instead of
+// dereferencing.
+//
+// The rest of this file builds real steps, so removing a nil guard would
+// leave the suite green. Here it does not: the assertions below are what
+// make the guards' existence visible to the test run.
+func TestStepGettersAreNilSafe(t *testing.T) {
+	var s *Step
+
+	if got := s.GetStatus(); got != StatusUnspecified {
+		t.Errorf("nil GetStatus() = %v, want StatusUnspecified", got)
+	}
+	if got := s.GetMetadata(); got != nil {
+		t.Errorf("nil GetMetadata() = %+v, want nil", got)
+	}
+	if got := s.GetError(); got != nil {
+		t.Errorf("nil GetError() = %+v, want nil", got)
+	}
+	if got := s.GetRunCommand(); got != nil {
+		t.Errorf("nil GetRunCommand() = %+v, want nil", got)
+	}
+	if got := s.GetSendCommandInput(); got != nil {
+		t.Errorf("nil GetSendCommandInput() = %+v, want nil", got)
+	}
+}
+
+// TestStepGettersAgreeWithTheirFields pins the other half: on a real step
+// each getter answers the field it names. Without this the nil-safety test
+// above could pass by every getter returning the zero value always.
+func TestStepGettersAgreeWithTheirFields(t *testing.T) {
+	rc := NewRunCommand(RunCommandOptions{CommandLine: "echo hi"})
+	s := NewStep(StepOptions{
+		Status:     StatusDone,
+		Source:     SourceUserExplicit,
+		RunCommand: rc,
+	})
+
+	if got := s.GetStatus(); got != StatusDone {
+		t.Errorf("GetStatus() = %v, want StatusDone", got)
+	}
+	if got := s.GetRunCommand(); got != rc {
+		t.Errorf("GetRunCommand() = %p, want the step's own %p", got, rc)
+	}
+	if got := s.GetMetadata(); got == nil {
+		t.Error("GetMetadata() = nil, want the step's metadata")
+	}
+}

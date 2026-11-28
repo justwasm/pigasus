@@ -26,10 +26,8 @@ import (
 // model opens the model form, the built-in group says the built-ins are
 // selected elsewhere, and a preset either opens its own form or starts
 // the browser login it asks for.
+// Nil-safe through CurrentRow, which carries the receiver guard.
 func (p *Panel) openEditForm() {
-	if p == nil {
-		return
-	}
 	row, ok := p.CurrentRow()
 	if !ok {
 		return
@@ -89,10 +87,8 @@ func (p *Panel) openEditForm() {
 }
 
 // openAddForm opens the form for a new provider.
+// Nil-safe through openForm, which carries the receiver guard.
 func (p *Panel) openAddForm() {
-	if p == nil {
-		return
-	}
 	p.openForm(FormProvider, "", "", models.ProviderConfig{})
 }
 

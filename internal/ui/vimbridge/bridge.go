@@ -227,7 +227,12 @@ type Bridge struct {
 func New(p Ports) *Bridge { return &Bridge{ports: p} }
 
 // Ports returns the seams the bridge was built with.
-func (b *Bridge) Ports() Ports { return b.ports }
+func (b *Bridge) Ports() Ports {
+	if b == nil {
+		return Ports{}
+	}
+	return b.ports
+}
 
 // SetPorts installs the host seams. The host calls it when it wires the
 // composer, so a bridge built inert (by the composer's mirror) starts
@@ -598,7 +603,7 @@ func (b *Bridge) ApplyModelArgument(arg string) tea.Cmd {
 // resolveRemoteModel looks the argument up in the attached backend's own
 // catalogue, which is the only catalogue a remote agent has.
 func (b *Bridge) resolveRemoteModel(arg string) (agentturn.ModelInfo, bool) {
-	if b.ports.Remote == nil {
+	if b == nil || b.ports.Remote == nil {
 		return agentturn.ModelInfo{}, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -618,7 +623,7 @@ func (b *Bridge) resolveRemoteModel(arg string) (agentturn.ModelInfo, bool) {
 // backend, then echo the reference's answer. warning is appended to the
 // answer only when the session reports no warning of its own.
 func (b *Bridge) setModel(id, label, warning string) tea.Cmd {
-	if b.ports.Session == nil {
+	if b == nil || b.ports.Session == nil {
 		return nil
 	}
 	if b.ports.Session.Model() == label {
@@ -704,6 +709,9 @@ func (b *Bridge) CheckpointInsertionPoint(keepRecent int) int {
 
 // completeInto writes text into the composer and closes the popup.
 func (b *Bridge) completeInto(text string) {
+	if b == nil {
+		return
+	}
 	if b.ports.Input != nil {
 		b.ports.Input.SetValue(text)
 	}
@@ -715,6 +723,9 @@ func (b *Bridge) completeInto(text string) {
 
 // resetComposer empties the composer, the popup and the history.
 func (b *Bridge) resetComposer() {
+	if b == nil {
+		return
+	}
 	if b.ports.Input != nil {
 		b.ports.Input.Reset()
 	}
@@ -734,6 +745,9 @@ func (b *Bridge) resetHistory() {
 }
 
 func (b *Bridge) respond(cmd, msg string) {
+	if b == nil {
+		return
+	}
 	if b.ports.Host != nil {
 		b.ports.Host.Respond(cmd, msg)
 	}

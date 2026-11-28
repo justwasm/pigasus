@@ -1,5 +1,4 @@
 ===BEGIN agy --help stdout===
-
 ===END===
 ===BEGIN agy --help stderr===
 Usage of agy:
@@ -37,6 +36,7 @@ Available subcommands:
   agent           List available agents
   agents          List available agents
   changelog       Show changelog and release notes
+  conversations   Manage saved conversations (list, clean)
   help            Show help for subcommands
   install         Configure environment paths and shell settings
   mcp             Manage MCP servers (add, remove, list, enable, disable)
@@ -48,7 +48,6 @@ Available subcommands:
   update          Update CLI
 ===END===
 ===BEGIN agy agent --help stdout===
-
 ===END===
 ===BEGIN agy agent --help stderr===
 Usage: agy agent [flags]
@@ -60,7 +59,6 @@ Flags:
   --help  Show help
 ===END===
 ===BEGIN agy agents --help stdout===
-
 ===END===
 ===BEGIN agy agents --help stderr===
 Usage: agy agent [flags]
@@ -72,7 +70,6 @@ Flags:
   --help  Show help
 ===END===
 ===BEGIN agy changelog --help stdout===
-
 ===END===
 ===BEGIN agy changelog --help stderr===
 Usage: agy changelog [flags]
@@ -83,14 +80,53 @@ Flags:
   -h      Show help
   --help  Show help
 ===END===
-===BEGIN agy help --help stdout===
+===BEGIN agy conversations --help stdout===
+===END===
+===BEGIN agy conversations --help stderr===
+Usage: agy conversations <subcommand> [flags] [args]
 
+Available subcommands:
+  list   List saved conversations and disk usage
+  clean  Delete old or specific saved conversations
+
+Run "agy conversations <subcommand> --help" for flags and examples.
+===END===
+===BEGIN agy conversations list --help stdout===
+===END===
+===BEGIN agy conversations list --help stderr===
+Usage: agy conversations list [flags]
+
+List saved conversations and disk usage
+
+Flags:
+  -h       Show help
+  --help   Show help
+  --limit  Maximum conversations to show (0 for all) (default 20)
+  --sort   Sort order: size or age (default size)
+===END===
+===BEGIN agy conversations clean --help stdout===
+===END===
+===BEGIN agy conversations clean --help stderr===
+Usage: agy conversations clean [flags] [id...]
+
+Delete old or specific saved conversations
+
+Flags:
+  --dry-run      Preview matched conversations without modifying disk
+  -h             Show help
+  --help         Show help
+  --keep-recent  Always keep the N most recently modified conversations (default 0)
+  --min-size     Match conversations at least this size (e.g. 50MB, 1GB)
+  --older-than   Match conversations older than duration (e.g. 30d, 2w, 24h)
+  -y             Short alias for --yes
+  --yes          Skip confirmation prompt
+===END===
+===BEGIN agy help --help stdout===
 ===END===
 ===BEGIN agy help --help stderr===
 Error: unknown subcommand: --help
 ===END===
 ===BEGIN agy install --help stdout===
-
 ===END===
 ===BEGIN agy install --help stderr===
 Usage: agy install [flags]
@@ -105,7 +141,6 @@ Flags:
   --skip-path     Bypasses shell profile PATH appending
 ===END===
 ===BEGIN agy mcp --help stdout===
-
 ===END===
 ===BEGIN agy mcp --help stderr===
 Usage: agy mcp <subcommand> [flags] [args]
@@ -120,7 +155,6 @@ Available subcommands:
 Run "agy mcp <subcommand> --help" for flags, argument rules, and examples.
 ===END===
 ===BEGIN agy mic-serve --help stdout===
-
 ===END===
 ===BEGIN agy mic-serve --help stderr===
 Usage: agy mic-serve [flags]
@@ -133,7 +167,6 @@ Flags:
   --help  Show help
 ===END===
 ===BEGIN agy models --help stdout===
-
 ===END===
 ===BEGIN agy models --help stderr===
 Usage: agy models [flags]
@@ -145,7 +178,6 @@ Flags:
   --help  Show help
 ===END===
 ===BEGIN agy plugin --help stdout===
-
 ===END===
 ===BEGIN agy plugin --help stderr===
 Usage: agy plugin <command> [arguments]
@@ -165,7 +197,6 @@ Commands:
   help                   Show this help
 ===END===
 ===BEGIN agy plugins --help stdout===
-
 ===END===
 ===BEGIN agy plugins --help stderr===
 Usage: agy plugin <command> [arguments]
@@ -185,7 +216,6 @@ Commands:
   help                   Show this help
 ===END===
 ===BEGIN agy remote-control --help stdout===
-
 ===END===
 ===BEGIN agy remote-control --help stderr===
 Usage: agy remote-control <subcommand>
@@ -198,7 +228,6 @@ Available subcommands:
 Run "agy remote-control <subcommand> --help" for flags.
 ===END===
 ===BEGIN agy update --help stdout===
-
 ===END===
 ===BEGIN agy update --help stderr===
 Usage of update:

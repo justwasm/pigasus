@@ -1,15 +1,26 @@
 // Tests for changelog_data.go: byte-level 1:1 of referenceChangelog against
-// the v1.5.18 binary's `antigravity changelog` output.
+// the v1.5.19 binary's `antigravity changelog` output.
 //
-// The v1.5.18 capture is 273,878 bytes / 1,407 lines holding 101 version
-// sections (1.5.17 down to 1.0.0). The reference prints one release behind
-// its own version — `agy changelog` on the 1.5.18 binary stops at 1.5.17 —
-// and it is not an embedded blob at all: the reference fetches the vendor's
-// public CHANGELOG.md, drops the newest section, and prints the rest in its
-// own shape (`## X.Y.Z` → `X.Y.Z:`, `- ` → `· `, one blank line between
-// sections). Converting the 1.5.18 fetch that way reproduces the capture
-// byte for byte, which is what makes this fixture re-evidenceable on a
-// machine whose cache is stale.
+// The v1.5.19 capture is 277,620 bytes / 1,430 lines holding 103 version
+// sections (1.5.19 down to 1.0.0). It is not an embedded blob at all: the
+// reference fetches the vendor's public CHANGELOG.md, caches it, and prints
+// it in its own shape (`## X.Y.Z` → `X.Y.Z:`, `- ` → `· `, one blank line
+// between sections).
+//
+// Whether the newest section survives depends on the CACHE, and this was
+// measured rather than assumed (2026-11-28, agy 1.5.19):
+//
+//   - warm cache (the vendor's CHANGELOG.md already fetched): the output
+//     starts at `1.5.19:`, i.e. the binary's own release. 1,430 lines.
+//   - cold cache (a throwaway $HOME, so the file is fetched fresh in the
+//     same run): the output starts at `1.5.18:` — the newest section is
+//     dropped. 1,416 lines.
+//
+// Seeding the throwaway HOME with the warm cache file reproduces the warm
+// output byte for byte, so the difference is the cache, not the network.
+// Earlier cycles read the cold-cache case as an unconditional "prints one
+// release behind" rule; that is the cold path, not the rule. The clone
+// shows the full changelog, so this fixture pins the warm-cache capture.
 //
 // The gates below are hard equality checks, not contains-checks, so any
 // edit to a bullet line fails loudly:
@@ -39,18 +50,18 @@ import (
 )
 
 const (
-	// referenceChangelogByteLen is the size of the embedded blob, a
-	// verbatim `agy changelog` capture from the v1.5.18 binary.
-	referenceChangelogByteLen = 273878
-	// referenceChangelogLines is the embedded blob's line count.
-	referenceChangelogLines = 1407
+	// referenceChangelogByteLen is the size of the blob, a verbatim
+	// `agy changelog` capture from the v1.5.19 binary with a warm cache.
+	referenceChangelogByteLen = 277620
+	// referenceChangelogLines is the blob's line count.
+	referenceChangelogLines = 1430
 	// referenceChangelogSections is the number of `X.Y.Z:` version headers
-	// (1.5.17 down to 1.0.0).
-	referenceChangelogSections = 101
+	// (1.5.19 down to 1.0.0).
+	referenceChangelogSections = 103
 	// referenceChangelogBullets is the number of `· ` top-level bullets.
-	referenceChangelogBullets = 1206
-	// referenceChangelogSHA256 is the SHA-256 of the embedded bytes.
-	referenceChangelogSHA256 = "ef967da81399ec9b41c1aad52e2c1e22a787c486df5e5e1f33da8fbde6c8df72"
+	referenceChangelogBullets = 1225
+	// referenceChangelogSHA256 is the SHA-256 of the bytes.
+	referenceChangelogSHA256 = "1b57d60498f9ea2eb4c45db1445104f7c579e99a6b988382145013ece9881b61"
 )
 
 // TestReferenceVersion_MatchesDriftLock pins cli.ReferenceVersion -- the
@@ -99,13 +110,13 @@ func TestChangelog_SHA256(t *testing.T) {
 }
 
 // TestChangelog_Shape asserts the release-notes structure: it starts at
-// 1.5.17 (the 1.5.18 binary's feed stops one release behind, at 1.5.17),
-// carries 101 version headers and 1,206 top-level bullets, contains the
-// 1.4.2, 1.4.1 and 1.4.0 sections from the binary capture, and ends at the
-// 1.0.0 initial-release section.
+// 1.5.19 (the binary's own release, as a warm-cache run prints it), carries
+// 103 version headers and 1,225 top-level bullets, contains the 1.4.2, 1.4.1
+// and 1.4.0 sections from the capture, and ends at the 1.0.0
+// initial-release section.
 func TestChangelog_Shape(t *testing.T) {
-	if !strings.HasPrefix(referenceChangelog, "1.5.17:\n") {
-		t.Errorf("referenceChangelog must start with %q", "1.5.17:\n")
+	if !strings.HasPrefix(referenceChangelog, "1.5.19:\n") {
+		t.Errorf("referenceChangelog must start with %q", "1.5.19:\n")
 	}
 	if !strings.Contains(referenceChangelog, "\n1.4.1:\n") {
 		t.Errorf("referenceChangelog must contain a 1.4.1 section")

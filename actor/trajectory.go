@@ -7,6 +7,7 @@ import (
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -47,16 +48,47 @@ func (u *TokenUsage) Reconcile(reportedPrompt, reportedOutput, reportedCached in
 	u.TotalTokens = u.PromptTokens + u.OutputTokens
 }
 
-// Step status values. A step is "running" while it is being generated, and
-// "interrupted" when a transient transport error cut it short but the turn
-// continues with the recovery instruction.
+// StepStatus is how a step ended.
+//
+// It is a distinct type rather than a bare string so that a turn outcome cannot
+// be stored where a step outcome belongs. The two vocabularies overlap — both
+// have "done", "error" and "cancelled" — which is exactly why the compiler
+// should be the one to reject the mix-up.
+type StepStatus string
+
 const (
-	StepRunning     = "running"
-	StepDone        = "done"
-	StepError       = "error"
-	StepCancelled   = "cancelled"
-	StepInterrupted = "interrupted"
+	// StepRunning is a step whose stream is still being consumed.
+	StepRunning StepStatus = "running"
+	// StepDone is a step that finished normally.
+	StepDone StepStatus = "done"
+	// StepError is a step that ended on an error the turn did not recover from.
+	StepError StepStatus = "error"
+	// StepCancelled is a step the user or the host cancelled.
+	StepCancelled StepStatus = "cancelled"
+	// StepInterrupted is a step a transient transport error cut short while the
+	// turn continued with the recovery instruction.
+	StepInterrupted StepStatus = "interrupted"
 )
+
+// TurnStatus is how a turn ended.
+//
+// TurnRunning only ever describes the staged record a host can snapshot
+// mid-turn; a turn's terminal status is one of the other three.
+type TurnStatus string
+
+const (
+	// TurnRunning is a turn that has started and not yet finished.
+	TurnRunning TurnStatus = "running"
+	// TurnDone is a turn that completed normally.
+	TurnDone TurnStatus = "done"
+	// TurnError is a turn that failed.
+	TurnError TurnStatus = "error"
+	// TurnCancelled is a turn that was cancelled.
+	TurnCancelled TurnStatus = "cancelled"
+)
+
+// IsTerminal reports whether the status ends a turn.
+func (s TurnStatus) IsTerminal() bool { return s != TurnRunning }
 
 // Step records one interaction cycle between the actor and the provider
 // (model generation + tool execution).
@@ -64,18 +96,22 @@ type Step struct {
 	Index int `json:"index"`
 	// GlobalIndex is the step's index in the whole trajectory. Checkpoints
 	// refer to it; it never restarts at a turn boundary.
-	GlobalIndex  int          `json:"global_index,omitempty"`
-	Status       string       `json:"status,omitempty"`
-	Thought      string       `json:"thought,omitempty"`
-	Delta        string       `json:"delta,omitempty"`
-	Images       []ImagePart  `json:"images,omitempty"`
-	ToolCalls    []ToolCall   `json:"tool_calls,omitempty"`
-	ToolResults  []ToolResult `json:"tool_results,omitempty"`
-	Steer        []string     `json:"steer,omitempty"`
-	Usage        *TokenUsage  `json:"usage,omitempty"`
-	FinishReason string       `json:"finish_reason,omitempty"`
-	StartedAt    time.Time    `json:"started_at,omitempty"`
-	CompletedAt  time.Time    `json:"completed_at,omitempty"`
+	GlobalIndex int          `json:"global_index,omitempty"`
+	Status      StepStatus   `json:"status,omitempty"`
+	Thought     string       `json:"thought,omitempty"`
+	Delta       string       `json:"delta,omitempty"`
+	Images      []ImagePart  `json:"images,omitempty"`
+	ToolCalls   []ToolCall   `json:"tool_calls,omitempty"`
+	ToolResults []ToolResult `json:"tool_results,omitempty"`
+	Steer       []string     `json:"steer,omitempty"`
+	// Recovery is the actor's own guidance for this step, replayed as a plain
+	// user message. Step.Steer carries what the user said; the two are kept
+	// apart so a reader can tell them apart.
+	Recovery     []string    `json:"recovery,omitempty"`
+	Usage        *TokenUsage `json:"usage,omitempty"`
+	FinishReason string      `json:"finish_reason,omitempty"`
+	StartedAt    time.Time   `json:"started_at,omitempty"`
+	CompletedAt  time.Time   `json:"completed_at,omitempty"`
 }
 
 // TurnRecord documents an entire processed turn from input to conclusion.
@@ -85,16 +121,20 @@ type Step struct {
 type TurnRecord struct {
 	ID string `json:"id"`
 	// StartStep is the global index of this turn's first step.
-	StartStep   int        `json:"start_step,omitempty"`
-	Model       string     `json:"model,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	CompletedAt time.Time  `json:"completed_at"`
-	Input       string     `json:"input"`
+	StartStep   int         `json:"start_step,omitempty"`
+	Model       string      `json:"model,omitempty"`
+	CreatedAt   time.Time   `json:"created_at"`
+	CompletedAt time.Time   `json:"completed_at"`
+	Input       string      `json:"input"`
 	InputImages []ImagePart `json:"input_images,omitempty"`
-	Steers      []string   `json:"steers,omitempty"`
+	Steers      []string    `json:"steers,omitempty"`
+	// Recoveries are the actor's own instructions to itself ("the stream was
+	// interrupted, continue"), kept out of Steers so a reader can tell the
+	// user's guidance from the loop's recovery.
+	Recoveries  []string   `json:"recoveries,omitempty"`
 	Steps       []Step     `json:"steps"`
 	FinalOutput string     `json:"final_output"`
-	Status      string     `json:"status"` // "running", "done", "error", "cancelled"
+	Status      TurnStatus `json:"status"`
 	Error       string     `json:"error,omitempty"`
 	Usage       TokenUsage `json:"usage"`
 
@@ -157,6 +197,27 @@ type Trajectory struct {
 	coldDir       string
 	coldChunks    []ColdChunk
 	slidingWindow int
+
+	// coldCache holds cold-stored turns that have already been read back from
+	// disk. A turn is read at most once, so a materialization pass that runs on
+	// every model call does not re-read a chunk it has already seen. Entries
+	// are canonical: callers that hand a turn outside the package clone it.
+	coldCache map[int]*TurnRecord
+
+	// coldScanned records that coldDir's .sst files have been indexed into
+	// coldChunks. Without it, a turn that the in-memory index does not cover —
+	// a session resumed in another process — would make every lookup glob and
+	// parse every chunk file in the directory.
+	coldScanned bool
+
+	// coldMu guards coldCache, coldChunks and coldScanned.
+	//
+	// It is separate from mu because the two are read under different
+	// disciplines: materialization reads turns under mu.RLock, but a cache miss
+	// has to write the cold index. Sharing mu would mean taking a write lock on
+	// the model-call path, or writing the index under a read lock and racing
+	// every other materializer.
+	coldMu sync.Mutex
 }
 
 // NewTrajectory allocates a new empty trajectory.
@@ -171,9 +232,10 @@ func newTrajectoryWithClock(now func() time.Time) *Trajectory {
 		now = time.Now
 	}
 	return &Trajectory{
-		turns:  make([]*TurnRecord, 0),
-		staged: -1,
-		now:    now,
+		turns:     make([]*TurnRecord, 0),
+		staged:    -1,
+		now:       now,
+		coldCache: make(map[int]*TurnRecord),
 	}
 }
 
@@ -194,6 +256,7 @@ func (t *Trajectory) resetWithHistory(history []ConversationMessage) {
 	t.turns = nil
 	t.checkpoints = nil
 	t.staged = -1
+	t.invalidateColdCache()
 	t.revision++
 	t.resetEpoch++
 	t.mu.Unlock()
@@ -248,7 +311,7 @@ func (t *Trajectory) SeedHistory(history []ConversationMessage) {
 			ID:          fmt.Sprintf("hist_%d", len(t.turns)+1),
 			CreatedAt:   t.now(),
 			CompletedAt: t.now(),
-			Status:      "done",
+			Status:      TurnDone,
 		}
 	}
 	for _, m := range history {
@@ -405,9 +468,7 @@ func (t *Trajectory) CheckpointView() CheckpointView {
 	staged := t.staged >= 0 && t.staged < limit
 	for ti, turn := range t.turns {
 		if turn.ColdStored && len(turn.Steps) == 0 && t.coldDir != "" {
-			if hydrated, err := t.loadColdTurnLocked(t.coldDir, ti); err == nil && hydrated != nil {
-				turn = hydrated
-			}
+			turn = t.hydrateColdTurn(ti, turn)
 		}
 		keepTurnInput := boundary < 0 || ti > cpTurn || (ti == cpTurn && cpKeepInput)
 		if len(turn.Steps) == 0 {
@@ -420,6 +481,9 @@ func (t *Trajectory) CheckpointView() CheckpointView {
 				}
 				for _, st := range turn.Steers {
 					view.Pending = append(view.Pending, ConversationMessage{Role: RoleUser, Content: "[Active Guidance]: " + st})
+				}
+				for _, rc := range turn.Recoveries {
+					view.Pending = append(view.Pending, ConversationMessage{Role: RoleUser, Content: rc})
 				}
 				continue
 			}
@@ -490,6 +554,9 @@ func stepConversationMessages(step Step, input string, inputImages []ImagePart) 
 			Content: "[Active Guidance]: " + strings.Join(step.Steer, "; "),
 		})
 	}
+	for _, r := range step.Recovery {
+		msgs = append(msgs, ConversationMessage{Role: RoleUser, Content: r})
+	}
 	if step.Delta != "" || step.Thought != "" || len(step.Images) > 0 || len(step.ToolCalls) > 0 {
 		msgs = append(msgs, ConversationMessage{
 			Role:      RoleAssistant,
@@ -558,6 +625,7 @@ func cloneTurnRecord(tr *TurnRecord) *TurnRecord {
 	cp := *tr
 	cp.InputImages = cloneImageParts(tr.InputImages)
 	cp.Steers = append([]string(nil), tr.Steers...)
+	cp.Recoveries = append([]string(nil), tr.Recoveries...)
 	cp.Steps = make([]Step, len(tr.Steps))
 	for i, st := range tr.Steps {
 		cp.Steps[i] = cloneStep(st)
@@ -569,6 +637,7 @@ func cloneStep(st Step) Step {
 	cp := st
 	cp.Images = cloneImageParts(st.Images)
 	cp.Steer = append([]string(nil), st.Steer...)
+	cp.Recovery = append([]string(nil), st.Recovery...)
 	cp.ToolCalls = append([]ToolCall(nil), st.ToolCalls...)
 	cp.ToolResults = append([]ToolResult(nil), st.ToolResults...)
 	for i := range cp.ToolResults {
@@ -633,9 +702,7 @@ func (t *Trajectory) ToConversationMessages() []ConversationMessage {
 	for ti, turn := range t.turns[:limit] {
 		keepTurnInput := boundary < 0 || ti > cpTurn || (ti == cpTurn && cpKeepInput)
 		if turn.ColdStored && len(turn.Steps) == 0 && (boundary < 0 || turn.StartStep > boundary) && t.coldDir != "" {
-			if hydrated, err := t.loadColdTurnLocked(t.coldDir, ti); err == nil && hydrated != nil {
-				turn = hydrated
-			}
+			turn = t.hydrateColdTurn(ti, turn)
 		}
 		if len(turn.Steps) == 0 {
 			if turn.StartStep > boundary {
@@ -818,9 +885,19 @@ type SSTIndexRow struct {
 }
 
 // SetColdDir configures the directory used for persistent cold storage.
+//
+// A different directory describes different chunks, so the memoized index and
+// every turn read back through it are dropped.
 func (t *Trajectory) SetColdDir(dir string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if dir != t.coldDir {
+		t.invalidateColdCache()
+		t.coldMu.Lock()
+		t.coldChunks = nil
+		t.coldScanned = false
+		t.coldMu.Unlock()
+	}
 	t.coldDir = dir
 }
 
@@ -847,8 +924,8 @@ func (t *Trajectory) SlidingWindow() int {
 
 // ColdChunks returns copies of all active cold chunk descriptors.
 func (t *Trajectory) ColdChunks() []ColdChunk {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
+	t.coldMu.Lock()
+	defer t.coldMu.Unlock()
 	out := make([]ColdChunk, len(t.coldChunks))
 	copy(out, t.coldChunks)
 	return out
@@ -858,6 +935,11 @@ func (t *Trajectory) ColdChunks() []ColdChunk {
 // (or outside the sliding window) into an SST-like immutable disk chunk, freeing
 // memory while keeping context summaries and active sliding window turns hot.
 func (t *Trajectory) TierColdTurns(coldDir string, slidingWindowTurns int) (*ColdChunk, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	// Both fallbacks read fields the same lock guards, so they are resolved
+	// once the lock is held rather than before it.
 	if coldDir == "" {
 		coldDir = t.coldDir
 	}
@@ -870,9 +952,6 @@ func (t *Trajectory) TierColdTurns(coldDir string, slidingWindowTurns int) (*Col
 	if slidingWindowTurns <= 0 {
 		slidingWindowTurns = 20
 	}
-
-	t.mu.Lock()
-	defer t.mu.Unlock()
 
 	boundary := -1
 	if len(t.checkpoints) > 0 {
@@ -1010,7 +1089,15 @@ func (t *Trajectory) TierColdTurns(coldDir string, slidingWindowTurns int) (*Col
 		tr.ColdChunkID = chunkID
 	}
 
+	// A re-tier rewrites which turns live on disk, so any turn previously read
+	// back is stale. Both fields live under coldMu.
+	t.invalidateColdCache()
+	t.coldMu.Lock()
 	t.coldChunks = append(t.coldChunks, chunk)
+	// The chunk just written covers every turn it holds, so the on-disk index
+	// is now known and does not need a glob later.
+	t.coldScanned = true
+	t.coldMu.Unlock()
 	t.coldDir = coldDir
 	t.revision++
 
@@ -1030,80 +1117,156 @@ func (t *Trajectory) TierColdTurnsAsync(coldDir string, slidingWindowTurns int) 
 
 // LoadColdTurn reads and returns a specific historical turn from its SST chunk on demand.
 func (t *Trajectory) LoadColdTurn(coldDir string, turnIndex int) (*TurnRecord, error) {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return t.loadColdTurnLocked(coldDir, turnIndex)
+	tr, err := t.loadColdTurn(coldDir, turnIndex)
+	if err != nil {
+		return nil, err
+	}
+	// The cache hands out the shared record; a caller must never be able to
+	// mutate what the next lookup will return.
+	return cloneTurnRecord(tr), nil
 }
 
-func (t *Trajectory) loadColdTurnLocked(coldDir string, turnIndex int) (*TurnRecord, error) {
+// hydrateColdTurn returns the full record for a cold-stored turn, falling back
+// to the evicted in-memory stub when the chunk cannot be read.
+//
+// Both materialization paths call it while holding t.mu for reading, so the
+// cost here is on the model-call path and must stay small. Two things keep it
+// that way: coldCache makes it a map lookup after the first read of a given
+// turn, and coldChunkPath memorizes the directory scan, so neither the chunk
+// decode nor the `*.sst` glob repeats on later calls.
+func (t *Trajectory) hydrateColdTurn(ti int, stub *TurnRecord) *TurnRecord {
+	hydrated, err := t.loadColdTurn(t.coldDir, ti)
+	if err != nil || hydrated == nil {
+		return stub
+	}
+	return hydrated
+}
+
+// loadColdTurn resolves a cold turn and reads its chunk.
+//
+// It takes coldMu rather than mu, so the model-call path never needs a write
+// lock on the trajectory and two concurrent materializers cannot race the cold
+// index. Every read here is memoized — see coldCache and coldScanned — so it
+// runs once per cold turn and once per cold directory, not once per model call.
+func (t *Trajectory) loadColdTurn(coldDir string, turnIndex int) (*TurnRecord, error) {
 	if coldDir == "" {
+		t.mu.RLock()
 		coldDir = t.coldDir
+		t.mu.RUnlock()
 	}
 	if coldDir == "" {
 		return nil, errors.New("coldDir is required")
 	}
 
-	var targetChunk *ColdChunk
-	for i := range t.coldChunks {
-		c := &t.coldChunks[i]
-		if turnIndex >= c.StartTurn && turnIndex <= c.EndTurn {
-			targetChunk = c
-			break
-		}
+	t.coldMu.Lock()
+	defer t.coldMu.Unlock()
+
+	if t.coldCache == nil {
+		t.coldCache = make(map[int]*TurnRecord)
+	}
+	if cached, ok := t.coldCache[turnIndex]; ok {
+		return cached, nil
 	}
 
-	var filePath string
-	if targetChunk != nil {
-		filePath = targetChunk.FilePath
-	} else {
-		// Multi-process / resumed session fallback: inspect on-disk .sst files
-		pattern := filepath.Join(coldDir, "*.sst")
-		matches, _ := filepath.Glob(pattern)
-		for _, m := range matches {
-			data, err := os.ReadFile(m)
-			if err != nil {
-				continue
-			}
-			var sst SSTChunkFile
-			if err := json.Unmarshal(data, &sst); err == nil && sst.Magic == "PIGASST1" {
-				if turnIndex >= sst.Chunk.StartTurn && turnIndex <= sst.Chunk.EndTurn {
-					filePath = m
-					break
-				}
-			}
-		}
-	}
-
-	if filePath == "" {
-		return nil, fmt.Errorf("cold chunk for turn %d not found in %s", turnIndex, coldDir)
-	}
-
-	data, err := os.ReadFile(filePath)
+	path, err := t.coldChunkPath(coldDir, turnIndex)
 	if err != nil {
-		return nil, fmt.Errorf("read cold chunk: %w", err)
+		return nil, err
 	}
 
-	var sst SSTChunkFile
-	if err := json.Unmarshal(data, &sst); err != nil {
-		return nil, fmt.Errorf("unmarshal cold chunk: %w", err)
-	}
-
-	if sst.Magic != "PIGASST1" {
-		return nil, fmt.Errorf("invalid sst magic: %q", sst.Magic)
+	sst, err := readSSTChunk(path)
+	if err != nil {
+		return nil, err
 	}
 
 	for i, row := range sst.Index {
 		if row.TurnIndex == turnIndex && i < len(sst.Turns) {
-			return cloneTurnRecord(sst.Turns[i]), nil
+			t.coldCache[turnIndex] = sst.Turns[i]
+			return sst.Turns[i], nil
 		}
 	}
 
 	relIdx := turnIndex - sst.Chunk.StartTurn
 	if relIdx >= 0 && relIdx < len(sst.Turns) {
-		return cloneTurnRecord(sst.Turns[relIdx]), nil
+		t.coldCache[turnIndex] = sst.Turns[relIdx]
+		return sst.Turns[relIdx], nil
 	}
 
-	return nil, fmt.Errorf("turn index %d not found in chunk %s", turnIndex, filePath)
+	return nil, fmt.Errorf("turn index %d not found in chunk %s", turnIndex, path)
+}
+
+// coldChunkPath finds the chunk file that holds turnIndex.
+//
+// The in-memory index answers the common case. The on-disk rescan is the
+// fallback for a session resumed in another process, and it runs at most once
+// per temperature: afterwards coldScanned is set and the discovered chunks are
+// in coldChunks, so a later lookup is a slice scan rather than a directory of
+// JSON decodes.
+func (t *Trajectory) coldChunkPath(coldDir string, turnIndex int) (string, error) {
+	// Called with coldMu held.
+	for i := range t.coldChunks {
+		c := &t.coldChunks[i]
+		if turnIndex >= c.StartTurn && turnIndex <= c.EndTurn {
+			return c.FilePath, nil
+		}
+	}
+	if t.coldScanned {
+		return "", fmt.Errorf("cold chunk for turn %d not found in %s", turnIndex, coldDir)
+	}
+
+	matches, _ := filepath.Glob(filepath.Join(coldDir, "*.sst"))
+	// Sorting keeps the index stable across processes and runs.
+	sort.Strings(matches)
+	for _, m := range matches {
+		sst, err := readSSTHeader(m)
+		if err != nil {
+			continue
+		}
+		t.coldChunks = append(t.coldChunks, sst.Chunk)
+		if turnIndex >= sst.Chunk.StartTurn && turnIndex <= sst.Chunk.EndTurn {
+			t.coldScanned = true
+			return m, nil
+		}
+	}
+	t.coldScanned = true
+	return "", fmt.Errorf("cold chunk for turn %d not found in %s", turnIndex, coldDir)
+}
+
+// readSSTChunk reads and decodes one chunk file.
+func readSSTChunk(path string) (*SSTChunkFile, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read cold chunk: %w", err)
+	}
+	var sst SSTChunkFile
+	if err := json.Unmarshal(data, &sst); err != nil {
+		return nil, fmt.Errorf("unmarshal cold chunk: %w", err)
+	}
+	if sst.Magic != "PIGASST1" {
+		return nil, fmt.Errorf("invalid sst magic: %q", sst.Magic)
+	}
+	return &sst, nil
+}
+
+// readSSTHeader decodes only what the chunk index needs.
+//
+// Turns are decoded lazily by encoding/json when the whole struct is unmarshalled,
+// so a header read still costs a full decode; keeping it behind this name is
+// what lets the scan fallback be replaced by a real header read later without
+// touching its callers.
+func readSSTHeader(path string) (*SSTChunkFile, error) {
+	return readSSTChunk(path)
+}
+
+// invalidateColdCache drops every memoized turn, which is what a reset or a
+// re-tier makes stale.
+//
+// The caller holds mu for writing; coldMu is acquired inside so the two locks
+// are always taken in the order mu then coldMu.
+func (t *Trajectory) invalidateColdCache() {
+	t.coldMu.Lock()
+	t.coldCache = make(map[int]*TurnRecord)
+	t.coldScanned = false
+	t.coldMu.Unlock()
 }
 
 // HydrateTurns restores all cold-stored turns back into full in-memory turns.
@@ -1113,11 +1276,11 @@ func (t *Trajectory) HydrateTurns(coldDir string) error {
 
 	for i, tr := range t.turns {
 		if tr.ColdStored {
-			hydrated, err := t.loadColdTurnLocked(coldDir, i)
+			hydrated, err := t.loadColdTurn(coldDir, i)
 			if err != nil {
 				return err
 			}
-			t.turns[i] = hydrated
+			t.turns[i] = cloneTurnRecord(hydrated)
 		}
 	}
 	t.revision++
@@ -1132,11 +1295,15 @@ func (t *Trajectory) TurnAt(idx int) (*TurnRecord, error) {
 		return nil, fmt.Errorf("turn index %d out of bounds (len=%d)", idx, len(t.turns))
 	}
 	tr := t.turns[idx]
+	// Read the directory while the lock is still held: it is written under mu
+	// by SetColdDir and TierColdTurns, so reading it after the unlock would race
+	// them.
+	coldDir := t.coldDir
 	if !tr.ColdStored {
 		defer t.mu.RUnlock()
 		return cloneTurnRecord(tr), nil
 	}
 	t.mu.RUnlock()
 
-	return t.LoadColdTurn(t.coldDir, idx)
+	return t.LoadColdTurn(coldDir, idx)
 }

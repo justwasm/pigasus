@@ -317,8 +317,14 @@ func (k *Keybindings) ActionForKeyInScope(key tea.Key, scopePrefix string) strin
 	return k.ActionForExactKeyInScope(ks, scopePrefix)
 }
 
-// Path returns the file these bindings were loaded from.
-func (k *Keybindings) Path() string { return k.path }
+// Path returns the file these bindings were loaded from. Nil-safe like the
+// rest of the type.
+func (k *Keybindings) Path() string {
+	if k == nil {
+		return ""
+	}
+	return k.path
+}
 
 // Has reports whether at least one binding is configured. Used by
 // the TUI translation gate: if the dispatcher has nothing to fire,

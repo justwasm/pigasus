@@ -85,6 +85,9 @@ func (s *acpV2Session) getPendingPrompts() []*pendingACPPrompt {
 }
 
 func (s *acpV2Session) SessionInfo() acp2.SessionInfo {
+	if s == nil {
+		return acp2.SessionInfo{}
+	}
 	return acp2.SessionInfo{Cwd: s.cwd}
 }
 

@@ -13,7 +13,9 @@
 //
 // Cancellation, steering and approval are methods, not messages: they must
 // take effect while the loop is busy, which is exactly when a queued message
-// would not be read. Cancellation is scoped by the TurnHandle the caller holds.
+// would not be read. Both cancellation and steering are scoped by the
+// TurnHandle the caller holds: a turn's guidance dies with it, and guidance
+// submitted while the actor is idle is adopted by the next turn to start.
 //
 // Package actor has zero dependencies on internal/ packages and is safe for
 // direct consumption by external applications.

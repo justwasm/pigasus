@@ -34,7 +34,7 @@ ghidra/
 package.json
 # ...but a package.json inside the extracted evidence tree is evidence, not a
 # downloaded build artifact: it is one of the reference's own embedded files
-# (the swarm_board sidecar's `{"type":"module"}` declaration, new at 1.5.18),
+# (the swarm_board sidecar's `{"type":"module"}` declaration, new at 1.5.18 and unchanged at 1.5.19),
 # and the extracted-vs-embedded parity gate counts it. Without this exception
 # it lands in out/ and never reaches git, so the tree on disk and the tree in
 # the commit silently disagree.
@@ -52,12 +52,20 @@ out/decompile/proj/
 out/decompile/dec/
 out/decompile/logs/
 
-# Local macOS/arm64 RE run (see out/local-macos/env.sh)
+# Local macOS/arm64 RE run (see out/local-macos/env.sh).
+#
+# The whole tree is a working area: the seeds it holds are a copy of
+# out/extracted-<version>/seeds/, the priority list is generated from them by
+# scripts/re/build_priority.py, and the .c files are Ghidra output. All three
+# are rebuildable, and the copies that are cited live in out/decompile/.
+out/local-macos/
 out/local-macos/proj/
 out/local-macos/proj-*/
 out/local-macos/mcp/
 out/local-macos/dec/
 out/local-macos/ghidra-snapshot.json
+# Scratch tree scripts/re/drift_analyzer.py writes for --simulate-canary.
+out/tmp-canary-seeds/
 
 # Reconstructed Go module (generated; see out/local-macos/README.go.md)
 out/local-macos/gosrc/
@@ -119,3 +127,7 @@ __pycache__/
 .crush/
 .freebuff/
 
+
+# `go run ./devutils/nilguard` writes its binary next to the module root when
+# invoked without -o; keep that out of the index.
+/nilguard

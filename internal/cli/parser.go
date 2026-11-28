@@ -391,11 +391,11 @@ func extraFlagsRC() []FlagSpec {
 // 39 lines; the new subcommands are invokable as
 // `antigravity <name>` and route to real internal/ handlers.
 
-// StandardSubcommands returns the 12 subcommands the v1.3.5 binary lists
-// in `agy --help`:
+// StandardSubcommands returns the subcommands the reference lists in
+// `agy --help`. At 1.5.19 that is fourteen:
 //
-//	agent, agents, changelog, help, install, mcp, mic-serve, models,
-//	plugin, plugins, remote-control, update
+//	agent, agents, changelog, conversations, help, install, mcp, mic-serve,
+//	models, plugin, plugins, remote-control, update
 //
 // `agent` and `agents` share one implementation (both print the same
 // "Usage: <prog> agent [flags]" block), and `plugins` is an alias of
@@ -411,6 +411,9 @@ func StandardSubcommands() []SubcommandSpec {
 	subs = append(subs, generalSubcommands()...)
 	subs = append(subs, hiddenUtilitySubcommands()...)
 	subs = append(subs, providerSubcommand(), modelSubcommand(), accountsSubcommand())
+	// 1.5.19 added exactly one row to the reference's --help:
+	// `conversations   Manage saved conversations (list, clean)`.
+	subs = append(subs, conversationsSubcommand())
 	subs = append(subs, halloweenSubcommand())
 	return subs
 }

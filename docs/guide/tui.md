@@ -1445,7 +1445,7 @@ is why `#3` sits above `#1` above the non-foldable `#2`.
 | `internal/ui/views/debugpanel/trajectoryview.go` | the Trajectory view's rows: turns, steps, the cold-body note |
 | `internal/ui/views/debugpanel/panel.go` | the Logs view itself: `LoadState`, `Document`, `HeaderLines` (shared with the inline frame) |
 | `internal/ui/views/debugpanel/requestsview.go` | the Requests view: the table, the session summary, and the reader's body |
-| `internal/ui/views/debugpanel/contextview.go` | the Context view: the measures, the provenance of each, the bar, and the compaction history |
+| `internal/ui/views/debugpanel/contextview.go` | the Context view: the measures, the provenance of each, the cache split, the bar, and the compaction history |
 | `internal/core/wirelog/streambody.go` | the response-body tee: records a stream while the caller reads it, and stamps the duration at its end |
 | `internal/ui/views/debugpanel/reader.go` | the second level: a row's full body, its format, and the scroll that stays in the frame |
 | `internal/ui/views/debugpanel/pretty.go` | the two structured renderings (indented JSON, YAML) and their order-preserving walk |
@@ -1609,6 +1609,83 @@ CloudCode's JSON wrapper spends bytes on a project id, a request id and
 escaped braces, so a real CloudCode exchange reads around 1.3, while a bare
 Gemini REST call is near the ~3.5 a tokeniser averages. A "normal" band
 narrower than the dialects would flag every healthy request.
+
+### The two panels measure different things, and the cache split is why they looked wrong
+
+`/context` is a *model* of the prompt: it walks the host's own categories and
+sums them. The `/debug` Context view is a *measurement*: the prompt count the
+provider reported, the bytes the recorder saw. For a session using prompt
+caching the two disagreed by a factor of six — 40.7k against 4.4k — and
+neither panel could say why, because the transports were dropping the cache
+counters.
+
+The reconciliation is one field. `backend.ChunkMeta.CachedTokens` carries the
+part of the prompt the provider served from its own cache, and it is parsed
+from all three dialects:
+
+| dialect | where the count lives | is it inside the prompt total? |
+|---|---|---|
+| [OI] | `usage.prompt_tokens_details.cached_tokens` | yes |
+| DeepSeek | `usage.prompt_cache_hit_tokens` | yes |
+| Anthropic | `usage.cache_read_input_tokens` | **no** — add it |
+
+Anthropic is the one that needs arithmetic rather than a field read:
+`input_tokens` counts only the uncached prompt, so occupancy is
+`input + cache_read + cache_creation`. `models.AnthropicInputTokens` is that
+sum, and both the native provider and the gateway's Anthropic dialect call it
+— two copies would drift the moment one gained a counter the other did not.
+
+`TestOIUsageCarriesCachedTokens` drives a real SSE body through the transport
+rather than calling the mapping directly: the defect was a field missing from
+the mapping, and a test that called the mapping would still pass if the
+reader stopped calling it.
+
+### `/context` reports what it measured, and nothing else
+
+Every category used to fall back to a built-in constant — 13500 for System
+messages, 10200 for Skills, and four more — whenever the measurement came
+back empty, with a dim SGR span to mark it "estimated". The flag made the row
+honest and left the *total* mostly invention: a fresh two-message session
+reported 40.7k of context, 13.5k of which was one constant.
+
+The constants are gone. A category that consumes nothing is not a row (the
+reference's own visibility rule), and the total is the sum of the rows a
+reader can see. `TestContextTotalIsTheSumOfItsRows` pins that, and
+`TestNoCategoryIsFabricated` fails if a constant comes back.
+
+Removing them also removed the last writer of the six `*Estimated` flags, so
+the `~`/dim-span render path became a capability the UI claimed and could not
+deliver. It is gone with them.
+
+### The footer measures what the prompt charges
+
+`/context`'s "Skill files" section used to walk the skill directories and
+report each `SKILL.md` file's *size*, while the "Skills" row above it measured
+the `<skills>` section the prompt actually renders — one
+`- name (path): description` line per skill. The panel could report 2.8k in
+the row and 10.9k in the footer for the same skills, and both were "right"
+about different things.
+
+Both now share `agyprompt.SkillListEntryTokens`: the footer measures the list
+entry, which is what the prompt carries. A skill's body is not in the request
+until the model reads it, and when it does, that read is a tool result and the
+"Tool calls" row counts it. "Knowledge files" got the same treatment via
+`agyprompt.RuleFileTokens`, which measures an inlined rule's framed body or a
+model_decision rule's pointer line.
+
+### The estimator is calibrated, and says so
+
+`internal/core/tokenfmt`'s `TokenReconciler` was written, unit-tested and then
+never wired, so every bytes-per-token estimate stayed at the reference's flat
+divisor of 3 with no record of how far off it was. It is wired now, and the
+cache work is what made it correct: it calibrates from `charCount /
+reportedInput`, and calibrating against the *billed* prompt for a cache-heavy
+session would have taught the estimator to run at ~19 bytes per token.
+`tokenfmt.Observe` takes occupancy, not billing.
+
+The Context view's `estimate` row prints the divisor actually in use rather
+than the constant, because a row that says `÷ 3` while the arithmetic used 2.4
+quotes a number nothing computed.
 
 ### Two copy keys, and the redaction is the feature
 

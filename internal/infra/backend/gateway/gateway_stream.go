@@ -33,7 +33,41 @@ type gatewaySSEChunk struct {
 		CompletionTokensDetails struct {
 			ReasoningTokens int `json:"reasoning_tokens"`
 		} `json:"completion_tokens_details"`
+		// PromptTokensDetails is the [OI] spelling of the cache split.
+		PromptTokensDetails struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+		// DeepSeek spells the same split as two top-level counters.
+		// Hyper routes DeepSeek, so this is the shape the clone actually
+		// receives for the model this panel was reported against.
+		PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens"`
+		PromptCacheMissTokens int `json:"prompt_cache_miss_tokens"`
 	} `json:"usage"`
+}
+
+// cachedPromptTokens resolves a usage block's cache-read count.
+//
+// Three dialects state it three ways and a gateway may forward any of
+// them: [OI]'s nested `prompt_tokens_details.cached_tokens`, DeepSeek's
+// top-level `prompt_cache_hit_tokens`, and — when a gateway reports the
+// miss count only — `prompt_tokens - prompt_cache_miss_tokens`.
+//
+// The precedence is nested-first because it is the field a
+// spec-compliant [OI] gateway always sends; the DeepSeek counters are
+// consulted when it is absent. A negative result is clamped to zero: a
+// gateway that reports a miss count larger than the prompt total is
+// stating "nothing was cached", not "-120 tokens".
+func cachedPromptTokens(prompt, detailsCached, cacheHit, cacheMiss int) int {
+	if detailsCached > 0 {
+		return detailsCached
+	}
+	if cacheHit > 0 {
+		return cacheHit
+	}
+	if cacheMiss > 0 && prompt > cacheMiss {
+		return prompt - cacheMiss
+	}
+	return 0
 }
 
 type gatewayDelta struct {
@@ -291,10 +325,16 @@ func (c *GatewayClient) handleOpenAISSELine(ctx context.Context, line string, ac
 	}
 	if chunk.Usage != nil {
 		*meta = &backend.ChunkMeta{
-			PromptTokens:      chunk.Usage.PromptTokens,
-			CompletionTokens:  chunk.Usage.CompletionTokens,
-			TotalTokens:       chunk.Usage.TotalTokens,
-			ReasoningTokens:   chunk.Usage.CompletionTokensDetails.ReasoningTokens,
+			PromptTokens:     chunk.Usage.PromptTokens,
+			CompletionTokens: chunk.Usage.CompletionTokens,
+			TotalTokens:      chunk.Usage.TotalTokens,
+			ReasoningTokens:  chunk.Usage.CompletionTokensDetails.ReasoningTokens,
+			CachedTokens: cachedPromptTokens(
+				chunk.Usage.PromptTokens,
+				chunk.Usage.PromptTokensDetails.CachedTokens,
+				chunk.Usage.PromptCacheHitTokens,
+				chunk.Usage.PromptCacheMissTokens,
+			),
 			SystemFingerprint: GatewaySystemFingerprint(c.baseURL, externalModel),
 		}
 	}

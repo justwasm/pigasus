@@ -32,6 +32,11 @@ func runProxyCLI(t *testing.T, args ...string) (string, string, int) {
 
 // TestProxySubcommandIsVisible pins the superset rule: `pigasus --help` lists
 // the reference subcommands plus openagy's superset, including proxy.
+//
+// The count is 13 reference rows at 1.5.19 (`conversations` was added;
+// `plugins` is an alias of `plugin` and does not add a row) plus the six the
+// clone carries beyond them (accounts, halloween, model, provider, proxy,
+// web).
 func TestProxySubcommandIsVisible(t *testing.T) {
 	specs := append(cli.StandardSubcommands(), proxySubcommand())
 	visible := 0
@@ -50,8 +55,8 @@ func TestProxySubcommandIsVisible(t *testing.T) {
 	if !found {
 		t.Fatal("the proxy subcommand is missing")
 	}
-	if visible != 18 {
-		t.Fatalf("visible subcommands = %d, want 18 (12 ref + 6 superset)", visible)
+	if visible != 19 {
+		t.Fatalf("visible subcommands = %d, want 19 (13 ref + 6 superset)", visible)
 	}
 }
 

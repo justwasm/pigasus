@@ -425,6 +425,7 @@ func (c *turnCollector) usage(u *agentlink.Usage) {
 		CompletionTokens: u.CompletionTokens,
 		TotalTokens:      u.TotalTokens,
 		ReasoningTokens:  u.ReasoningTokens,
+		CachedTokens:     u.CachedTokens,
 	}
 }
 

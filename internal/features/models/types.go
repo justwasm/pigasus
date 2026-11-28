@@ -50,6 +50,8 @@ type ChatResponse struct {
 	PromptTokens int
 	OutputTokens int
 	TotalTokens  int
+	// CachedTokens is the prompt portion served from the provider's cache.
+	CachedTokens int
 	// ToolCalls holds any function calls the model asked for (cycle 274).
 	ToolCalls []ToolCall
 	Raw       []byte // raw upstream body, for debugging
@@ -76,6 +78,16 @@ type StreamMeta struct {
 	PromptTokens     int
 	CompletionTokens int
 	TotalTokens      int
+	// CachedTokens is the part of the prompt the provider served from its
+	// own cache instead of re-encoding: [OI]'s
+	// `prompt_tokens_details.cached_tokens`, DeepSeek's
+	// `prompt_cache_hit_tokens`, Anthropic's `cache_read_input_tokens`.
+	//
+	// It is what makes a reported prompt count readable. A provider that
+	// reports 4.4k for a prompt this process measured at ~27k is not
+	// wrong — it is billing the cache miss. Without this field the two
+	// numbers look like a bug in one of them.
+	CachedTokens int
 }
 
 // Provider is the seven-impl interface. Chat is used by the CLI smoke test

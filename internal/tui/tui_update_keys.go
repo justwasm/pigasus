@@ -14,6 +14,7 @@ import (
 	"github.com/justwasm/pigasus/internal/ui/tuilib"
 	"github.com/justwasm/pigasus/internal/ui/views/helppanel"
 	"github.com/justwasm/pigasus/internal/ui/views/slashpicker"
+	"github.com/justwasm/pigasus/internal/ui/views/transcriptpanel"
 	"github.com/justwasm/pigasus/internal/ui/views/voice"
 	"github.com/justwasm/pigasus/internal/ui/views/wirehud"
 	"github.com/justwasm/pigasus/vim"
@@ -897,6 +898,37 @@ func (m *RootModel) handleEscKeyMsg() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	// Priority 5: `Esc` twice on an EMPTY prompt opens transcript mode.
+	//
+	// 1.5.19: "press Esc twice on an empty prompt in full-screen mode to
+	// browse the conversation, search it with `/`, and jump between your
+	// prompts with `[` and `]`".
+	//
+	// This sits AFTER every other Esc target on purpose. A card, a popup or
+	// an overlay that is up owns the key; only when the composer is empty
+	// and nothing else claimed the Esc does the pair mean "browse". Putting
+	// it earlier swallowed every second Esc an announcement card needed and
+	// left the queue half-dismissed.
+	//
+	// The pair is tracked separately from the composer-clear arming above,
+	// because that one needs non-empty text to arm on and this one needs the
+	// prompt to be empty.
+	//
+	// 【一手】 The first Esc is not silent: the reference draws the mode's
+	// bar with "press esc again to browse or rewind", so the arming is what
+	// puts that row on screen.
+	if m.prompt.input.Value() == "" {
+		if m.prompt.transcriptArmed {
+			m.openTranscriptMode()
+			return m, nil
+		}
+		m.prompt.transcriptArmed = true
+		m.armTranscriptMode()
+		return m, nil
+	}
+	m.prompt.transcriptArmed = false
+	m.transcript().Close()
+
 	return m, nil
 }
 
@@ -1246,6 +1278,18 @@ func (m *RootModel) updateKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if handled, cmd := m.activeItems.Panel.HandleKey(key); handled {
 			return m, cmd
 		}
+	}
+	// Transcript mode (agy 1.5.19) claims the keys while it is up. Its
+	// pending state — the first Esc of the pair — is dropped by any other
+	// key, and the key then runs its ordinary meaning: the reference's bar
+	// is a promise about the *next* Esc, not a mode the user is trapped in.
+	if m.transcript().Mode() == transcriptpanel.ModePending && key.Code != tea.KeyEsc {
+		m.transcript().Close()
+		m.prompt.transcriptArmed = false
+		m.invalidateViewCache()
+	}
+	if handled, cmd := m.handleTranscriptKey(key); handled {
+		return m, cmd
 	}
 	if mod, cmd, handled := m.handleGlobalOrModalKeys(key); handled {
 		return mod, cmd

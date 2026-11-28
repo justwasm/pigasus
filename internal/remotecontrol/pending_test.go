@@ -157,10 +157,6 @@ func TestHandleRemoteAgentCascadeUserInteraction_Ok(t *testing.T) {
 // TestHandleRemoteAgentCascadeUserInteraction_UnknownCascade
 // pins the -32004 envelope path when cascade_id is well-
 // formed but no cascade is registered.
-
-// TestHandleRemoteAgentCascadeUserInteraction_UnknownCascade
-// pins the -32004 envelope path when cascade_id is well-
-// formed but no cascade is registered.
 func TestHandleRemoteAgentCascadeUserInteraction_UnknownCascade(t *testing.T) {
 	sess := NewSessionState("")
 	d, err := NewDispatcher(Config{Session: sess})
@@ -180,11 +176,6 @@ func TestHandleRemoteAgentCascadeUserInteraction_UnknownCascade(t *testing.T) {
 		t.Errorf("error.code = %d, want %d (Cascade not found)", got, rpc.ErrCodeCascadeNotFound)
 	}
 }
-
-// TestHandleRemoteAgentCascadeUserInteraction_UnknownInteraction
-// pins the -32006 envelope path: the cascade is registered
-// but the interaction_id is unknown (never existed, already
-// answered, or expired).
 
 // TestHandleRemoteAgentCascadeUserInteraction_UnknownInteraction
 // pins the -32006 envelope path: the cascade is registered
@@ -211,10 +202,6 @@ func TestHandleRemoteAgentCascadeUserInteraction_UnknownInteraction(t *testing.T
 		t.Errorf("error.code = %d, want %d (Interaction not found)", got, rpc.ErrCodeInteractionNotFound)
 	}
 }
-
-// TestHandleRemoteAgentCascadeUserInteraction_BadParams
-// pins the -32602 envelope path: missing or empty
-// cascade_id / interaction_id / response.
 
 // TestHandleRemoteAgentCascadeUserInteraction_BadParams
 // pins the -32602 envelope path: missing or empty
@@ -248,17 +235,6 @@ func TestHandleRemoteAgentCascadeUserInteraction_BadParams(t *testing.T) {
 		})
 	}
 }
-
-// TestUserInteraction_Expires pins the GC path: an
-// interaction with ExpiresAt in the past is removed on the
-// next Expire tick; resolving a removed entry returns
-// -32006.
-//
-// The dispatcher doesn't ship an expiry goroutine today;
-// the brief: "rc-piagent-bind will wire a tick into the
-// host's existing tick loop". The test directly invokes
-// (*PendingInteractions).Expire and confirms the next
-// Handle…UserInteraction call sees the entry gone.
 
 // TestUserInteraction_Expires pins the GC path: an
 // interaction with ExpiresAt in the past is removed on the
@@ -328,10 +304,6 @@ func startBareCascade(t *testing.T, d *Dispatcher) string {
 	}
 	return c.ID
 }
-
-// jsonString returns a JSON-encoded string literal for a
-// bare string (used to embed cascade_id / interaction_id
-// values inside a JSON-encoded params object).
 
 // jsonString returns a JSON-encoded string literal for a
 // bare string (used to embed cascade_id / interaction_id

@@ -1,8 +1,7 @@
 // profiles.go — the reference's own cascade catalogue.
 //
-// 【一手】 agy 1.4.8 embeds a JSON document — model_profiles.json, 57 984
-// bytes at file offset 0x9ab160a of the Mach-O — that carries the
-// reference's per-model cascade configuration:
+// 【一手】 agy embeds a JSON document — model_profiles.json — that carries
+// the reference's per-model cascade configuration:
 //
 //   - model_profiles: one profile per model family, each with a
 //     CASCADE_USE_EXPERIMENT_CHECKPOINTER payload;
@@ -10,11 +9,35 @@
 //   - base: the global settings, including the "checkpoint-variant" the
 //     CLI inherits.
 //
-// The document is committed verbatim at
-// testdata/model_profiles_1.4.8.json, and profiles_test.go checks
-// every number below against it. The 1.4.7 document stays on disk as the
-// previous release's evidence; profiles_test.go pins what moved
-// between the two.
+// The current baseline is agy 1.5.19's document, committed verbatim at
+// testdata/model_profiles_1.5.19.json (98 668 bytes, 13 families, 56
+// aliases). profiles_test.go re-derives every number below from it, so a
+// table edit that drifts from the binary fails there, and a binary that
+// drifts from the document fails the same way. The 1.5.3, 1.5.4, 1.4.8 and
+// 1.4.7 documents stay on disk as earlier evidence.
+//
+// # What 1.5.19 changed
+//
+// 【一手】 Seven families became thirteen: M124 and M408 retired, and
+// M18, M318, M417, M429, M432, M465, M537, M578 and M667 took their
+// place. The aliases went from 37 to 56. The SAME_MODEL families raised
+// max_output_tokens from 16 384 to 32 768, which moves their hard-limit
+// checkpoint 16 384 tokens earlier; the SINGLE_PROMPT families kept
+// 16 384 and the gpt-oss profile kept 8 192.
+//
+// MODEL_PLACEHOLDER_M578 ships **no** checkpointer payload at all — only
+// retry_model_capacity_exhausted. 【一手】 the binary carries the message
+// that covers exactly that case: "Model %s is falling back to a default
+// checkpoint config. This uses the model's defined maxTokens parameter to
+// define the MaxTokenLimit." It therefore has no entry in profiles; the
+// fallback in ProfileFor is what it gets, which is the reference's own
+// behaviour rather than a gap in the table.
+//
+// MODEL_GOOGLE_GEMINI_2_5_PRO and MODEL_PLACEHOLDER_M124 are no longer
+// aliases in 1.5.19, so the catalogue ids that named them
+// (gemini-2.5-pro, and the M317/M318/M319/M320/M322 group that folded onto
+// M124) resolve through whatever the new map says — M318 for the 3.8 Flash
+// family, and nothing at all for gemini-2.5-pro.
 //
 // # Why this replaces the 1.4.4 server capture
 //
@@ -165,30 +188,7 @@ var profiles = map[string]Profile{
 		RetryMaxRetries:            0,
 		RetryInitialSleepMS:        1000,
 		RetryMultiplier:            2,
-		UseModelReportedTokenCount: false,
-		SessionSummaryPrompt:       false,
-	},
-	"MODEL_GOOGLE_GEMINI_2_5_PRO": {
-		Strategy:                   StrategySinglePrompt,
-		MaxTokenLimit:              128000,
-		MaxOutputTokens:            16384,
-		TokenThreshold:             50000,
-		MovingWindowSize:           1,
-		MaxOverheadRatio:           0.15,
-		Enabled:                    true,
-		CheckpointModel:            "MODEL_PLACEHOLDER_M50",
-		UseLastPlannerModel:        false,
-		IsSync:                     false,
-		MaxUserRequests:            10,
-		IncludeLastUserMessage:     false,
-		IncludeConversationLog:     true,
-		IncludeRunningTaskSnaps:    true,
-		IncludeSubagentSnapshots:   true,
-		IncludeArtifactSnapshots:   true,
-		RetryMaxRetries:            0,
-		RetryInitialSleepMS:        1000,
-		RetryMultiplier:            2,
-		UseModelReportedTokenCount: false,
+		UseModelReportedTokenCount: true,
 		SessionSummaryPrompt:       false,
 	},
 	"MODEL_OPENAI_GPT_OSS_120B_MEDIUM": {
@@ -211,31 +211,31 @@ var profiles = map[string]Profile{
 		RetryMaxRetries:            0,
 		RetryInitialSleepMS:        1000,
 		RetryMultiplier:            2,
-		UseModelReportedTokenCount: false,
+		UseModelReportedTokenCount: true,
 		SessionSummaryPrompt:       false,
 	},
-	"MODEL_PLACEHOLDER_M124": {
-		Strategy:                   StrategySameModel,
-		MaxTokenLimit:              256000,
+	"MODEL_PLACEHOLDER_M18": {
+		Strategy:                   StrategySinglePrompt,
+		MaxTokenLimit:              128000,
 		MaxOutputTokens:            16384,
 		TokenThreshold:             50000,
 		MovingWindowSize:           1,
 		MaxOverheadRatio:           0.15,
 		Enabled:                    true,
 		CheckpointModel:            "MODEL_PLACEHOLDER_M50",
-		UseLastPlannerModel:        true,
-		IsSync:                     true,
+		UseLastPlannerModel:        false,
+		IsSync:                     false,
 		MaxUserRequests:            10,
-		IncludeLastUserMessage:     true,
-		IncludeConversationLog:     false,
+		IncludeLastUserMessage:     false,
+		IncludeConversationLog:     true,
 		IncludeRunningTaskSnaps:    true,
 		IncludeSubagentSnapshots:   true,
 		IncludeArtifactSnapshots:   true,
-		RetryMaxRetries:            4,
+		RetryMaxRetries:            0,
 		RetryInitialSleepMS:        1000,
 		RetryMultiplier:            2,
-		UseModelReportedTokenCount: false,
-		SessionSummaryPrompt:       true,
+		UseModelReportedTokenCount: true,
+		SessionSummaryPrompt:       false,
 	},
 	"MODEL_PLACEHOLDER_M26": {
 		Strategy:                   StrategyUnspecified,
@@ -257,13 +257,36 @@ var profiles = map[string]Profile{
 		RetryMaxRetries:            0,
 		RetryInitialSleepMS:        1000,
 		RetryMultiplier:            2,
-		UseModelReportedTokenCount: false,
+		UseModelReportedTokenCount: true,
 		SessionSummaryPrompt:       false,
+	},
+	"MODEL_PLACEHOLDER_M318": {
+		Strategy:                   StrategySameModel,
+		MaxTokenLimit:              256000,
+		MaxOutputTokens:            32768,
+		TokenThreshold:             50000,
+		MovingWindowSize:           1,
+		MaxOverheadRatio:           0.15,
+		Enabled:                    true,
+		CheckpointModel:            "MODEL_PLACEHOLDER_M50",
+		UseLastPlannerModel:        true,
+		IsSync:                     true,
+		MaxUserRequests:            10,
+		IncludeLastUserMessage:     true,
+		IncludeConversationLog:     false,
+		IncludeRunningTaskSnaps:    true,
+		IncludeSubagentSnapshots:   true,
+		IncludeArtifactSnapshots:   true,
+		RetryMaxRetries:            4,
+		RetryInitialSleepMS:        1000,
+		RetryMultiplier:            2,
+		UseModelReportedTokenCount: true,
+		SessionSummaryPrompt:       true,
 	},
 	"MODEL_PLACEHOLDER_M400": {
 		Strategy:                   StrategySameModel,
 		MaxTokenLimit:              256000,
-		MaxOutputTokens:            16384,
+		MaxOutputTokens:            32768,
 		TokenThreshold:             50000,
 		MovingWindowSize:           1,
 		MaxOverheadRatio:           0.15,
@@ -280,13 +303,13 @@ var profiles = map[string]Profile{
 		RetryMaxRetries:            4,
 		RetryInitialSleepMS:        1000,
 		RetryMultiplier:            2,
-		UseModelReportedTokenCount: false,
+		UseModelReportedTokenCount: true,
 		SessionSummaryPrompt:       false,
 	},
-	"MODEL_PLACEHOLDER_M408": {
+	"MODEL_PLACEHOLDER_M417": {
 		Strategy:                   StrategySameModel,
-		MaxTokenLimit:              256000,
-		MaxOutputTokens:            16384,
+		MaxTokenLimit:              512000,
+		MaxOutputTokens:            32768,
 		TokenThreshold:             50000,
 		MovingWindowSize:           1,
 		MaxOverheadRatio:           0.15,
@@ -303,7 +326,122 @@ var profiles = map[string]Profile{
 		RetryMaxRetries:            4,
 		RetryInitialSleepMS:        1000,
 		RetryMultiplier:            2,
-		UseModelReportedTokenCount: false,
+		UseModelReportedTokenCount: true,
+		SessionSummaryPrompt:       true,
+	},
+	"MODEL_PLACEHOLDER_M429": {
+		Strategy:                   StrategySameModel,
+		MaxTokenLimit:              256000,
+		MaxOutputTokens:            32768,
+		TokenThreshold:             50000,
+		MovingWindowSize:           1,
+		MaxOverheadRatio:           0.15,
+		Enabled:                    true,
+		CheckpointModel:            "MODEL_PLACEHOLDER_M50",
+		UseLastPlannerModel:        true,
+		IsSync:                     true,
+		MaxUserRequests:            10,
+		IncludeLastUserMessage:     true,
+		IncludeConversationLog:     false,
+		IncludeRunningTaskSnaps:    true,
+		IncludeSubagentSnapshots:   true,
+		IncludeArtifactSnapshots:   true,
+		RetryMaxRetries:            4,
+		RetryInitialSleepMS:        1000,
+		RetryMultiplier:            2,
+		UseModelReportedTokenCount: true,
+		SessionSummaryPrompt:       true,
+	},
+	"MODEL_PLACEHOLDER_M432": {
+		Strategy:                   StrategySameModel,
+		MaxTokenLimit:              512000,
+		MaxOutputTokens:            32768,
+		TokenThreshold:             50000,
+		MovingWindowSize:           1,
+		MaxOverheadRatio:           0.15,
+		Enabled:                    true,
+		CheckpointModel:            "MODEL_PLACEHOLDER_M50",
+		UseLastPlannerModel:        true,
+		IsSync:                     true,
+		MaxUserRequests:            10,
+		IncludeLastUserMessage:     true,
+		IncludeConversationLog:     false,
+		IncludeRunningTaskSnaps:    true,
+		IncludeSubagentSnapshots:   true,
+		IncludeArtifactSnapshots:   true,
+		RetryMaxRetries:            4,
+		RetryInitialSleepMS:        1000,
+		RetryMultiplier:            2,
+		UseModelReportedTokenCount: true,
+		SessionSummaryPrompt:       true,
+	},
+	"MODEL_PLACEHOLDER_M465": {
+		Strategy:                   StrategySameModel,
+		MaxTokenLimit:              512000,
+		MaxOutputTokens:            32768,
+		TokenThreshold:             50000,
+		MovingWindowSize:           1,
+		MaxOverheadRatio:           0.15,
+		Enabled:                    true,
+		CheckpointModel:            "MODEL_PLACEHOLDER_M50",
+		UseLastPlannerModel:        true,
+		IsSync:                     true,
+		MaxUserRequests:            10,
+		IncludeLastUserMessage:     true,
+		IncludeConversationLog:     false,
+		IncludeRunningTaskSnaps:    true,
+		IncludeSubagentSnapshots:   true,
+		IncludeArtifactSnapshots:   true,
+		RetryMaxRetries:            4,
+		RetryInitialSleepMS:        1000,
+		RetryMultiplier:            2,
+		UseModelReportedTokenCount: true,
+		SessionSummaryPrompt:       true,
+	},
+	"MODEL_PLACEHOLDER_M537": {
+		Strategy:                   StrategySameModel,
+		MaxTokenLimit:              512000,
+		MaxOutputTokens:            32768,
+		TokenThreshold:             50000,
+		MovingWindowSize:           1,
+		MaxOverheadRatio:           0.15,
+		Enabled:                    true,
+		CheckpointModel:            "MODEL_PLACEHOLDER_M50",
+		UseLastPlannerModel:        true,
+		IsSync:                     true,
+		MaxUserRequests:            10,
+		IncludeLastUserMessage:     true,
+		IncludeConversationLog:     false,
+		IncludeRunningTaskSnaps:    true,
+		IncludeSubagentSnapshots:   true,
+		IncludeArtifactSnapshots:   true,
+		RetryMaxRetries:            4,
+		RetryInitialSleepMS:        1000,
+		RetryMultiplier:            2,
+		UseModelReportedTokenCount: true,
+		SessionSummaryPrompt:       true,
+	},
+	"MODEL_PLACEHOLDER_M667": {
+		Strategy:                   StrategySameModel,
+		MaxTokenLimit:              512000,
+		MaxOutputTokens:            32768,
+		TokenThreshold:             50000,
+		MovingWindowSize:           1,
+		MaxOverheadRatio:           0.15,
+		Enabled:                    true,
+		CheckpointModel:            "MODEL_PLACEHOLDER_M50",
+		UseLastPlannerModel:        true,
+		IsSync:                     true,
+		MaxUserRequests:            10,
+		IncludeLastUserMessage:     true,
+		IncludeConversationLog:     false,
+		IncludeRunningTaskSnaps:    true,
+		IncludeSubagentSnapshots:   true,
+		IncludeArtifactSnapshots:   true,
+		RetryMaxRetries:            4,
+		RetryInitialSleepMS:        1000,
+		RetryMultiplier:            2,
+		UseModelReportedTokenCount: true,
 		SessionSummaryPrompt:       true,
 	},
 }
@@ -313,7 +451,7 @@ var profileVariants = map[string]Profile{
 	"MODEL_PLACEHOLDER_M400/claude-1m_840k": {
 		Strategy:                   StrategySameModel,
 		MaxTokenLimit:              840000,
-		MaxOutputTokens:            16384,
+		MaxOutputTokens:            32768,
 		TokenThreshold:             50000,
 		MovingWindowSize:           1,
 		MaxOverheadRatio:           0.15,
@@ -340,18 +478,14 @@ var profileAliases = map[string]string{
 	"MODEL_GOOGLE_GEMINI_2_5_FLASH":          "MODEL_GOOGLE_GEMINI_2_5_FLASH",
 	"MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE":     "MODEL_GOOGLE_GEMINI_2_5_FLASH",
 	"MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING": "MODEL_GOOGLE_GEMINI_2_5_FLASH",
-	"MODEL_GOOGLE_GEMINI_2_5_PRO":            "MODEL_GOOGLE_GEMINI_2_5_PRO",
 	"MODEL_OPENAI_GPT_OSS_120B_MEDIUM":       "MODEL_OPENAI_GPT_OSS_120B_MEDIUM",
-	"MODEL_PLACEHOLDER_M124":                 "MODEL_PLACEHOLDER_M124",
-	"MODEL_PLACEHOLDER_M148":                 "MODEL_GOOGLE_GEMINI_2_5_PRO",
-	"MODEL_PLACEHOLDER_M18":                  "MODEL_GOOGLE_GEMINI_2_5_PRO",
+	"MODEL_PLACEHOLDER_M18":                  "MODEL_PLACEHOLDER_M18",
 	"MODEL_PLACEHOLDER_M198":                 "MODEL_GOOGLE_GEMINI_2_5_FLASH",
 	"MODEL_PLACEHOLDER_M26":                  "MODEL_PLACEHOLDER_M26",
-	"MODEL_PLACEHOLDER_M317":                 "MODEL_PLACEHOLDER_M124",
-	"MODEL_PLACEHOLDER_M318":                 "MODEL_PLACEHOLDER_M124",
-	"MODEL_PLACEHOLDER_M319":                 "MODEL_PLACEHOLDER_M124",
-	"MODEL_PLACEHOLDER_M320":                 "MODEL_PLACEHOLDER_M124",
-	"MODEL_PLACEHOLDER_M322":                 "MODEL_PLACEHOLDER_M124",
+	"MODEL_PLACEHOLDER_M318":                 "MODEL_PLACEHOLDER_M318",
+	"MODEL_PLACEHOLDER_M319":                 "MODEL_PLACEHOLDER_M318",
+	"MODEL_PLACEHOLDER_M320":                 "MODEL_PLACEHOLDER_M318",
+	"MODEL_PLACEHOLDER_M322":                 "MODEL_PLACEHOLDER_M318",
 	"MODEL_PLACEHOLDER_M35":                  "MODEL_PLACEHOLDER_M26",
 	"MODEL_PLACEHOLDER_M400":                 "MODEL_PLACEHOLDER_M400",
 	"MODEL_PLACEHOLDER_M401":                 "MODEL_PLACEHOLDER_M400",
@@ -359,21 +493,44 @@ var profileAliases = map[string]string{
 	"MODEL_PLACEHOLDER_M403":                 "MODEL_PLACEHOLDER_M400",
 	"MODEL_PLACEHOLDER_M404":                 "MODEL_PLACEHOLDER_M400",
 	"MODEL_PLACEHOLDER_M405":                 "MODEL_PLACEHOLDER_M400",
-	"MODEL_PLACEHOLDER_M408":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M409":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M410":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M411":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M412":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M413":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M417":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M418":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M419":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M420":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M421":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M429":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M430":                 "MODEL_PLACEHOLDER_M408",
-	"MODEL_PLACEHOLDER_M431":                 "MODEL_PLACEHOLDER_M408",
+	"MODEL_PLACEHOLDER_M417":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M418":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M419":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M420":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M421":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M427":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M429":                 "MODEL_PLACEHOLDER_M429",
+	"MODEL_PLACEHOLDER_M430":                 "MODEL_PLACEHOLDER_M429",
+	"MODEL_PLACEHOLDER_M431":                 "MODEL_PLACEHOLDER_M429",
+	"MODEL_PLACEHOLDER_M432":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M433":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M434":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M437":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M438":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M465":                 "MODEL_PLACEHOLDER_M465",
+	"MODEL_PLACEHOLDER_M466":                 "MODEL_PLACEHOLDER_M465",
+	"MODEL_PLACEHOLDER_M467":                 "MODEL_PLACEHOLDER_M465",
+	"MODEL_PLACEHOLDER_M468":                 "MODEL_PLACEHOLDER_M465",
 	"MODEL_PLACEHOLDER_M50":                  "MODEL_GOOGLE_GEMINI_2_5_FLASH",
+	"MODEL_PLACEHOLDER_M525":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M526":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M527":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M528":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M529":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M530":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M531":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M532":                 "MODEL_PLACEHOLDER_M465",
+	"MODEL_PLACEHOLDER_M533":                 "MODEL_PLACEHOLDER_M465",
+	"MODEL_PLACEHOLDER_M534":                 "MODEL_PLACEHOLDER_M465",
+	"MODEL_PLACEHOLDER_M535":                 "MODEL_PLACEHOLDER_M465",
+	"MODEL_PLACEHOLDER_M536":                 "MODEL_PLACEHOLDER_M465",
+	"MODEL_PLACEHOLDER_M537":                 "MODEL_PLACEHOLDER_M537",
+	"MODEL_PLACEHOLDER_M578":                 "MODEL_PLACEHOLDER_M578",
+	"MODEL_PLACEHOLDER_M667":                 "MODEL_PLACEHOLDER_M667",
+	"MODEL_PLACEHOLDER_M668":                 "MODEL_PLACEHOLDER_M667",
+	"MODEL_PLACEHOLDER_M669":                 "MODEL_PLACEHOLDER_M432",
+	"MODEL_PLACEHOLDER_M670":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M681":                 "MODEL_PLACEHOLDER_M667",
 }
 
 // ProfileFor returns the cascade profile of a catalogue model id.
@@ -383,15 +540,15 @@ var profileAliases = map[string]string{
 // map, and the profile's variant payload (when it has one) replaces the
 // plain payload.
 //
-// It reports false for a model the 1.4.8 catalogue does not carry — the
-// caller falls back to the 1.4.4 capture.
+// It reports false for a model the catalogue does not carry, or whose enum
+// has no alias in the document — the caller falls back to a derived config.
 func ProfileFor(modelID string) (Profile, bool) {
 	id := normalize(modelID)
 	for _, cand := range candidates(modelID, id) {
 		if p, ok := profileForID(cand); ok {
-			// 1.5.3 set use_model_reported_token_count on every shipped
-			// profile; the 1.4.8 document (kept as evidence) has false.
-			p.UseModelReportedTokenCount = true
+			// The table already carries the document's
+			// use_model_reported_token_count (true on every
+			// shipped 1.5.19 payload), so nothing is overlaid here.
 			if cp, ok := ConfiguredCompactThreshold(modelID); ok && cp > 0 {
 				p.TokenThreshold = cp
 			}

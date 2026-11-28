@@ -30,7 +30,8 @@ type Actor struct {
 	stepCancel      context.CancelFunc
 	pendingApproval *approvalDecision
 	approvalWake    chan struct{}
-	pendingSteer    []string
+	pendingSteer    []steerEntry
+	pendingRecovery []string
 	pending         map[*TurnHandle]struct{}
 }
 
@@ -40,6 +41,18 @@ type approvalDecision struct {
 	toolCallID string
 	approved   bool
 	feedback   string
+}
+
+// steerEntry is one queued guidance instruction and the turn that owns it.
+//
+// The ownership is what keeps guidance from outliving its turn: a slice with
+// no owner is guidance submitted while the actor was idle, and it belongs to
+// whichever turn starts next. Everything else is claimed only by its own turn,
+// so an instruction that arrives after the last step has begun waiting for the
+// turn to end is discarded with that turn instead of steering an unrelated one.
+type steerEntry struct {
+	instruction string
+	turn        *TurnHandle
 }
 
 // Spawn initializes and launches a new Actor runtime.
@@ -75,7 +88,7 @@ func Spawn(cfg Config) (*Actor, error) {
 		cancel:       cancel,
 		done:         make(chan struct{}),
 		approvalWake: make(chan struct{}, 1),
-		pendingSteer: make([]string, 0),
+		pendingSteer: make([]steerEntry, 0),
 		pending:      make(map[*TurnHandle]struct{}),
 	}
 
@@ -244,13 +257,26 @@ func (a *Actor) CancelTurn(reason string) error {
 		a.mu.Unlock()
 		return ErrTurnNotFound
 	}
-	cancel := a.turnCancel
-	stepCancel := a.stepCancel
+	a.cancelRunLocked(reason)
+	return nil
+}
+
+// cancelRunLocked cancels the turn that is currently running. It expects a.mu
+// held for writing and releases it: the cancels fire after unlocking because a
+// context's cancel runs its children's callbacks synchronously, and one of them
+// can call back into the actor.
+//
+// Detaching the cancellers under the lock is what makes a cancel single-shot:
+// whichever caller gets there first nils them, so a second cancel either finds
+// a different run or reports its turn as gone.
+func (a *Actor) cancelRunLocked(reason string) {
 	handle := a.current
-	a.turnCancel = nil
-	a.stepCancel = nil
+	cancel, stepCancel := a.turnCancel, a.stepCancel
+	a.turnCancel, a.stepCancel = nil, nil
 	a.mu.Unlock()
 
+	// Stop the handle before the contexts: a caller blocked on Events must be
+	// released even if a tool ignores its context.
 	if handle != nil {
 		handle.stop(cancelError(reason))
 	}
@@ -260,7 +286,6 @@ func (a *Actor) CancelTurn(reason string) error {
 	if cancel != nil {
 		cancel()
 	}
-	return nil
 }
 
 // cancelError keeps the caller's reason on the handle's terminal error.
@@ -271,34 +296,98 @@ func cancelError(reason string) error {
 	return ErrTurnCancelled
 }
 
-// Steer injects dynamic guidance into an in-flight turn (or queues guidance for
-// the next turn). It operates concurrently, out-of-band, without cancelling the
-// active step; the loop consumes the queue at the next step boundary.
+// Steer injects dynamic guidance into the actor's in-flight turn. When no turn
+// is running the guidance is queued unowned and adopted by the next turn to
+// start, which is the same behaviour as before turn identity existed.
+//
+// It operates concurrently, out-of-band, without cancelling the active step;
+// the loop consumes the queue at the next step boundary. A caller that holds
+// the turn's handle should prefer TurnHandle.Steer, which cannot land on a
+// different turn.
 func (a *Actor) Steer(instruction string) error {
+	a.mu.RLock()
+	target := a.current
+	a.mu.RUnlock()
+	return a.steerFor(target, instruction)
+}
+
+// steerFor queues one instruction for a specific turn. A nil target is guidance
+// submitted while the actor is idle: it belongs to whichever turn starts next.
+func (a *Actor) steerFor(target *TurnHandle, instruction string) error {
 	instruction = strings.TrimSpace(instruction)
 	if instruction == "" {
 		return errors.New("actor: steer instruction cannot be empty")
 	}
 
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.fsm.State() == StateClosed {
-		a.mu.Unlock()
 		return ErrActorClosed
 	}
-	a.pendingSteer = append(a.pendingSteer, instruction)
-	a.mu.Unlock()
+	if target != nil {
+		if target.sealed {
+			return ErrTurnNotFound
+		}
+		if _, queued := a.pending[target]; !queued {
+			return ErrTurnNotFound
+		}
+	}
+	a.pendingSteer = append(a.pendingSteer, steerEntry{instruction: instruction, turn: target})
 	return nil
 }
 
-// PendingSteer returns a copy of the pending steer instructions waiting to be processed.
+// steerVisibleLocked reports whether a queued instruction belongs to the turn
+// the host is asking about. Unowned guidance is visible to every turn because
+// it has not been claimed yet; guidance owned by another turn is not, which is
+// what stops it from leaking across a turn boundary.
+func (a *Actor) steerVisibleLocked(e steerEntry) bool {
+	return e.turn == nil || e.turn == a.current
+}
+
+// drainSteer claims the guidance this turn may consume: instructions it owns,
+// plus unowned instructions submitted while the actor was idle. Claiming the
+// unowned ones is what keeps a single queue from leaking into a later turn.
+func (a *Actor) drainSteer(h *TurnHandle) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	var taken []string
+	kept := a.pendingSteer[:0]
+	for _, e := range a.pendingSteer {
+		if e.turn == nil || e.turn == h {
+			taken = append(taken, e.instruction)
+			continue
+		}
+		kept = append(kept, e)
+	}
+	a.pendingSteer = kept
+	return taken
+}
+
+// discardSteer drops everything still owned by a turn that has ended.
+func (a *Actor) discardSteer(h *TurnHandle) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	kept := a.pendingSteer[:0]
+	for _, e := range a.pendingSteer {
+		if e.turn != h {
+			kept = append(kept, e)
+		}
+	}
+	a.pendingSteer = kept
+}
+
+// PendingSteer returns a copy of the guidance waiting to be processed for the
+// current turn, including guidance not yet claimed by any turn.
 func (a *Actor) PendingSteer() []string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	if len(a.pendingSteer) == 0 {
-		return nil
+	var res []string
+	for _, e := range a.pendingSteer {
+		if a.steerVisibleLocked(e) {
+			res = append(res, e.instruction)
+		}
 	}
-	res := make([]string, len(a.pendingSteer))
-	copy(res, a.pendingSteer)
 	return res
 }
 
@@ -306,24 +395,31 @@ func (a *Actor) PendingSteer() []string {
 func (a *Actor) PopSteer() (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	n := len(a.pendingSteer)
-	if n == 0 {
-		return "", false
+	for i := len(a.pendingSteer) - 1; i >= 0; i-- {
+		if !a.steerVisibleLocked(a.pendingSteer[i]) {
+			continue
+		}
+		last := a.pendingSteer[i].instruction
+		a.pendingSteer = append(a.pendingSteer[:i], a.pendingSteer[i+1:]...)
+		return last, true
 	}
-	last := a.pendingSteer[n-1]
-	a.pendingSteer = a.pendingSteer[:n-1]
-	return last, true
+	return "", false
 }
 
 // ClearSteer clears and returns all pending steer instructions.
 func (a *Actor) ClearSteer() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.pendingSteer) == 0 {
-		return nil
+	var cleared []string
+	kept := a.pendingSteer[:0]
+	for _, e := range a.pendingSteer {
+		if a.steerVisibleLocked(e) {
+			cleared = append(cleared, e.instruction)
+			continue
+		}
+		kept = append(kept, e)
 	}
-	cleared := a.pendingSteer
-	a.pendingSteer = make([]string, 0)
+	a.pendingSteer = kept
 	return cleared
 }
 
@@ -401,6 +497,10 @@ type TurnHandle struct {
 	done   chan struct{}
 	stopCh chan struct{}
 
+	// sealed is set when the turn can no longer accept guidance. It is guarded
+	// by actor.mu, because a steering caller reaches it through the actor.
+	sealed bool
+
 	// cancelled and cancelReason are guarded by actor.mu; they describe a turn
 	// that was cancelled while it was still queued.
 	cancelled    bool
@@ -440,19 +540,7 @@ func (h *TurnHandle) Cancel(reason string) error {
 	a := h.actor
 	a.mu.Lock()
 	if a.current == h {
-		cancel := a.turnCancel
-		stepCancel := a.stepCancel
-		a.turnCancel = nil
-		a.stepCancel = nil
-		a.mu.Unlock()
-
-		h.stop(cancelError(reason))
-		if stepCancel != nil {
-			stepCancel()
-		}
-		if cancel != nil {
-			cancel()
-		}
+		a.cancelRunLocked(reason)
 		return nil
 	}
 	if _, queued := a.pending[h]; queued {
@@ -463,6 +551,31 @@ func (h *TurnHandle) Cancel(reason string) error {
 	}
 	a.mu.Unlock()
 	return ErrTurnNotFound
+}
+
+// Steer queues guidance for this turn specifically. Unlike Actor.Steer it can
+// never address a different turn: it fails once this turn has stopped accepting
+// guidance, which is when its last step has started and nothing is left to
+// drain the queue before the turn ends.
+//
+// The handle is the identity here for the same reason it is for Cancel: a
+// caller can only steer a turn it holds.
+func (h *TurnHandle) Steer(instruction string) error {
+	return h.actor.steerFor(h, instruction)
+}
+
+// seal stops the turn from accepting further guidance. It is called with the
+// last step's claim so that guidance can never be queued into a turn that has
+// no further step boundary to consume it; such guidance would otherwise be
+// inherited by the next turn.
+func (h *TurnHandle) seal() {
+	if h == nil {
+		return
+	}
+	a := h.actor
+	a.mu.Lock()
+	h.sealed = true
+	a.mu.Unlock()
 }
 
 // emit delivers one event without dropping it. A consumer that stops reading

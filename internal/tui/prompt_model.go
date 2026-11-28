@@ -64,6 +64,11 @@ type PromptModel struct {
 	// on `esc esc` (official-docs/cli/using.md:22), so the first Esc only
 	// arms the clear and the second one performs it.
 	escArmedFor string
+	// transcriptArmed is the first half of the Esc-Esc pair that opens
+	// transcript mode (1.5.19). It is separate from escArmedFor because
+	// that one arms on composer content and this one arms on an EMPTY
+	// composer.
+	transcriptArmed bool
 	// Reference agy: absorb rapid unbracketed Enter key bursts (pasting in terminals
 	// lacking bracketed paste support). Spaced < 10ms, consecutive Enters become '\n'.
 	lastEnterTime   time.Time

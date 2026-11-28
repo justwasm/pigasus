@@ -9,6 +9,43 @@ import (
 	"testing"
 )
 
+// baselineBinary returns the reference binary the tracked baseline was
+// extracted from, so the script compares the baseline against ITSELF.
+//
+// Without this the analyzer picks `~/.openagy/bin/agy` — a symlink that on a
+// long-lived machine still points at an older release — and the run reports
+// that release's drift against the newer baseline. That is a real drift
+// report, but it is not what these two tests assert: they assert that the
+// tracked baseline is internally clean.
+func baselineBinary(t *testing.T) string {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skipf("no home directory: %v", err)
+	}
+	p := filepath.Join(home, ".local", "bin", "agy")
+	if _, err := os.Stat(p); err != nil {
+		t.Skipf("no installed reference binary at %s: %v", p, err)
+	}
+	return p
+}
+
+// pinnedReferenceVersion is the version the tracked baseline was extracted
+// from, read from the drift lock.
+func pinnedReferenceVersion() (string, error) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "internal", "infra", "referencedrift", "reference.lock.json"))
+	if err != nil {
+		return "", err
+	}
+	var lock struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &lock); err != nil {
+		return "", err
+	}
+	return lock.Version, nil
+}
+
 func findRepoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -31,7 +68,7 @@ func TestDriftCheckScript_CleanRun(t *testing.T) {
 	root := findRepoRoot(t)
 	scriptPath := filepath.Join(root, "scripts", "re", "drift_check.sh")
 
-	cmd := exec.Command("bash", scriptPath, "--no-update-docs")
+	cmd := exec.Command("bash", scriptPath, "--binary", baselineBinary(t), "--no-update-docs")
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -92,6 +129,7 @@ func TestDriftCheckScript_JSONReport(t *testing.T) {
 
 	cmd := exec.Command(
 		"bash", scriptPath,
+		"--binary", baselineBinary(t),
 		"--report-json", jsonReportPath,
 		"--report-md", mdReportPath,
 		"--no-update-docs",
@@ -113,8 +151,16 @@ func TestDriftCheckScript_JSONReport(t *testing.T) {
 		t.Fatalf("failed to parse JSON report: %v\nRaw: %s", err, string(rawJSON))
 	}
 
-	if report["baseline_version"] != "1.5.18" {
-		t.Errorf("expected baseline_version 1.5.18, got %v", report["baseline_version"])
+	// The expected version follows the tracked lock rather than a literal,
+	// so a pin bump does not need a second edit here — and a run that
+	// compared against some OTHER baseline still fails, because the
+	// analyzer's default baseline is the pinned extraction.
+	wantVersion, err := pinnedReferenceVersion()
+	if err != nil {
+		t.Fatalf("read the reference pin: %v", err)
+	}
+	if report["baseline_version"] != wantVersion {
+		t.Errorf("expected baseline_version %s, got %v", wantVersion, report["baseline_version"])
 	}
 	// The baseline and the candidate are the same release, so a clean result is
 	// the correct outcome and this assertion has teeth: it fails if the drift

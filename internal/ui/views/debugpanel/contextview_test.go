@@ -111,6 +111,7 @@ func TestTheSourcesNameTheKindOfNumber(t *testing.T) {
 	want := map[string]contextSource{
 		"used":         sourceReported,
 		"last":         sourceReported,
+		"cache":        sourceReported,
 		"wire":         sourceMeasured,
 		"estimate":     sourceDerived,
 		"window":       sourceConfigured,

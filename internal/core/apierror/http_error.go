@@ -774,8 +774,21 @@ func IsAuthFailureErr(err error) bool {
 }
 
 // IsConnectionDroppedErr reports whether err represents a dropped transport connection.
+//
+// An HTTP/2 RST_STREAM counts when its code says a fresh request can survive
+// it (see HTTP2StreamReset); the protocol-violation family does not, because
+// retrying it only reproduces the failure.
 func IsConnectionDroppedErr(err error) bool {
 	if err == nil {
+		return false
+	}
+	// The code decides, once: a terminal reset must not be pulled back in by
+	// the phrase scan below, which cannot tell PROTOCOL_ERROR from
+	// INTERNAL_ERROR.
+	switch HTTP2StreamReset(err) {
+	case StreamResetRetryable:
+		return true
+	case StreamResetTerminal:
 		return false
 	}
 	msg := strings.ToLower(err.Error())
@@ -786,7 +799,19 @@ func IsConnectionDroppedErr(err error) bool {
 		strings.Contains(msg, "connection refused") ||
 		strings.Contains(msg, "operation timed out") ||
 		strings.Contains(msg, "connection timed out") ||
-		strings.Contains(msg, "unexpected eof")
+		strings.Contains(msg, "unexpected eof") ||
+		// HTTP/2 stream- and connection-level failures that reach us as
+		// text: a peer that re-words the frame, and the connection-level
+		// errors net/http does not export as a type (its
+		// http2.ConnectionError is a bare ErrCode with no As method).
+		strings.Contains(msg, "stream error: stream id") ||
+		strings.Contains(msg, "connection error: ") ||
+		strings.Contains(msg, "http2: stream closed") ||
+		strings.Contains(msg, "http2: client connection lost") ||
+		strings.Contains(msg, "http2: client conn is closed") ||
+		strings.Contains(msg, "http2: client conn not usable") ||
+		strings.Contains(msg, "http2: server sent goaway") ||
+		strings.Contains(msg, "graceful shutdown goaway")
 }
 
 // IsScopeMismatch reports whether this HTTPError is the AGY "OAuth

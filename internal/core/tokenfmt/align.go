@@ -150,6 +150,22 @@ func (r *TokenReconciler) CalibratedFactor() float64 {
 	return r.calibratedFactor
 }
 
+// CurrentDivisor returns the divisor Estimate is using right now:
+// the base divisor adjusted by the calibration factor.
+//
+// It is what an estimate row has to print to be readable. "80 KB ÷ 3"
+// describes the flat reference divisor; if the session has calibrated to
+// 2.4, the row that says ÷3 is quoting a number the estimator is not using.
+func (r *TokenReconciler) CurrentDivisor() float64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	d := r.baseDivisor * r.calibratedFactor
+	if d <= 0 {
+		return 3.0
+	}
+	return d
+}
+
 func (r *TokenReconciler) formatAlignmentLocked(a TokenAlignment) string {
 	cachedStr := ""
 	if a.ReportedCachedTokens > 0 {

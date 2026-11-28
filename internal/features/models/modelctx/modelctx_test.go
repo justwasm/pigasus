@@ -32,10 +32,11 @@ func TestCatalogueLimits(t *testing.T) {
 		reserve int
 	}{
 		// MODEL_PLACEHOLDER_M318/M319/M320 — maxTokens 1048576, checkpoint
-		// limit 256000, checkpoint output 16384.
-		{"gemini-3.8-flash-high", 256_000, 16_384},
-		{"gemini-3.8-flash-medium", 256_000, 16_384},
-		{"gemini-3.8-flash-low", 256_000, 16_384},
+		// limit 256000, checkpoint output 32768 (16 384 at 1.5.3; 1.5.19
+		// raised every SAME_MODEL family's output cap).
+		{"gemini-3.8-flash-high", 256_000, 32_768},
+		{"gemini-3.8-flash-medium", 256_000, 32_768},
+		{"gemini-3.8-flash-low", 256_000, 32_768},
 		// MODEL_PLACEHOLDER_M35/M26 — maxTokens 250000, checkpoint limit
 		// 160000, checkpoint output 16384.
 		{"claude-sonnet-4-6", 160_000, 16_384},

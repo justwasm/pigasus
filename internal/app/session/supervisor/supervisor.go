@@ -252,6 +252,22 @@ func (s *Supervisor) RewindToStep(index int) rewind.Result {
 	return r
 }
 
+// RewindBeforePrompt rewinds the session to before the prompt at index.
+//
+// This is the transcript browser's `r`: it drops the prompt and everything
+// after it, so the prompt can be edited and sent again (agy 1.5.19).
+func (s *Supervisor) RewindBeforePrompt(index int) rewind.Result {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := rewind.RewindBeforePrompt(s.session, index)
+	s.session = r.Session
+	if s.trajSeededLen > len(s.session) {
+		s.trajSeededLen = len(s.session)
+	}
+	s.pruneTrajLoadedLocked()
+	return r
+}
+
 func (s *Supervisor) pruneTrajLoadedLocked() {
 	if len(s.session) == 0 {
 		s.trajLoaded = nil

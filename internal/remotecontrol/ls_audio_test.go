@@ -129,7 +129,7 @@ func TestAnUnknownSessionAnswersNotFound(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s answered, want a not-found", method)
 		}
-		var coded *rpc.CodedError
+		var coded *rpc.ErrorBody
 		if !errors.As(err, &coded) {
 			t.Fatalf("the error is %T, want a coded error", err)
 		}

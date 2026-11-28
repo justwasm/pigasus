@@ -51,11 +51,6 @@ type Category struct {
 	// The reference's own capture puts the system prompt's cells first
 	// (cycle 224); the categories that follow keep their row order.
 	Lead bool
-
-	// Estimated marks a count the host could not measure and filled from a
-	// built-in figure. The row shows it with a leading "~" so a figure that
-	// never changes cannot be mistaken for a measurement.
-	Estimated bool
 }
 
 // Categories returns the breakdown's visible categories, in the
@@ -97,7 +92,7 @@ type bucketDesc struct {
 	lead bool
 	// pick returns the breakdown's value for this bucket. Used instead of a
 	// field name so the table can stay a package-level value.
-	pick func(Breakdown) (tokens int, estimated bool)
+	pick func(Breakdown) int
 }
 
 // bucketDescs is every bucket, in the reference's row order.
@@ -114,33 +109,33 @@ type bucketDesc struct {
 // two glyph names for every system row.
 var bucketDescs = []bucketDesc{
 	{label: "User messages", marker: UserRowMarker, cell: UserGlyph, always: true,
-		pick: func(b Breakdown) (int, bool) { return b.User, false }},
+		pick: func(b Breakdown) int { return b.User }},
 	{label: "Agent responses", marker: AgentGlyph, cell: AgentGlyph, always: true,
-		pick: func(b Breakdown) (int, bool) { return b.Agent, false }},
+		pick: func(b Breakdown) int { return b.Agent }},
 	{label: "Tool calls", marker: ToolRowMarker, cell: ToolGlyph, always: true,
-		pick: func(b Breakdown) (int, bool) { return b.Tool, false }},
+		pick: func(b Breakdown) int { return b.Tool }},
 
 	{label: "System prompt", marker: SystemGlyph, cell: SystemCellGlyph, lead: true,
-		pick: func(b Breakdown) (int, bool) { return b.SystemPrompt, b.SystemPromptEstimated }},
+		pick: func(b Breakdown) int { return b.SystemPrompt }},
 	{label: "System tools", marker: SystemGlyph, cell: SystemCellGlyph,
-		pick: func(b Breakdown) (int, bool) { return b.SystemTools, b.SystemToolsEstimated }},
+		pick: func(b Breakdown) int { return b.SystemTools }},
 	{label: "System overhead", marker: SystemGlyph, cell: SystemCellGlyph,
-		pick: func(b Breakdown) (int, bool) { return b.SystemOverhead, false }},
+		pick: func(b Breakdown) int { return b.SystemOverhead }},
 
 	{label: "Rules", marker: SystemGlyph, cell: SystemCellGlyph,
-		pick: func(b Breakdown) (int, bool) { return b.Rules, b.RulesEstimated }},
+		pick: func(b Breakdown) int { return b.Rules }},
 	{label: "Skills", marker: SystemGlyph, cell: SystemCellGlyph,
-		pick: func(b Breakdown) (int, bool) { return b.Skills, b.SkillsEstimated }},
+		pick: func(b Breakdown) int { return b.Skills }},
 	{label: "Subagents", marker: SystemGlyph, cell: SystemCellGlyph,
-		pick: func(b Breakdown) (int, bool) { return b.Subagents, b.SubagentsEstimated }},
+		pick: func(b Breakdown) int { return b.Subagents }},
 	{label: "Workflows", marker: SystemGlyph, cell: SystemCellGlyph,
-		pick: func(b Breakdown) (int, bool) { return b.Workflows, false }},
+		pick: func(b Breakdown) int { return b.Workflows }},
 	{label: "Plugins", marker: SystemGlyph, cell: SystemCellGlyph,
-		pick: func(b Breakdown) (int, bool) { return b.Plugins, false }},
+		pick: func(b Breakdown) int { return b.Plugins }},
 	{label: "MCP tools", marker: SystemGlyph, cell: SystemCellGlyph,
-		pick: func(b Breakdown) (int, bool) { return b.MCPTools, false }},
+		pick: func(b Breakdown) int { return b.MCPTools }},
 	{label: "System messages", marker: SystemCellGlyph, cell: SystemCellGlyph,
-		pick: func(b Breakdown) (int, bool) { return b.SystemMessages, b.SystemMessagesEstimated }},
+		pick: func(b Breakdown) int { return b.SystemMessages }},
 }
 
 // allCategories returns every category the breakdown knows, in the
@@ -149,15 +144,13 @@ var bucketDescs = []bucketDesc{
 func (b Breakdown) allCategories() []Category {
 	out := make([]Category, len(bucketDescs))
 	for i, d := range bucketDescs {
-		tokens, estimated := d.pick(b)
 		out[i] = Category{
-			Label:     d.label,
-			Marker:    d.marker,
-			Cell:      d.cell,
-			Tokens:    tokens,
-			Always:    d.always,
-			Lead:      d.lead,
-			Estimated: estimated,
+			Label:  d.label,
+			Marker: d.marker,
+			Cell:   d.cell,
+			Tokens: d.pick(b),
+			Always: d.always,
+			Lead:   d.lead,
 		}
 	}
 	return out

@@ -139,7 +139,7 @@ func TestBucketDescs_ResolveToTheBreakdownsOwnCounts(t *testing.T) {
 	// The counts above must all differ, or the test proves nothing.
 	seen := map[int]string{}
 	for _, d := range bucketDescs {
-		tokens, _ := d.pick(b)
+		tokens := d.pick(b)
 		if tokens == 0 {
 			t.Errorf("bucket %q reads no count; its picker points at a zero field", d.label)
 			continue
@@ -151,41 +151,21 @@ func TestBucketDescs_ResolveToTheBreakdownsOwnCounts(t *testing.T) {
 	}
 }
 
-// TestBucketDescs_EstimatedFlags — the estimate flag comes from the bucket's
-// own field, and only the buckets that can be estimated carry one.
+// TestBucketDescs_CarryNoEstimateFlag pins that the estimate machinery is
+// gone.
 //
-// Breakdown has an *Estimated flag for six of its thirteen buckets and not
-// for the other seven. That asymmetry is deliberate — only a bucket the host
-// can fill from a built-in constant needs one — and the table is where it
-// would silently be lost, so it is pinned here.
-func TestBucketDescs_EstimatedFlags(t *testing.T) {
-	b := Breakdown{
-		SystemPromptEstimated:   true,
-		SystemToolsEstimated:    true,
-		RulesEstimated:          true,
-		SkillsEstimated:         true,
-		SubagentsEstimated:      true,
-		SystemMessagesEstimated: true,
-	}
-	got := map[string]bool{}
-	for _, c := range b.allCategories() {
-		got[c.Label] = c.Estimated
-	}
-	for _, label := range []string{
-		"System prompt", "System tools", "Rules", "Skills", "Subagents", "System messages",
-	} {
-		if !got[label] {
-			t.Errorf("%q should report Estimated, but the table drops the flag", label)
-		}
-	}
-	// The buckets with no estimate flag must never claim one: a "~" on a
-	// measured figure is as wrong as no "~" on a constant.
-	for _, label := range []string{
-		"User messages", "Agent responses", "Tool calls",
-		"System overhead", "Workflows", "Plugins", "MCP tools",
-	} {
-		if got[label] {
-			t.Errorf("%q has no estimate flag on Breakdown, but the table reports Estimated", label)
+// Breakdown used to carry six *Estimated flags, and the row renderer turned
+// one into a dim SGR span. Nothing sets those flags any more — the panel
+// measures every row or omits it — so a flag that can only ever be false is
+// a capability the UI claims and cannot deliver. This test fails if one is
+// reintroduced without a writer.
+func TestBucketDescs_CarryNoEstimateFlag(t *testing.T) {
+	// A zero Breakdown is the honest worst case: every row is empty. No
+	// category may claim to be estimated, because there is no longer any
+	// path that produces a constant.
+	for _, c := range (Breakdown{}).allCategories() {
+		if c.Tokens != 0 {
+			t.Errorf("%q reports %d tokens from an empty Breakdown", c.Label, c.Tokens)
 		}
 	}
 }

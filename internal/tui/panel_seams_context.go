@@ -18,6 +18,7 @@ import (
 	"github.com/justwasm/pigasus/internal/core/backend"
 	"github.com/justwasm/pigasus/internal/core/compaction"
 	"github.com/justwasm/pigasus/internal/core/confhome"
+	"github.com/justwasm/pigasus/internal/core/tokenfmt"
 	"github.com/justwasm/pigasus/internal/features/models/modelctx"
 	"github.com/justwasm/pigasus/internal/ui/editor/vimkeys"
 	"github.com/justwasm/pigasus/internal/ui/toolsteps"
@@ -36,8 +37,8 @@ import (
 	"github.com/justwasm/pigasus/internal/ui/panelregistry"
 	"github.com/justwasm/pigasus/internal/ui/tuilib"
 	"github.com/justwasm/pigasus/internal/ui/views/changelog"
-	"github.com/justwasm/pigasus/internal/ui/views/hostactions"
 	"github.com/justwasm/pigasus/internal/ui/views/debugpanel"
+	"github.com/justwasm/pigasus/internal/ui/views/hostactions"
 	projectspanel "github.com/justwasm/pigasus/internal/ui/views/projects"
 )
 
@@ -49,14 +50,74 @@ func (m *RootModel) sessionTokenTotals() (prompt, completion int) {
 		int(atomic.LoadInt64(&m.session.store.SessionCompletionTokens))
 }
 
+// sessionCachedTokens returns the session's cumulative cache-read count.
+//
+// It is the provider's own figure, not an estimate: every usage block that
+// carried a cache counter added to it. Zero means "no provider stated one",
+// which is the common case for a transport that does not report cache
+// accounting at all — not "nothing was cached".
+func (m *RootModel) sessionCachedTokens() int {
+	if m == nil {
+		return 0
+	}
+	return int(atomic.LoadInt64(&m.session.store.SessionCachedTokens))
+}
+
+// lastTurnCachedTokens returns the last completed turn's cache-read count.
+func (m *RootModel) lastTurnCachedTokens() int {
+	if m == nil {
+		return 0
+	}
+	return int(atomic.LoadInt64(&m.session.store.LastTurnCachedTokens))
+}
+
 func (m *RootModel) recordTurnUsage(meta *backend.ChunkMeta) {
 	if m == nil || meta == nil {
 		return
 	}
 	atomic.AddInt64(&m.session.store.SessionPromptTokens, int64(meta.PromptTokens))
 	atomic.AddInt64(&m.session.store.SessionCompletionTokens, int64(meta.CompletionTokens))
+	atomic.AddInt64(&m.session.store.SessionCachedTokens, int64(meta.CachedTokens))
 	atomic.StoreInt64(&m.session.store.LastTurnPromptTokens, int64(meta.PromptTokens))
 	atomic.StoreInt64(&m.session.store.LastTurnCompletionTokens, int64(meta.CompletionTokens))
+	atomic.StoreInt64(&m.session.store.LastTurnCachedTokens, int64(meta.CachedTokens))
+	m.observeTokenAlignment()
+}
+
+// observeTokenAlignment feeds the session's estimator one sample: the bytes
+// the last request actually put on the wire against the occupancy the
+// provider reported for it.
+//
+// Occupancy, not billing. The provider's prompt count excludes cache reads
+// for some dialects (Anthropic says so outright; DeepSeek's
+// prompt_cache_hit_tokens is reported beside the total), and calibrating a
+// bytes-per-token divisor against the *billed* number would teach the
+// estimator that a cache-heavy session runs at ~19 bytes per token. The
+// cache count is added back here for exactly that reason.
+func (m *RootModel) observeTokenAlignment() {
+	if m == nil {
+		return
+	}
+	recs := wirelog.Shared().Records()
+	if len(recs) == 0 {
+		return
+	}
+	last := recs[len(recs)-1]
+	if last.RequestBytes <= 0 {
+		return
+	}
+	prompt := int(atomic.LoadInt64(&m.session.store.LastTurnPromptTokens))
+	cached := int(atomic.LoadInt64(&m.session.store.LastTurnCachedTokens))
+	completion := int(atomic.LoadInt64(&m.session.store.LastTurnCompletionTokens))
+	// LastTurnPromptTokens is already occupancy for the dialects that fold
+	// the cache counters in (Anthropic via AnthropicInputTokens, [OI] via
+	// prompt_tokens which includes cached). For a dialect that reports the
+	// miss count only, the cache count is what turns it into occupancy.
+	occupancy := prompt
+	if cached > 0 && cached > prompt {
+		occupancy = cached
+	}
+	tokenfmt.Observe(int(last.RequestBytes), occupancy, completion, cached)
 }
 
 func (m *RootModel) externalStateFor() *statusline.State {
@@ -337,43 +398,29 @@ func (m *RootModel) contextState() contextpanel.State {
 		st.Mode = contextpanel.ModeLive
 		st.User, st.Agent, st.Tool = m.sessionTokenCounts()
 	}
-	// Each count below is measured where the host can measure it. When it
-	// cannot — a run mode with no prompt built, a transport that reports no
-	// tool declarations — the row falls back to a built-in figure, and the
-	// flag says so: the panel renders it with a "~" so a number that never
-	// changes is not read as a measurement.
+	// Every count below is measured, and a count of zero means zero.
+	//
+	// These rows used to fall back to a built-in figure (4500 / 4400 /
+	// 10200 / 706 / 7100 / 13500) whenever the measurement came back
+	// empty, and mark the row "estimated" with a dim SGR. That made the
+	// panel's *total* — the headline number and the grid fill — mostly
+	// invention for a fresh session: a two-message conversation reported
+	// 40.7k of which 13.5k was the System-messages constant alone.
+	//
+	// A category that genuinely consumes nothing is not a row: the
+	// reference shows a category only while it consumes tokens (see
+	// Category), so the honest zero hides the row rather than filling it
+	// with a number that never moves. The prompt sections are built from
+	// the session's own options, so "empty" here means the user really
+	// has no rules, no skills, no subagents and no tools — not that this
+	// run mode could not measure them.
 	base, rules, skills, subagents := m.promptCategoryTokens()
 	st.SystemPrompt = base - rules
-	if st.SystemPrompt <= 0 && m.session.agentBody == "" {
-		st.SystemPrompt = 4500
-		st.SystemPromptEstimated = true
-	}
 	st.Rules = rules
-	if st.Rules <= 0 && m.session.agentBody == "" {
-		st.Rules = 4400
-		st.RulesEstimated = true
-	}
 	st.Skills = skills
-	if st.Skills <= 0 && m.session.agentBody == "" {
-		st.Skills = 10200
-		st.SkillsEstimated = true
-	}
 	st.Subagents = subagents
-	if st.Subagents <= 0 && m.session.agentBody == "" {
-		st.Subagents = 706
-		st.SubagentsEstimated = true
-	}
-	tools := m.wireToolDecls()
-	st.SystemTools = contextpanel.ToolTokenEstimate(tools)
-	if st.SystemTools <= 0 {
-		st.SystemTools = 7100
-		st.SystemToolsEstimated = true
-	}
+	st.SystemTools = contextpanel.ToolTokenEstimate(m.wireToolDecls())
 	st.SystemMessages = contextpanel.SystemMessageTokens(m.SessionMessages())
-	if st.SystemMessages <= 0 {
-		st.SystemMessages = 13500
-		st.SystemMessagesEstimated = true
-	}
 	resumeTokens := contextpanel.CheckpointBufferTokens(m.SessionMessages())
 	st.User -= resumeTokens
 	if st.User < 0 {
@@ -763,9 +810,9 @@ func (m *RootModel) debugPanel() *debugpanel.Panel {
 // actually left.
 func (m *RootModel) debugContextState() debugpanel.ContextState {
 	st := debugpanel.ContextState{
-		Model:  m.contextModel(),
-		Width:  m.viewport.width,
-		Messages: m.session.messageCount(),
+		Model:     m.contextModel(),
+		Width:     m.viewport.width,
+		Messages:  m.session.messageCount(),
 		Streaming: m.conversation.streaming,
 	}
 	st.WindowTokens = m.statusContextWindow(m.contextModel())
@@ -773,7 +820,10 @@ func (m *RootModel) debugContextState() debugpanel.ContextState {
 
 	st.LastPromptTokens = int(atomic.LoadInt64(&m.session.store.LastTurnPromptTokens))
 	st.LastCompletionTokens = int(atomic.LoadInt64(&m.session.store.LastTurnCompletionTokens))
+	st.LastCachedTokens = m.lastTurnCachedTokens()
 	st.SessionPromptTokens, st.SessionCompletionTokens = m.sessionTokenTotals()
+	st.SessionCachedTokens = m.sessionCachedTokens()
+	st.EstimateDivisor = tokenfmt.SessionDivisor()
 	st.Compactions = compaction.History()
 
 	// The newest exchange is the request the last turn put on the wire, and
@@ -991,32 +1041,23 @@ func (m *RootModel) collectContextFileSections() []contextpanel.FileSection {
 	}
 
 	// 2. Skill files · /skill
+	//
+	// The row is measured from the prompt's own options, not by walking
+	// the skill directories again: a skill costs the prompt one list entry
+	// (`- name (path): description`), and its SKILL.md body is not in the
+	// request until the model reads it. Walking the filesystem here used
+	// to report the whole file, which is why this footer disagreed with
+	// the "Skills" row above it.
+	//
+	// A skill the model has actually read this session is a different
+	// story, and the Tool calls row already counts it: the read_file
+	// result is a tool result like any other.
 	var skillEntries []contextpanel.FileEntry
-	skillDirs := []string{
-		filepath.Join(home, ".gemini", "skills"),
-		filepath.Join(confhome.Antigravity(), "skills"),
-	}
-	for _, sdir := range skillDirs {
-		if entries, err := os.ReadDir(sdir); err == nil {
-			for _, e := range entries {
-				if e.IsDir() {
-					skillPath := filepath.Join(sdir, e.Name(), "SKILL.md")
-					if fi, err := os.Stat(skillPath); err == nil && fi.Size() > 0 {
-						tokens := int((fi.Size() + 3) / 4)
-						skillEntries = append(skillEntries, contextpanel.FileEntry{
-							Path:   tildeHome(skillPath),
-							Tokens: tokens,
-						})
-						if len(skillEntries) >= 5 {
-							break
-						}
-					}
-				}
-			}
-		}
-		if len(skillEntries) >= 5 {
-			break
-		}
+	for _, s := range m.promptOptions().Skills {
+		skillEntries = append(skillEntries, contextpanel.FileEntry{
+			Path:   tildeHome(s.Path),
+			Tokens: agyprompt.SkillListEntryTokens(s),
+		})
 	}
 	if len(skillEntries) > 0 {
 		sections = append(sections, contextpanel.FileSection{
@@ -1027,17 +1068,22 @@ func (m *RootModel) collectContextFileSections() []contextpanel.FileSection {
 	}
 
 	// 3. Knowledge files · /rules
+	//
+	// The entries are the rules the prompt actually renders, measured the
+	// way it renders them: an inlined rule costs its body plus its
+	// `<RULE[label]>` wrapper, a model_decision rule costs one pointer
+	// line. Listing only `<workspace>/AGENTS.md` — as this section used to
+	// — both missed the global GEMINI.md and plugin rules and measured a
+	// different thing from the "Rules" row above it.
 	var ruleEntries []contextpanel.FileEntry
-	ws := m.session.cwd
-	if ws == "" {
-		ws, _ = os.Getwd()
-	}
-	agentsPath := filepath.Join(ws, "AGENTS.md")
-	if fi, err := os.Stat(agentsPath); err == nil && fi.Size() > 0 {
-		tokens := int((fi.Size() + 3) / 4)
+	for _, r := range m.promptOptions().UserRules {
+		path := r.Path
+		if path == "" {
+			path = r.Label
+		}
 		ruleEntries = append(ruleEntries, contextpanel.FileEntry{
-			Path:   tildeHome(agentsPath),
-			Tokens: tokens,
+			Path:   tildeHome(path),
+			Tokens: agyprompt.RuleFileTokens(r),
 		})
 	}
 	if len(ruleEntries) > 0 {
@@ -1049,6 +1095,10 @@ func (m *RootModel) collectContextFileSections() []contextpanel.FileSection {
 	}
 
 	// 4. System files · auto-loaded
+	ws := m.session.cwd
+	if ws == "" {
+		ws, _ = os.Getwd()
+	}
 	var systemEntries []contextpanel.FileEntry
 	sysCandidates := []string{
 		filepath.Join(home, ".gemini", "GEMINI.md"),

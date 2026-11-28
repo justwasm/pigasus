@@ -22,6 +22,7 @@ import (
 	"github.com/justwasm/pigasus/internal/core/confhome"
 	"github.com/justwasm/pigasus/internal/core/settings"
 	"github.com/justwasm/pigasus/internal/core/slashparse"
+	"github.com/justwasm/pigasus/internal/core/tokenfmt"
 	accounts "github.com/justwasm/pigasus/internal/features/accounts/core"
 	"github.com/justwasm/pigasus/internal/features/auth"
 	"github.com/justwasm/pigasus/internal/features/models"
@@ -75,6 +76,11 @@ func (m *RootModel) hostActionSeams() hostactions.Seams {
 			m.conversation.streamedText = false
 			m.session.wireSettingsPending = true
 			m.session.store.ResetSessionTokens()
+			// A new conversation is a new prompt shape — different rules,
+			// different skills, possibly a different model — so the
+			// estimator's calibration from the old one is not evidence
+			// about this one.
+			tokenfmt.ResetSessionReconciler()
 			m.session.autoTitle = ""
 			m.session.conversationID = newConversationID()
 			m.session.conversationStarted = false

@@ -31,7 +31,6 @@ import (
 	"github.com/justwasm/pigasus/internal/ui/toolsteps"
 	"github.com/justwasm/pigasus/internal/ui/transcript"
 	"github.com/justwasm/pigasus/internal/ui/views/contextpanel"
-	"github.com/justwasm/pigasus/palette"
 )
 
 // bigToolOutput is roughly 40k tokens at the reference's 3-bytes-per-token
@@ -165,49 +164,39 @@ func TestCompactionBannerCountsToolResults(t *testing.T) {
 	}
 }
 
-// TestFallbackCountsAreMarkedEstimated pins fix 4: a row filled from a
-// built-in figure says so, so a number that never moves is not read as a
-// measurement.
-func TestFallbackCountsAreMarkedEstimated(t *testing.T) {
+// TestNoCategoryIsFabricated pins the opposite of what this test used to
+// pin.
+//
+// The /context panel once filled any empty row from a built-in constant
+// (13500 for System messages, 10200 for Skills, and so on) and marked it
+// with a dim SGR span. The flag made the row honest but the *total* was
+// still mostly invention: a fresh two-message session reported 40.7k of
+// context, 13.5k of which was the System-messages constant alone. The
+// constants are gone, so this test now asserts that a session with no
+// system message reports no System-messages row at all.
+func TestNoCategoryIsFabricated(t *testing.T) {
 	m := &RootModel{session: sessionState{model: "Gemini 3.8 Flash (High)"}}
 	m.viewport.width = 120
 	m.setSessionMessages([]backend.Message{{Role: "user", Content: "hello"}})
 
 	st := m.contextState()
-	if !st.SystemMessagesEstimated {
-		t.Fatalf("SystemMessagesEstimated = false; the run mode measured no system messages")
+	if st.SystemMessages != 0 {
+		t.Fatalf("SystemMessages = %d for a session with no system message; want 0 (a constant was fabricated)", st.SystemMessages)
 	}
-	// The mark must be a span, not a character: the reference pins this
-	// panel's layout byte for byte, so a "~" would shift every cell after it.
-	// The visible width of the row is what has to stay put.
-	// The mark must be a span, not a character: the reference pins this
-	// panel's layout byte for byte, so a "~" would shift every cell after it.
-	// Check the row itself — the file list below carries "~" in home paths.
-	var row string
 	for _, l := range contextpanel.Lines(st) {
 		if strings.Contains(l, "System messages:") {
-			row = l
-			break
+			t.Errorf("a zero-token category is rendered as a row:\n%q", l)
 		}
 	}
-	if row == "" {
-		t.Fatalf("no System messages row in the panel")
-	}
-	if strings.Contains(row, "~") {
-		t.Errorf("the estimated row inserts a character; the reference's layout is pinned byte for byte:\n%q", row)
-	}
-	if !strings.Contains(row, palette.SubtleOpen+contextpanel.TokenLabel(st.SystemMessages)) {
-		t.Errorf("the estimated count is not marked with its own span:\n%q", row)
-	}
 
-	// A measured count is not marked.
+	// A session that really has one reports it, measured.
 	m.setSessionMessages([]backend.Message{
 		{Role: "user", Content: "hello"},
 		{Role: "system", Content: "<SYSTEM_MESSAGE>task finished</SYSTEM_MESSAGE>"},
 	})
 	st = m.contextState()
-	if st.SystemMessagesEstimated {
-		t.Errorf("SystemMessagesEstimated = true, want false — the count was measured")
+	if st.SystemMessages <= 0 {
+		t.Errorf("SystemMessages = %d, want the measured count", st.SystemMessages)
 	}
 }
 

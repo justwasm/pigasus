@@ -50,6 +50,10 @@ type anthropicResponse struct {
 	Usage      struct {
 		InputTokens  int `json:"input_tokens"`
 		OutputTokens int `json:"output_tokens"`
+		// Cache reads/writes are reported beside input_tokens and are not
+		// included in it, but they do occupy the window.
+		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 	} `json:"usage"`
 }
 
@@ -89,13 +93,19 @@ func (p *anthropicProvider) Chat(ctx context.Context, req ChatRequest) (ChatResp
 			content += c.Text
 		}
 	}
+	occupancy, cached := AnthropicInputTokens(
+		parsed.Usage.InputTokens,
+		parsed.Usage.CacheReadInputTokens,
+		parsed.Usage.CacheCreationInputTokens,
+	)
 	return ChatResponse{
 		Content:      content,
 		Model:        parsed.Model,
 		FinishReason: parsed.StopReason,
-		PromptTokens: parsed.Usage.InputTokens,
+		PromptTokens: occupancy,
 		OutputTokens: parsed.Usage.OutputTokens,
-		TotalTokens:  parsed.Usage.InputTokens + parsed.Usage.OutputTokens,
+		TotalTokens:  occupancy + parsed.Usage.OutputTokens,
+		CachedTokens: cached,
 		Raw:          raw,
 	}, nil
 }
@@ -208,13 +218,22 @@ func updateMessageDelta(payload string, meta **StreamMeta) {
 		Usage struct {
 			InputTokens  int `json:"input_tokens"`
 			OutputTokens int `json:"output_tokens"`
+			// The terminal delta repeats the cache split.
+			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal([]byte(payload), &d); err == nil {
+		occupancy, cached := AnthropicInputTokens(
+			d.Usage.InputTokens,
+			d.Usage.CacheReadInputTokens,
+			d.Usage.CacheCreationInputTokens,
+		)
 		*meta = &StreamMeta{
-			PromptTokens:     d.Usage.InputTokens,
+			PromptTokens:     occupancy,
 			CompletionTokens: d.Usage.OutputTokens,
-			TotalTokens:      d.Usage.InputTokens + d.Usage.OutputTokens,
+			TotalTokens:      occupancy + d.Usage.OutputTokens,
+			CachedTokens:     cached,
 		}
 	}
 }

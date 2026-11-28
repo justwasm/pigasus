@@ -26,6 +26,18 @@ has its own lossless event stream.
 6. **The actor owns no policy it cannot enforce.** Scheduling, step caps and
    compaction belong to the host; what remains here is the turn loop, the
    approval wait and the trajectory.
+7. **A turn is a sequence of steps, and a step has one exit.** `executeTurn`
+   only sequences; `stepOnce` runs one step; `finalizeStep` is the single place
+   a step's terminal state is computed. A step can end done, errored, cancelled
+   or interrupted, and the differences are declared as a `stepOutcome` at the
+   call site rather than re-implemented per branch.
+8. **Cold storage is cheap to read.** Tiers move historical turns to disk, and
+   the context materializer runs on every model call, so a cold read must not be
+   repeated: a turn read back is memoized in `coldCache`, and the on-disk chunk
+   index is discovered once (`coldScanned`) instead of globbing `*.sst` per
+   lookup. Both live under their own mutex, so materialization never needs a
+   write lock on the trajectory and two concurrent materializers cannot race the
+   index. A reset, a re-tier or a different cold directory drops both.
 
 ## API
 
@@ -36,6 +48,7 @@ has its own lossless event stream.
 | `Prompt(ctx, text)` | the same with the actor's default configuration |
 | `TurnHandle.Events/Done/Err/Cancel` | follow, await, cancel that turn |
 | `Steer / PendingSteer / PopSteer / ClearSteer` | guidance queue for the next step boundary |
+| `TurnHandle.Steer` | the same, addressed to one turn |
 | `CancelTurn(reason)` | cancel the running turn (the host has no handle for it) |
 | `Approve(toolCallID, …)` | answer the waiting approval |
 | `State / Trajectory / ResetHistory` | inspect and reset history |
@@ -55,11 +68,24 @@ immediately:
 |---|---|
 | `CancelTurn(reason)` | interrupts the running turn, whichever submission started it |
 | `TurnHandle.Cancel(reason)` | cancels that turn, running or still queued |
-| `Steer(instruction)` | queues guidance for the next step boundary |
+| `Steer(instruction)` | queues guidance for the current turn's next step boundary |
+| `TurnHandle.Steer(instruction)` | the same, addressed to one turn |
 | `Approve(toolCallID, …)` | answers the waiting approval |
 
-Cancellation is scoped by the **handle**, not by an id: a caller can only
-cancel a turn it holds.
+Cancellation and steering are both scoped by the **handle**, not by an id: a
+caller can only cancel or steer a turn it holds.
+
+Guidance has an owner. `TurnHandle.Steer` names its turn; `Actor.Steer` targets
+the running turn, or queues unowned guidance for the next turn to start when the
+actor is idle. Unowned guidance is adopted by the next turn and claimed once; a
+turn's own guidance is dropped when that turn ends, so an instruction can never
+be replayed to an unrelated turn.
+
+The actor's own recovery instruction ("the stream was interrupted, continue")
+travels in its own queue and is recorded as `TurnRecord.Recoveries` /
+`Step.Recovery`, not as user guidance. Both reach the model as a plain user
+message, because that is what the reference sends, but a reader can tell them
+apart.
 
 ### 2. Events
 

@@ -126,6 +126,9 @@ func (c *Child) State() string {
 
 // setState moves the child to a new state.
 func (c *Child) setState(state string) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	c.state = state
 	c.mu.Unlock()

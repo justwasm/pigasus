@@ -313,6 +313,11 @@ type responsesSSEResponse struct {
 		InputTokens  int `json:"input_tokens"`
 		OutputTokens int `json:"output_tokens"`
 		TotalTokens  int `json:"total_tokens"`
+		// The Responses API reports the cache split under
+		// input_tokens_details, not prompt_tokens_details.
+		InputTokensDetails struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
 	} `json:"usage,omitempty"`
 }
 
@@ -439,6 +444,7 @@ func (c *GatewayClient) handleResponsesSSELine(ctx context.Context, line string,
 				PromptTokens:     ev.Response.Usage.InputTokens,
 				CompletionTokens: ev.Response.Usage.OutputTokens,
 				TotalTokens:      ev.Response.Usage.TotalTokens,
+				CachedTokens:     ev.Response.Usage.InputTokensDetails.CachedTokens,
 			}
 		}
 		if ev.Type == "response.incomplete" || (ev.Response != nil && ev.Response.Status == "incomplete") {

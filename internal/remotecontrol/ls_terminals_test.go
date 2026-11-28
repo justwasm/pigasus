@@ -151,7 +151,7 @@ func TestAMissingTerminalAnswersNotFound(t *testing.T) {
 	if err == nil {
 		t.Fatal("the call answered, want a not-found")
 	}
-	var coded *rpc.CodedError
+	var coded *rpc.ErrorBody
 	if !errors.As(err, &coded) {
 		t.Fatalf("the error is %T, want a coded error", err)
 	}
@@ -172,7 +172,7 @@ func TestAMalformedRequestAnswersInvalidArgument(t *testing.T) {
 	if err == nil {
 		t.Fatal("the call answered, want an invalid-argument")
 	}
-	var coded *rpc.CodedError
+	var coded *rpc.ErrorBody
 	if !errors.As(err, &coded) {
 		t.Fatalf("the error is %T, want a coded error", err)
 	}

@@ -222,6 +222,10 @@ func (s *MockServer) handleDispatch(w http.ResponseWriter, r *http.Request) {
 					"name":      "generic-system-prompt",
 					"boolValue": true,
 				},
+				{
+					"name":      "cli-enable-transcript-mode",
+					"boolValue": true,
+				},
 			},
 		}
 		_ = json.NewEncoder(w).Encode(resp)

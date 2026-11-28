@@ -291,8 +291,11 @@ func (s *Surface) confirm() tea.Cmd {
 	return cmd
 }
 
-// Stop aborts or finishes the active voice session.
+// Stop aborts or finishes the active voice session. Nil-safe like Discard.
 func (s *Surface) Stop() tea.Cmd {
+	if s == nil {
+		return nil
+	}
 	return s.cancelSession()
 }
 

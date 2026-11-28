@@ -102,10 +102,9 @@ func (p *Panel) pollOAuthCmd(ctx context.Context, da *oauthflow.DeviceAuth) tea.
 }
 
 // startOAuth begins a browser/device OAuth flow for a provider.
+// Nil-safe through Notice, the first thing on the failure path, and through
+// saveOAuthToken on the direct-token path; both carry their own guard.
 func (p *Panel) startOAuth(providerID string) tea.Cmd {
-	if p == nil {
-		return nil
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	da, err := oauthflow.Initiate(ctx, providerID)
 	if err != nil {

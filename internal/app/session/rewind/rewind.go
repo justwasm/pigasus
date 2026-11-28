@@ -145,6 +145,36 @@ func ToStep(messages []backend.Message, index int) Result {
 	}
 }
 
+// RewindBeforePrompt rewinds a session to *before* the prompt at index.
+//
+// index is the step's index in the newest-first list Steps returns. This is
+// the transcript browser's `r` (agy 1.5.19): 【一手】 tuialign shows that
+// pressing `r` on the second of two prompts leaves the first exchange and the
+// second prompt in the transcript, and loads that prompt into the composer —
+// i.e. everything from the prompt on is dropped so the prompt can be edited
+// and sent again. ToStep is the /rewind picker's operation instead: it keeps
+// the picked step's exchange.
+func RewindBeforePrompt(messages []backend.Message, index int) Result {
+	steps := Steps(messages)
+	if len(steps) == 0 {
+		return Result{Session: messages}
+	}
+	cur := index
+	if cur < 0 || cur >= len(steps) {
+		cur = 0
+	}
+	target := steps[cur].UserIdx
+	removed := len(messages) - target
+	if removed <= 0 {
+		return Result{Session: messages, Step: cur + 1}
+	}
+	return Result{
+		Session: messages[:target],
+		Removed: removed,
+		Step:    cur + 1,
+	}
+}
+
 // PopTail drops the trailing assistant/user pair from a session.
 //
 // This is the bare /rewind command's operation: it names no step, so

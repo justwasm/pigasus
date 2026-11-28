@@ -81,6 +81,17 @@ type ContextState struct {
 	// cumulative totals — billing, not occupancy.
 	SessionPromptTokens     int
 	SessionCompletionTokens int
+	// SessionCachedTokens is the cumulative cache-read count. It is the
+	// difference between "the session sent 27k tokens of prompt" and "the
+	// provider billed 4.4k of them as fresh input", and without it the
+	// session row reads as a contradiction.
+	SessionCachedTokens int
+
+	// EstimateDivisor is the bytes-per-token divisor the session's
+	// estimator is currently using, calibrated from what providers have
+	// reported. Zero means "not observed yet" and the view falls back to
+	// the reference's flat divisor.
+	EstimateDivisor float64
 
 	// Messages is the conversation's length, and Streaming says whether a
 	// turn is in flight (the report then describes the turn before it).
@@ -134,7 +145,7 @@ type contextFact struct {
 // disagree about a number: the reader is handed the same facts the row was
 // built from.
 func contextFacts(st ContextState) []contextFact {
-	facts := make([]contextFact, 0, 7)
+	facts := make([]contextFact, 0, 9)
 
 	// 1. Occupancy: the last turn's prompt against the window.
 	used := "—"
@@ -176,7 +187,30 @@ func contextFacts(st ContextState) []contextFact {
 		Detail: contextLastDetail(st),
 	})
 
-	// 3. The wire: the only measured size in the table.
+	// 3. The cache split: the number that reconciles a small reported
+	// prompt with a large measured request body.
+	cacheValue, cacheSource := "—", sourceNone
+	if st.LastCachedTokens > 0 && st.LastPromptTokens > 0 {
+		miss := st.LastPromptTokens - st.LastCachedTokens
+		if miss < 0 {
+			miss = 0
+		}
+		cacheValue = fmt.Sprintf("%s cached%s  %s fresh",
+			contextTokens(st.LastCachedTokens), palette.DimGrayOpen+" · "+palette.DimGrayClose,
+			contextTokens(miss))
+		cacheSource = sourceReported
+	} else if st.LastPromptTokens > 0 {
+		cacheValue = "the provider reported no cache counters"
+	}
+	facts = append(facts, contextFact{
+		Key:    "cache",
+		Label:  "cache",
+		Value:  cacheValue,
+		Source: cacheSource,
+		Detail: contextCacheDetail(st),
+	})
+
+	// 4. The wire: the only measured size in the table.
 	wireValue, wireSource := "no exchange recorded", sourceNone
 	if st.Wire != nil {
 		wireValue = fmt.Sprintf("%s sent%s  %s received",
@@ -192,12 +226,25 @@ func contextFacts(st ContextState) []contextFact {
 		Detail: contextWireDetail(st),
 	})
 
-	// 4. The estimator's error, which is the only use the estimator has.
+	// 5. The estimator's error, which is the only use the estimator has.
+	//
+	// The divisor printed here is the one the estimator is *currently*
+	// using, not the reference's flat 3. A calibrated session runs at a
+	// different divisor, and a row that says "÷ 3" while the arithmetic
+	// used 2.4 quotes a number nothing computed.
 	estValue, estSource := "—", sourceNone
 	if st.Wire != nil && st.Wire.RequestBytes > 0 && st.LastPromptTokens > 0 {
-		est := int(st.Wire.RequestBytes) / compaction.BytesPerToken
-		estValue = fmt.Sprintf("%s ÷ %d = %s%s  %s vs %s reported",
-			HumanBytes64(st.Wire.RequestBytes), compaction.BytesPerToken,
+		divisor := st.EstimateDivisor
+		if divisor <= 0 {
+			// The fallback is the session's own divisor, not a second copy
+			// of the reference constant: /debug and the /context rows must
+			// divide by the same number, or the estimate row explains a
+			// figure nothing computed.
+			divisor = tokenfmt.Divisor()
+		}
+		est := int(float64(st.Wire.RequestBytes) / divisor)
+		estValue = fmt.Sprintf("%s ÷ %.1f = %s%s  %s vs %s reported",
+			HumanBytes64(st.Wire.RequestBytes), divisor,
 			contextTokens(est), palette.DimGrayOpen+" · "+palette.DimGrayClose,
 			contextTokens(est), contextTokens(st.LastPromptTokens))
 		estValue += contextDriftSuffix(est, st.LastPromptTokens)
@@ -211,7 +258,7 @@ func contextFacts(st ContextState) []contextFact {
 		Detail: contextEstimateDetail(st),
 	})
 
-	// 5. The window itself, and where the compaction threshold sits in it.
+	// 6. The window itself, and where the compaction threshold sits in it.
 	windowValue, windowSource := "unknown — the catalogue has no limit for this model", sourceNone
 	if st.WindowTokens > 0 {
 		windowValue = contextTokens(st.WindowTokens)
@@ -234,15 +281,20 @@ func contextFacts(st ContextState) []contextFact {
 		Detail: contextWindowDetail(st),
 	})
 
-	// 6. The session's cumulative totals: billing, not occupancy. They are
+	// 7. The session's cumulative totals: billing, not occupancy. They are
 	// here because the two are easy to confuse and the row says which is
 	// which.
 	sessionValue := "—"
 	if st.SessionPromptTokens > 0 || st.SessionCompletionTokens > 0 {
-		sessionValue = fmt.Sprintf("%s in%s  %s out%s  %s",
+		sessionValue = fmt.Sprintf("%s in%s  %s out",
 			contextTokens(st.SessionPromptTokens), palette.DimGrayOpen+" · "+palette.DimGrayClose,
-			contextTokens(st.SessionCompletionTokens), palette.DimGrayOpen+" · "+palette.DimGrayClose,
-			"billed across every turn")
+			contextTokens(st.SessionCompletionTokens))
+		if st.SessionCachedTokens > 0 {
+			sessionValue += fmt.Sprintf("%s  %s cached",
+				palette.DimGrayOpen+" · "+palette.DimGrayClose, contextTokens(st.SessionCachedTokens))
+		}
+		sessionValue += fmt.Sprintf("%s  %s",
+			palette.DimGrayOpen+" · "+palette.DimGrayClose, "billed across every turn")
 	}
 	facts = append(facts, contextFact{
 		Key:    "session",
@@ -252,7 +304,7 @@ func contextFacts(st ContextState) []contextFact {
 		Detail: contextSessionDetail(st),
 	})
 
-	// 7. The conversation the window has to hold.
+	// 8. The conversation the window has to hold.
 	convValue := fmt.Sprintf("%d message(s)", st.Messages)
 	if st.Streaming {
 		convValue += palette.DimGrayOpen + "  ·  a turn is in flight" + palette.DimGrayClose
@@ -265,7 +317,7 @@ func contextFacts(st ContextState) []contextFact {
 		Detail: contextConversationDetail(st),
 	})
 
-	// 8. Compaction history: when and why the conversation was compacted.
+	// 9. Compaction history: when and why the conversation was compacted.
 	//
 	// The count is measured: the process recorded every event it saw, so
 	// "none" is a measurement of the history, not a missing number — which
@@ -581,6 +633,43 @@ func contextLastDetail(st ContextState) string {
 		"Anthropic-shaped one's input_tokens) and the transports already map them",
 		"onto one ChunkMeta, so this row is the same three numbers whichever",
 		"dialect the session is speaking.",
+	}, "\n")
+}
+
+func contextCacheDetail(st ContextState) string {
+	if st.LastPromptTokens <= 0 {
+		return "No completed turn yet: no provider has reported a cache split."
+	}
+	if st.LastCachedTokens <= 0 {
+		return strings.Join([]string{
+			"The provider reported no cache counters for the last turn.",
+			"",
+			"That is not the same as \"nothing was cached\". A transport that does",
+			"not parse the provider's cache fields cannot tell the difference, and",
+			"this row says so rather than printing a zero that reads as a",
+			"measurement.",
+			"",
+			"The three dialects state it three ways: [OI]'s",
+			"prompt_tokens_details.cached_tokens, DeepSeek's",
+			"prompt_cache_hit_tokens, Anthropic's cache_read_input_tokens.",
+		}, "\n")
+	}
+	miss := st.LastPromptTokens - st.LastCachedTokens
+	if miss < 0 {
+		miss = 0
+	}
+	return strings.Join([]string{
+		fmt.Sprintf("Of the %s prompt tokens, %s were served from the provider's cache.",
+			contextTokens(st.LastPromptTokens), contextTokens(st.LastCachedTokens)),
+		"",
+		fmt.Sprintf("That leaves %s fresh input tokens — the number a billing view would",
+			contextTokens(miss)),
+		"show, and usually the smaller of the two. The cached part still occupies",
+		"the window: it is cheaper to send, not smaller.",
+		"",
+		"This is the row that reconciles the two panels. A reported prompt count",
+		"far below the request body's measured size is a cache hit, not a",
+		"contradiction, and the gap between them is exactly this number.",
 	}, "\n")
 }
 

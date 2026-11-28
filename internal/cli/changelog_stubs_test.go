@@ -70,10 +70,13 @@ func changelogReferencePath(t *testing.T) string {
 
 // TestChangelogReference_TopsOutAtNewest pins the shape cycle 235
 // introduced: the loaded /changelog source starts with a version header,
-// and that header is the highest version the file contains. The reference
-// binary always ships one release behind its own version, so the newest
-// block here is the release before the installed binary (1.4.10 while the
-// binary reports 1.4.11).
+// and that header is the highest version the file contains.
+//
+// At 1.5.19 that header is the binary's OWN release. The "one release
+// behind" reading recorded here earlier was the cold-cache path: with the
+// vendor's CHANGELOG.md already cached the reference prints its own
+// section, and with a fresh $HOME it drops it. The fixture is the warm
+// capture, so the newest block is 1.5.19 while the binary reports 1.5.19.
 func TestChangelogReference_TopsOutAt142(t *testing.T) {
 	path := changelogReferencePath(t)
 	if path == "" {
@@ -147,7 +150,7 @@ func TestChangelogReference_NewestBulletIsUpstream(t *testing.T) {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	text := string(data)
-	const want = "1.5.17:\n\u00b7 Added mouse cursor placement and text selection inside the prompt box in the `full screen (altscreen)` rendering mode: click to move the cursor, or drag and double-click (and double-click-drag by word) to highlight text for typing or paste replacement, `Backspace`/`Delete`, `Ctrl+C` copy, and `Ctrl+X` cut without overwriting your clipboard on release. When Vim mode is on, mouse selections outside Insert mode enter characterwise Visual mode so Vim operators and motions act on the selection, and Normal-mode clicks past the end of a line land on the last character."
+	const want = "1.5.19:\n\u00b7 Added `agy conversations list` to show saved conversations and their disk usage, and `agy conversations clean` (with `--dry-run`, `--older-than`, `--keep-recent`, `--min-size`, or explicit conversation IDs) to delete old or oversized conversations together with their subagents."
 	if !strings.HasPrefix(text, want) {
 		t.Errorf("newest section is not the upstream capture:\n  want prefix: %q\n  file head: %.200q\u2026", want, text)
 	}

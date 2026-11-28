@@ -43,7 +43,9 @@ const (
 
 // Buffer is a multi-line text buffer with a cursor.
 //
-// The zero value is usable: it holds one empty line.
+// The zero value is usable: it holds one empty line. The methods that read
+// the buffer call ensure, so a Buffer declared as a field and never passed
+// through New or Reset still answers instead of indexing a nil slice.
 type Buffer struct {
 	// lines are the buffer's lines, one entry per line.
 	lines [][]rune
@@ -55,6 +57,21 @@ type Buffer struct {
 // New returns an empty buffer.
 func New() Buffer {
 	return Buffer{lines: [][]rune{{}}}
+}
+
+// ensure makes the buffer's lines non-empty, so the zero value behaves as the
+// doc claims. A Buffer declared as a struct field is never passed through New,
+// and without this its lines are nil: Rows would render nothing and the first
+// insert would index a nil slice.
+//
+// Repairing the lines is the whole job: row and col start at zero and every
+// method that moves them keeps them inside the buffer, so the cursor needs no
+// clamping here. The writers that can receive an arbitrary col (insert,
+// newline) clamp it themselves.
+func (b *Buffer) ensure() {
+	if len(b.lines) == 0 {
+		b.lines = [][]rune{{}}
+	}
 }
 
 // Reset empties the buffer and puts the cursor at the start.
@@ -71,6 +88,7 @@ func (b *Buffer) Value() string {
 	if b == nil {
 		return ""
 	}
+	b.ensure()
 	parts := make([]string, len(b.lines))
 	for i, l := range b.lines {
 		parts[i] = string(l)
@@ -86,12 +104,12 @@ func (b *Buffer) SetValue(text string) {
 	if b == nil {
 		return
 	}
+	// Split always yields at least one element — strings.Split("", "\n") is
+	// [""] — so the buffer always ends with the one empty line the doc
+	// promises.
 	b.lines = nil
 	for _, l := range strings.Split(text, "\n") {
 		b.lines = append(b.lines, []rune(l))
-	}
-	if len(b.lines) == 0 {
-		b.lines = [][]rune{{}}
 	}
 	b.row = len(b.lines) - 1
 	b.col = len(b.lines[b.row])
@@ -106,6 +124,7 @@ func (b *Buffer) HandleKey(key tea.Key) bool {
 	if b == nil {
 		return false
 	}
+	b.ensure()
 	switch key.Code {
 	case tea.KeyEnter:
 		if key.Mod.Contains(tea.ModAlt) || key.Mod.Contains(tea.ModShift) {
@@ -157,6 +176,7 @@ func (b *Buffer) Rows(prefix string) []string {
 	if b == nil {
 		return nil
 	}
+	b.ensure()
 	rows := make([]string, 0, len(b.lines))
 	for i, line := range b.lines {
 		text := string(line)
@@ -182,10 +202,9 @@ func markCursor(text string, col int) string {
 
 // insert writes a rune at the cursor.
 func (b *Buffer) insert(r rune) {
+	// col is kept inside [0, len(line)] by every mover; a col past the end
+	// cannot reach here.
 	line := b.lines[b.row]
-	if b.col > len(line) {
-		b.col = len(line)
-	}
 	next := make([]rune, 0, len(line)+1)
 	next = append(next, line[:b.col]...)
 	next = append(next, r)
@@ -215,10 +234,8 @@ func (b *Buffer) delete() {
 
 // newline splits the cursor's line in two.
 func (b *Buffer) newline() {
+	// As in insert: col cannot be past the line's end.
 	line := b.lines[b.row]
-	if b.col > len(line) {
-		b.col = len(line)
-	}
 	head := append([]rune{}, line[:b.col]...)
 	tail := append([]rune{}, line[b.col:]...)
 	b.lines[b.row] = head

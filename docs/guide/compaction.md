@@ -67,10 +67,31 @@ To prevent memory bloat:
 - **Step-Boundary Checkpoints**: `emitCheckpointEvent` in `internal/app/agentturn/actor_adapter.go` triggers `go memtrim.Release()` on `checkpoint.EventEnd` when the checkpoint finishes successfully without abort.
 - `memtrim.Release()` executes `runtime/debug.FreeOSMemory()`, returning unmapped virtual memory pages directly to the operating system.
 
-The live 1.5.3 binary ships the same profile table as 1.4.8 except that
-every payload sets `use_model_reported_token_count` to `true`; the extracted
-document is `internal/features/models/modelctx/testdata/model_profiles_1.5.3.json`.
-The 1.5.3 payloads omit `moving_window_size`; the clone keeps the 1.4.4 value
+The current baseline is the 1.5.19 document,
+`internal/features/models/modelctx/testdata/model_profiles_1.5.19.json`
+(98 668 bytes, 13 families, 56 aliases, one variant payload). It differs from
+the 1.5.3 document the table used to be pinned to in four ways that matter:
+
+| | 1.5.3 | 1.5.19 |
+|---|---|---|
+| families | 7 (`M124`, `M408` …) | **13** (`M124`/`M408` retired; `M18`, `M318`, `M417`, `M429`, `M432`, `M465`, `M537`, `M578`, `M667` arrived) |
+| aliases | 37 | **56** |
+| `max_output_tokens` on `SAME_MODEL` families | 16 384 | **32 768** |
+| `use_model_reported_token_count` | true everywhere (1.5.3 change) | true everywhere |
+
+The reserve raise is the one with behaviour behind it: the hard-limit
+checkpoint is `window - reserve`, so `gemini-3.8-flash-high` moved from
+239 616 to **223 232** — 16 384 tokens earlier. `SINGLE_PROMPT` families kept
+16 384 and the gpt-oss profile kept 8 192.
+
+`MODEL_PLACEHOLDER_M578` is a family in the document that ships **no**
+checkpointer payload — only `retry_model_capacity_exhausted`. It therefore has
+no entry in the clone's table either. 【一手】 the binary carries the message
+that covers exactly this case: `Model %s is falling back to a default
+checkpoint config. This uses the model's defined maxTokens parameter to define
+the MaxTokenLimit.` A profile-less model is a documented state, not a gap.
+
+The payloads still omit `moving_window_size`; the clone keeps the 1.4.4 value
 (1) and marks the omission as an open item.
 
 The soft `token_threshold` trigger is **off by default**
@@ -399,7 +420,8 @@ tail.
 The manual checkpoint carries the same four tails as the automatic one. A live
 `agy 1.5.3` `/compact` on Gemini 3.8 Flash High (conversation
 `e9bd3e8a-…`) ended with the artifact section and the fixed `# Conversation
-Logs` tail. The profile (`MODEL_PLACEHOLDER_M124`, 3.8's alias) has
+Logs` tail. The profile (3.8's family — `MODEL_PLACEHOLDER_M124` at 1.5.3,
+`MODEL_PLACEHOLDER_M318` at 1.5.19) has
 `include_conversation_log: false`, so the manual path does **not** consult that
 flag; the clone always includes the tail for `/compact`.
 
@@ -482,7 +504,7 @@ That is a brief-design constraint, not something the engine can fix:
   its observable surface, confidence, cost and next action.
 - `docs/guide/agent-loop.md` — the subagent's parent context, and why the two
   halves stay apart.
-- `out/extracted-1.5.18/seeds/funcs.txt` — `utils.CaptureParentMessages`,
+- `out/extracted-1.5.19/seeds/funcs.txt` — `utils.CaptureParentMessages`,
   `utils.FormatCheckpointParentMessages`.
-- `out/extracted-1.5.18/protos/cortex_1.5.18.txt` — `CortexStepCheckpoint`,
+- `out/extracted-1.5.19/protos/cortex_1.5.19.txt` — `CortexStepCheckpoint`,
   fields 30/31 (`captured_user_requests`, `captured_parent_messages`).

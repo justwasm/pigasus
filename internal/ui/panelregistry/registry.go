@@ -40,6 +40,7 @@ const (
 	History
 	Terminal
 	Debug
+	Transcript
 )
 
 // ExitNotice reports whether closing the panel displays an exit notice.
@@ -47,7 +48,7 @@ func (k Kind) ExitNotice() bool {
 	switch k {
 	case None, Help, MCP, Permissions, CodeSearch, Feedback,
 		Rewind, Context, Plugin, Changelog,
-		Usage, AddDir, Rename, FeatDiff, Projects, History, Terminal, Debug:
+		Usage, AddDir, Rename, FeatDiff, Projects, History, Terminal, Debug, Transcript:
 		return false
 	}
 	return true

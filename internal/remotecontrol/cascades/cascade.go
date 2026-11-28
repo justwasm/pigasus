@@ -271,12 +271,9 @@ func (c *Cascade) RecordError(method string, err error, code int, at time.Time) 
 // distinct UI surface. The Code is -32603 (Internal error)
 // which matches the cancel handler's envelope.
 //
-// Nil-safe: a nil *Cascade is a no-op. An empty reason falls
-// back to "user requested".
+// Nil-safe through RecordError, which carries the receiver guard; an empty
+// reason falls back to "user requested".
 func (c *Cascade) RecordCancel(reason string, at time.Time) {
-	if c == nil {
-		return
-	}
 	if reason == "" {
 		reason = "user requested"
 	}

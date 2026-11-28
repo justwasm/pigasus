@@ -147,23 +147,46 @@ Every model the clone builds a handle for carries a **window** and a
    (`docs/cycles/model-catalogue-argon-gate/fetchAvailableModels_1.4.4.json`)
    — the fallback for the models the embedded catalogue does not carry.
 
-The two agree on every number the clone uses, so the swap moved no window:
+The two agree on every number the clone uses:
 
 | | the rule |
 |---|---|
 | **window** | `min(model input limit, checkpoint max_token_limit)` — the checkpoint's limit is ignored when the checkpoint is disabled |
 | **reserve** | the checkpoint's `max_output_tokens`; for a model with no checkpoint experiment, the catalogue's own output cap |
 
-`gemini-3.8-flash-*` → 256 000 / 16 384 · the Claude 4.6 family → 160 000 /
-16 384 · `gpt-oss-120b-medium` → 80 000 / 8 192 · `gemini-2.5-*` → 128 000 /
-16 384. A model the clone cannot name falls back to
-`modelctx.DefaultContextWindow`; a **configured** model takes its numbers
-from the user's own `context_window` / `default_max_tokens`.
+The table is pinned to **agy 1.5.19**'s document
+(`testdata/model_profiles_1.5.19.json`: 13 families, 56 aliases). Its numbers
+at that baseline:
+
+| family | window | reserve | hard limit |
+|---|---|---|---|
+| `gemini-3.8-flash-*` (`M318` group) | 256 000 | 32 768 | 223 232 |
+| the 512 K `SAME_MODEL` families (`M417`, `M432`, `M465`, `M537`, `M667`) | 512 000 | 32 768 | 479 232 |
+| the Claude 4.6 family (`M26` group) | 160 000 | 16 384 | 143 616 |
+| `gpt-oss-120b-medium` | 80 000 | 8 192 | 71 808 |
+| `gemini-2.5-flash` (and `M18`) | 128 000 | 16 384 | 111 616 |
+
+【一手】 the `SAME_MODEL` families' reserve went 16 384 → 32 768 at 1.5.19, so
+their hard-limit checkpoint fires 16 384 tokens earlier than it did at 1.5.3.
+`gemini-2.5-pro` no longer resolves to a **profile**: `MODEL_GOOGLE_GEMINI_2_5_PRO`
+left the alias map at 1.5.19. It keeps a 128 000 / 16 384 budget because the
+catalogue entry still carries its own checkpoint numbers, but it now takes the
+policy's no-profile fallback rather than a shipped payload. A model the clone
+cannot name falls back to `modelctx.DefaultContextWindow`; a **configured**
+model takes its numbers from the user's own `context_window` /
+`default_max_tokens`.
+
+`MODEL_PLACEHOLDER_M578` is the one family the document ships without a
+checkpointer payload, so it has no `profiles` entry — the reference's fallback
+(`Model %s is falling back to a default checkpoint config.`) is what a model on
+it gets, and `TestEveryAliasResolvesToAProfile` allows exactly that one miss.
 
 The checkpoint configuration itself is mirrored too — the profile table, the
 alias map, the `claude-1m_840k` variant (an 840 000-token window for
 `MODEL_PLACEHOLDER_M400`), the validator (the reference's four messages,
-byte for byte) and the clamps — `internal/features/models/modelctx/validate.go`. The
+byte for byte) and the clamps — `internal/features/models/modelctx/validate.go`.
+The table is re-derived from the pinned document by `profiles_test.go`, and
+`profiles_1519_test.go` records the 1.5.3 → 1.5.19 delta. The
 **cascade runtime** (the planner/executor split, the steps, the trajectory)
 is still not implemented; see
 [`docs/guide/compaction.md`](compaction.md) and

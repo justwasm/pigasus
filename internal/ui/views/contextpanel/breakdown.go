@@ -9,6 +9,7 @@ import (
 
 	"github.com/justwasm/pigasus/internal/core/backend"
 	"github.com/justwasm/pigasus/internal/core/compaction"
+	"github.com/justwasm/pigasus/internal/core/tokenfmt"
 	"github.com/justwasm/pigasus/internal/infra/backend/cloudcode"
 	"github.com/justwasm/pigasus/palette"
 )
@@ -46,16 +47,6 @@ type Breakdown struct {
 	// SystemMessages counts the system-generated messages in the
 	// conversation.
 	SystemMessages int
-
-	// The *Estimated flags say a count is a built-in figure rather than a
-	// measurement: the host had nothing to measure and filled the row from
-	// a constant. The row renders them with a leading "~".
-	SystemPromptEstimated   bool
-	SystemToolsEstimated    bool
-	RulesEstimated          bool
-	SkillsEstimated         bool
-	SubagentsEstimated      bool
-	SystemMessagesEstimated bool
 
 	// CheckpointBuffer is the token count the session's compaction
 	// checkpoint holds.
@@ -335,7 +326,7 @@ func ToolTokenEstimate(tools []backend.ToolDecl) int {
 
 // ToolTokenEstimateFromBytes estimates token count from wire tool JSON bytes.
 func ToolTokenEstimateFromBytes(rawJSON []byte) int {
-	return len(rawJSON) / 3
+	return int(float64(len(rawJSON)) / tokenfmt.Divisor())
 }
 
 // ToolResultTokens sums token counts across tool result strings.
@@ -352,7 +343,7 @@ func PromptSectionTokens(name, body string) int {
 	if body == "" {
 		return 0
 	}
-	return (len(body) + 2*len(name) + 2 + 1) / 3
+	return int(float64(len(body)+2*len(name)+2+1) / tokenfmt.Divisor())
 }
 
 // SystemPromptTokens calculates base system prompt tokens by subtracting skills and subagents.

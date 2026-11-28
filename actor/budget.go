@@ -13,9 +13,14 @@ type ContextRequest struct {
 	TurnRecord        *TurnRecord
 	Input             string
 	SteerInstructions []string
-	Model             string
-	MaxInputTokens    int // 0 = unbounded
-	ToolPruningTurns  int // 0 = no pruning of historical tool outputs
+	// RecoveryInstruction carries the actor's own instructions to itself, such
+	// as StreamInterruptedMessage. They materialize as plain user messages
+	// because that is what the reference sends, and they stay out of
+	// SteerInstructions so a host can tell them apart.
+	RecoveryInstruction []string
+	Model               string
+	MaxInputTokens      int // 0 = unbounded
+	ToolPruningTurns    int // 0 = no pruning of historical tool outputs
 }
 
 // ContextBudgetManager determines how trajectory history and the active turn are
@@ -145,9 +150,7 @@ func (m *StandardBudgetManager) materializeHistory(
 		keepTurnInput := boundary < 0 || ti > cpTurn || (ti == cpTurn && cpKeepInput)
 		shouldPruneTools := toolPruningTurns > 0 && (currentTurnIndex-ti) > toolPruningTurns
 		if turn.ColdStored && len(turn.Steps) == 0 && (boundary < 0 || turn.StartStep > boundary) && t.coldDir != "" {
-			if hydrated, err := t.loadColdTurnLocked(t.coldDir, ti); err == nil && hydrated != nil {
-				turn = hydrated
-			}
+			turn = t.hydrateColdTurn(ti, turn)
 		}
 
 		if len(turn.Steps) == 0 {
@@ -227,6 +230,7 @@ func (m *StandardBudgetManager) materializeCurrentTurn(req ContextRequest) []Con
 	input := req.Input
 	steps := req.TurnRecord.Steps
 	steer := req.SteerInstructions
+	recovery := req.RecoveryInstruction
 
 	var msgs []ConversationMessage
 	if len(steer) > 0 && len(steps) == 0 && includeInput {
@@ -253,6 +257,12 @@ func (m *StandardBudgetManager) materializeCurrentTurn(req ContextRequest) []Con
 			Role:    RoleUser,
 			Content: "[Active Guidance]: " + strings.Join(steer, "; "),
 		})
+	}
+	// A recovery instruction is a plain user message, exactly as the
+	// reference sends it, but it is appended after the guidance so the
+	// human's latest instruction stays adjacent to the model's turn.
+	for _, r := range recovery {
+		msgs = append(msgs, ConversationMessage{Role: RoleUser, Content: r})
 	}
 
 	return msgs

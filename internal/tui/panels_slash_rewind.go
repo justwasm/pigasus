@@ -104,6 +104,25 @@ func (m *RootModel) RewindPickStep(index int) int {
 	m.slashRespond("/rewind", rewind.StepEcho(r))
 	return r.Removed
 }
+
+// RewindBeforePrompt drops the prompt at index and everything after it.
+//
+// It is transcript mode's `r` (agy 1.5.19): 【一手】 tuialign shows the prompt
+// itself removed from the transcript, with the composer holding its text.
+// RewindPickStep is the /rewind picker's operation instead, which keeps the
+// picked step's exchange — the two surfaces mean different things by
+// "rewind", so they get different calls.
+func (m *RootModel) RewindBeforePrompt(index int) int {
+	sup := m.session.sup()
+	if sup == nil {
+		return 0
+	}
+	r := sup.RewindBeforePrompt(index)
+	if r.Removed <= 0 {
+		return 0
+	}
+	return r.Removed
+}
 func (m *RootModel) rewindPanel() *rewindpanel.Panel {
 	return m.rewind.Panel(m)
 }

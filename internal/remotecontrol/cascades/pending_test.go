@@ -80,11 +80,6 @@ func TestPendingInteractions_AddGetResolve(t *testing.T) {
 // "Resolve a missing id → ErrInteractionNotFound" path.
 // The dispatcher's handler maps this sentinel to JSON-RPC
 // -32006.
-
-// TestPendingInteractions_ResolveUnknown pins the
-// "Resolve a missing id → ErrInteractionNotFound" path.
-// The dispatcher's handler maps this sentinel to JSON-RPC
-// -32006.
 func TestPendingInteractions_ResolveUnknown(t *testing.T) {
 	var p PendingInteractions
 	err := p.Resolve("int_nope", InteractionResult{})
@@ -92,12 +87,6 @@ func TestPendingInteractions_ResolveUnknown(t *testing.T) {
 		t.Errorf("Resolve(unknown) = %v, want ErrInteractionNotFound", err)
 	}
 }
-
-// TestPendingInteractions_NilSafe covers the "no panic on
-// nil receiver" rule. Every method on *PendingInteractions
-// is a no-op when the receiver is nil so a deferred
-// teardown that nulls the cascade's Pending doesn't crash
-// later.
 
 // TestPendingInteractions_NilSafe covers the "no panic on
 // nil receiver" rule. Every method on *PendingInteractions
@@ -120,11 +109,6 @@ func TestPendingInteractions_NilSafe(t *testing.T) {
 		t.Errorf("nil Len = %d, want 0", got)
 	}
 }
-
-// TestPendingInteractions_Expire covers the GC path: an
-// interaction with ExpiresAt in the past is removed and
-// its ResultCh is closed; a future Resolve for that id
-// returns ErrInteractionNotFound.
 
 // TestPendingInteractions_Expire covers the GC path: an
 // interaction with ExpiresAt in the past is removed and
@@ -176,15 +160,6 @@ func TestPendingInteractions_Expire(t *testing.T) {
 		t.Errorf("Resolve(fresh) = %v, want nil", err)
 	}
 }
-
-// TestPendingInteractions_ConcurrentResolves_NoDoubleAck
-// pins the "exactly one Resolve wins" rule when N goroutines
-// race to answer the same interaction. The brief's
-// TestUserInteraction_ConcurrentResolves_NoDoubleAck rule.
-//
-// We expect: exactly one Resolve call returns nil; the
-// others return ErrInteractionNotFound. The winning resolve
-// delivers exactly one value onto the (len 1) ResultCh.
 
 // TestPendingInteractions_ConcurrentResolves_NoDoubleAck
 // pins the "exactly one Resolve wins" rule when N goroutines
@@ -318,10 +293,6 @@ func TestAddInteraction_LazyInit(t *testing.T) {
 // TestAddInteraction_NilSafe pins the "no panic on
 // nil cascade" rule for AddInteraction. Pending() on a
 // nil cascade returns nil too.
-
-// TestAddInteraction_NilSafe pins the "no panic on
-// nil cascade" rule for AddInteraction. Pending() on a
-// nil cascade returns nil too.
 func TestAddInteraction_NilSafe(t *testing.T) {
 	var c *Cascade
 	if got := c.Pending(); got != nil {
@@ -373,6 +344,47 @@ func TestInteractionTimeoutInBackend(t *testing.T) {
 	}
 	if !errors.Is(err, ErrTurnFailed) {
 		t.Errorf("err = %v, want errors.Is(., ErrTurnFailed) (registry wraps it)", err)
+	}
+}
+
+// TestPendingInteractions_ZeroExpiryNeverExpires pins the rule the
+// ExpiresAt field documents: a zero deadline means "never expires", so
+// Expire must leave such an entry in place and must not close its channel.
+//
+// This is the counterpart to TestPendingInteractions_Expire, which covers
+// only a past and a future deadline. Without this test the IsZero skip in
+// Expire is dead code as far as the suite is concerned: deleting it leaves
+// every test green while an interaction that never set a deadline would be
+// closed out from under its waiter.
+func TestPendingInteractions_ZeroExpiryNeverExpires(t *testing.T) {
+	var p PendingInteractions
+	intr := &PendingInteraction{
+		ID:       "int_no_deadline",
+		Kind:     InteractionKindQuestion,
+		ResultCh: make(chan InteractionResult, 1),
+	}
+	p.Add(intr)
+
+	// Any "now" at all, including one far in the future: a zero deadline
+	// has no instant to compare against.
+	for _, now := range []time.Time{
+		time.Now().UTC(),
+		time.Now().UTC().Add(1000 * time.Hour),
+		{},
+	} {
+		if got := p.Expire(now); len(got) != 0 {
+			t.Fatalf("Expire(%v) returned %v, want none: a zero deadline never expires", now, got)
+		}
+		if got := p.Len(); got != 1 {
+			t.Fatalf("after Expire(%v): Len = %d, want 1", now, got)
+		}
+	}
+
+	// The channel must still be open, so a waiter keeps waiting.
+	select {
+	case r, ok := <-intr.ResultCh:
+		t.Fatalf("a zero-deadline entry's ResultCh was closed (r=%+v, ok=%v)", r, ok)
+	default:
 	}
 }
 

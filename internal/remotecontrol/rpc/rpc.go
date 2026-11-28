@@ -22,28 +22,27 @@ import (
 	"fmt"
 )
 
-// ErrorBody is the structured form a handler returns; the wire
-// envelope is built by Error().
+// ErrorBody is a failed dispatch: the structured form a handler returns, and
+// the wire envelope's error member, and an error.
+//
+// It is all three on purpose. A handler answers (any, *ErrorBody), so a
+// non-nil ErrorBody is how a failure travels up through roughly 250 signatures
+// before the transport turns it into a status line. Those handlers need no
+// Error() method — they pass the pointer along — but the one place that hands
+// the failure to a transport does, so the method lives here rather than in a
+// second type with the same four fields.
+//
+// The code is carried apart from the formatted string so a transport that
+// speaks Connect can answer with the code the reference answers with: the
+// reference answers a terminal that is gone with HTTP 404 and
+// {"code":"not_found","message":"not_found: terminal … not found"}, where the
+// clone used to answer HTTP 200 with `{}`.
+//
+// The transport learns the code through duck-typed interfaces (the import
+// direction is the other way round: the dispatcher must not import the
+// transport), which is why JSONRPCCode, GRPCStatus and ConnectMessage are
+// declared here and consumed there.
 type ErrorBody struct {
-	Code    int
-	Message string
-	Data    any
-	Status  int
-}
-
-// CodedError is the error a failed dispatch returns.
-//
-// It carries the JSON-RPC code and the message apart from the
-// formatted string, so a transport that speaks Connect can answer
-// with the code the reference answers with: the reference answers a
-// terminal that is gone with HTTP 404 and
-// {"code":"not_found","message":"not_found: terminal … not found"},
-// where the clone used to answer HTTP 200 with `{}`.
-//
-// The transport learns the code through a duck-typed interface (the
-// import direction is the other way round: the dispatcher must not
-// import the transport).
-type CodedError struct {
 	// Code is the JSON-RPC code of the failure.
 	Code int
 	// Message is the message a client sees.
@@ -55,7 +54,7 @@ type CodedError struct {
 }
 
 // Error implements error.
-func (e *CodedError) Error() string {
+func (e *ErrorBody) Error() string {
 	if e.Data != nil {
 		return fmt.Sprintf("rpc error %d: %s (%v)", e.Code, e.Message, e.Data)
 	}
@@ -63,10 +62,10 @@ func (e *CodedError) Error() string {
 }
 
 // JSONRPCCode is the JSON-RPC code the failure carries.
-func (e *CodedError) JSONRPCCode() int { return e.Code }
+func (e *ErrorBody) JSONRPCCode() int { return e.Code }
 
 // GRPCStatus is the gRPC status code the failure carries.
-func (e *CodedError) GRPCStatus() int { return e.Status }
+func (e *ErrorBody) GRPCStatus() int { return e.Status }
 
 // ConnectMessage is the message a Connect client sees.
 //
@@ -74,7 +73,7 @@ func (e *CodedError) GRPCStatus() int { return e.Status }
 // clone's JSON-RPC envelope carries the detail in the error's "data"
 // member, while the reference's Connect answer carries it in the
 // "message" member.
-func (e *CodedError) ConnectMessage() string {
+func (e *ErrorBody) ConnectMessage() string {
 	if detail, ok := e.Data.(string); ok && detail != "" {
 		return detail
 	}
@@ -213,9 +212,9 @@ func NonNullObjectInJSON(raw json.RawMessage, field string) bool {
 	if !ok {
 		return false
 	}
-	if len(v) == 0 {
-		return false
-	}
+	// A key that survived the outer Unmarshal always carries at least one
+	// byte of value, so there is no empty-value case to check here.
+	//
 	// "null" → false (treat as absent).
 	if string(v) == "null" {
 		return false

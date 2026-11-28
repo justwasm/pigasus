@@ -219,8 +219,11 @@ func TestSubcommandDispatch(t *testing.T) {
 			visible++
 		}
 	}
-	if got, want := visible, 17; got != want {
-		t.Fatalf("visible subcommands: got %d, want %d (13 reference + 4 superset)", got, want)
+	// 14 reference rows at 1.5.19 (the fourteen --help rows, `plugins`
+	// included) + 4 of the clone's own (accounts, model, provider,
+	// halloween). 1.5.19 added `conversations`.
+	if got, want := visible, 18; got != want {
+		t.Fatalf("visible subcommands: got %d, want %d (14 reference + 4 superset)", got, want)
 	}
 
 	// Sub-subcommand counts (only subcommands with children in v1.3.5).
@@ -233,6 +236,7 @@ func TestSubcommandDispatch(t *testing.T) {
 		"remote-control": 6, // start, serve, run, status, stop (cycle rc-serve-subcommand; `run` is the clone's own foreground spelling), rename (cycle 367 — the clone's own instance rename)
 		"agent":          0, // leaf
 		"agents":         0, // leaf (alias of agent)
+		"conversations":  2, // list, clean (new at 1.5.19)
 	}
 	for name, want := range wantSubs {
 		var got int

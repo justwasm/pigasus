@@ -210,6 +210,7 @@ func (p *responsesProvider) Chat(ctx context.Context, req ChatRequest) (ChatResp
 		promptTokens   int
 		outputTokens   int
 		totalTokens    int
+		cachedTokens   int
 		rawCapture     bytes.Buffer
 	)
 
@@ -271,6 +272,11 @@ func (p *responsesProvider) Chat(ctx context.Context, req ChatRequest) (ChatResp
 						InputTokens  int `json:"input_tokens"`
 						OutputTokens int `json:"output_tokens"`
 						TotalTokens  int `json:"total_tokens"`
+						// The Responses API spells the cache split under
+						// input_tokens_details, not prompt_tokens_details.
+						InputTokensDetails struct {
+							CachedTokens int `json:"cached_tokens"`
+						} `json:"input_tokens_details"`
 					} `json:"usage"`
 				} `json:"response"`
 			}
@@ -278,6 +284,7 @@ func (p *responsesProvider) Chat(ctx context.Context, req ChatRequest) (ChatResp
 				promptTokens = ev.Response.Usage.InputTokens
 				outputTokens = ev.Response.Usage.OutputTokens
 				totalTokens = ev.Response.Usage.TotalTokens
+				cachedTokens = ev.Response.Usage.InputTokensDetails.CachedTokens
 			}
 		}
 	}
@@ -293,6 +300,7 @@ func (p *responsesProvider) Chat(ctx context.Context, req ChatRequest) (ChatResp
 		PromptTokens: promptTokens,
 		OutputTokens: outputTokens,
 		TotalTokens:  totalTokens,
+		CachedTokens: cachedTokens,
 		ToolCalls:    toolCalls,
 		Raw:          rawCapture.Bytes(),
 	}, nil
@@ -384,9 +392,12 @@ func (p *responsesProvider) runStreamLoop(ctx context.Context, body io.ReadClose
 				Response struct {
 					Status string `json:"status"`
 					Usage  struct {
-						InputTokens  int `json:"input_tokens"`
-						OutputTokens int `json:"output_tokens"`
-						TotalTokens  int `json:"total_tokens"`
+						InputTokens        int `json:"input_tokens"`
+						OutputTokens       int `json:"output_tokens"`
+						TotalTokens        int `json:"total_tokens"`
+						InputTokensDetails struct {
+							CachedTokens int `json:"cached_tokens"`
+						} `json:"input_tokens_details"`
 					} `json:"usage"`
 				} `json:"response"`
 			}
@@ -395,6 +406,7 @@ func (p *responsesProvider) runStreamLoop(ctx context.Context, body io.ReadClose
 					PromptTokens:     ev.Response.Usage.InputTokens,
 					CompletionTokens: ev.Response.Usage.OutputTokens,
 					TotalTokens:      ev.Response.Usage.TotalTokens,
+					CachedTokens:     ev.Response.Usage.InputTokensDetails.CachedTokens,
 				}
 			}
 		}

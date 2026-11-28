@@ -526,6 +526,7 @@ func (s *FrameSink) OnTurnCompleted(summary *actor.TurnSummary) {
 			OutputTokens:   summary.OutputTokens,
 			TotalTokens:    summary.TotalTokens,
 			ThoughtsTokens: summary.ThoughtsTokens,
+			CachedTokens:   summary.CachedTokens,
 		}
 	}
 	s.mu.Unlock()
@@ -571,7 +572,7 @@ func (s *FrameSink) ResultFrame(act *actor.Actor, ctxErr error) agentlink.Frame 
 		trajTurns := act.Trajectory().Turns()
 		if len(trajTurns) > 0 {
 			lastTurn := trajTurns[len(trajTurns)-1]
-			if lastTurn.Status == "error" && lastTurn.Error != "" {
+			if lastTurn.Status == actor.TurnError && lastTurn.Error != "" {
 				resultFrame.Error = lastTurn.Error
 			}
 		}
@@ -589,6 +590,7 @@ func (s *FrameSink) ResultFrame(act *actor.Actor, ctxErr error) agentlink.Frame 
 			CompletionTokens: usage.OutputTokens,
 			TotalTokens:      usage.TotalTokens,
 			ReasoningTokens:  usage.ThoughtsTokens,
+			CachedTokens:     usage.CachedTokens,
 		}
 	}
 	return resultFrame
@@ -635,9 +637,9 @@ func (s *ChunkSink) OnError(err error) {
 
 func (s *ChunkSink) OnTurnCompleted(summary *actor.TurnSummary) {
 	s.summary = summary
-	if summary != nil && (summary.Status == "success" || summary.Status == "done") {
+	if summary != nil && summary.Status == actor.TurnDone {
 		s.turnErr = nil
-	} else if summary != nil && summary.Status == "error" && s.turnErr == nil {
+	} else if summary != nil && summary.Status == actor.TurnError && s.turnErr == nil {
 		s.turnErr = errors.New("turn completed with error")
 	}
 	if s.turnErr == nil && s.handler != nil {
@@ -647,6 +649,7 @@ func (s *ChunkSink) OnTurnCompleted(summary *actor.TurnSummary) {
 				PromptTokens:     summary.PromptTokens,
 				CompletionTokens: summary.OutputTokens,
 				TotalTokens:      summary.TotalTokens,
+				CachedTokens:     summary.CachedTokens,
 			}
 		}
 		_ = s.handler(backend.StreamChunk{Done: true, Meta: meta})
@@ -735,7 +738,7 @@ func ExecuteActorTurnRequest(ctx context.Context, act *actor.Actor, req actor.Tu
 				sink.OnError(errVal)
 			}
 		case actor.EventTurnCompleted:
-			if ev.TurnSummary != nil && (ev.TurnSummary.Status == "success" || ev.TurnSummary.Status == "done") && ev.Err == nil && ev.Error == "" {
+			if ev.TurnSummary != nil && ev.TurnSummary.Status == actor.TurnDone && ev.Err == nil && ev.Error == "" {
 				turnErr = nil
 				if cs, ok := sink.(*ChunkSink); ok {
 					cs.turnErr = nil

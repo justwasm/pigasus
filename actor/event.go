@@ -13,6 +13,7 @@ const (
 	EventToolCallFinished EventType = "tool_call_finished"
 	EventApprovalRequired EventType = "approval_required"
 	EventSteerApplied     EventType = "steer_applied"
+	EventRecoveryApplied  EventType = "recovery_applied"
 	EventTurnCompleted    EventType = "turn_completed"
 	EventCancelled        EventType = "cancelled"
 	EventError            EventType = "error"
@@ -39,11 +40,16 @@ type Event struct {
 	TurnSummary      *TurnSummary   `json:"turn_summary,omitempty"`
 	Checkpoint       *Checkpoint    `json:"checkpoint,omitempty"`
 	Metadata         map[string]any `json:"metadata,omitempty"`
+
+	// Recovery is the actor's own instruction to itself, set on
+	// EventRecoveryApplied. It is kept apart from SteerInstruction because a
+	// human's guidance and the loop's "keep going" are different facts.
+	Recovery string `json:"recovery,omitempty"`
 }
 
 // TurnSummary provides the final outcome of an executed turn.
 type TurnSummary struct {
-	Status         string        `json:"status"` // "done", "error", "cancelled"
+	Status         TurnStatus    `json:"status"`
 	Output         string        `json:"output"`
 	StepsCount     int           `json:"steps_count"`
 	Duration       time.Duration `json:"duration"`
@@ -51,4 +57,9 @@ type TurnSummary struct {
 	PromptTokens   int           `json:"prompt_tokens,omitempty"`
 	OutputTokens   int           `json:"output_tokens,omitempty"`
 	ThoughtsTokens int           `json:"thoughts_tokens,omitempty"`
+	// CachedTokens is the prompt portion the provider served from cache.
+	// It rides the summary so a client that only sees the turn's end —
+	// the headless path, an agent server — can still tell a small billed
+	// prompt from a small occupancy prompt.
+	CachedTokens int `json:"cached_tokens,omitempty"`
 }

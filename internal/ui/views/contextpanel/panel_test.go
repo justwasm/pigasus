@@ -1,9 +1,12 @@
 package contextpanel
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/justwasm/pigasus/internal/core/compaction"
 )
 
 // sgrPattern matches every ANSI SGR escape sequence.
@@ -138,8 +141,8 @@ func TestLinesLiveLayout(t *testing.T) {
 		MCPTools:       3,
 		SystemMessages: 2,
 	}))
-	if len(plain) != 29 {
-		t.Fatalf("line count = %d, want 29\nplain:\n%s", len(plain), strings.Join(plain, "\n"))
+	if len(plain) != 30 {
+		t.Fatalf("line count = %d, want 30\nplain:\n%s", len(plain), strings.Join(plain, "\n"))
 	}
 	if !strings.Contains(plain[1], "Gemini 3.8 Flash (High) · 1.9k/1.0M tokens") {
 		t.Errorf("row 1 = %q, want the used/1.0M descriptor", plain[1])
@@ -260,9 +263,15 @@ func TestLinesCheckpointBufferRow(t *testing.T) {
 	if !strings.Contains(plain[idx-1], "Free space:") {
 		t.Errorf("row %d = %q, want the free-space row above the checkpoint row", idx-1, plain[idx-1])
 	}
-	if plain[idx+1] != "" || !strings.Contains(plain[idx+2], "System files · auto-loaded") {
-		t.Errorf("rows %d/%d = %q/%q, want the tail below the checkpoint row",
-			idx+1, idx+2, plain[idx+1], plain[idx+2])
+	// The estimate note closes the descriptor block, so it follows the
+	// checkpoint row and precedes the blank line that opens the tail.
+	rest := plain[idx+1:]
+	for len(rest) > 0 && strings.Contains(rest[0], "Estimated ·") {
+		rest = rest[1:]
+	}
+	if len(rest) < 2 || rest[0] != "" || !strings.Contains(rest[1], "System files · auto-loaded") {
+		t.Errorf("tail after the checkpoint row = %q, want a blank line then the system files",
+			rest)
 	}
 }
 
@@ -331,6 +340,152 @@ func TestLinesPercentagePadding(t *testing.T) {
 		if padSpaces != 6 {
 			t.Errorf("mode %v: row 2 padding = %d, want 6: %q", mode, padSpaces, plain[2])
 		}
+	}
+}
+
+// TestEstimateNoteNamesTheDivisor — the completed-turn layout says what
+// its rows are worth.
+//
+// Every row the ModeLive layout prints divides a byte count by a flat
+// divisor; none of them is a provider report. The descriptor block's
+// header is the reference's own "Token usage by category", which claims no
+// accuracy, and the streaming/empty layouts already say "Estimated usage
+// (awaiting generation)" — so before this note existed the completed turn
+// was the only layout that showed arithmetic without saying so.
+func TestEstimateNoteNamesTheDivisor(t *testing.T) {
+	plain := plainLines(Lines(State{
+		Mode:         ModeLive,
+		Model:        "Gemini 3.8 Flash (High)",
+		User:         1000,
+		Agent:        475,
+		SystemPrompt: 100,
+	}))
+	note := -1
+	for i, l := range plain {
+		if strings.Contains(l, "Estimated ·") {
+			note = i
+			break
+		}
+	}
+	if note < 0 {
+		t.Fatalf("the completed-turn layout rendered no estimate note:\n%s", strings.Join(plain, "\n"))
+	}
+	if !strings.Contains(plain[note], fmt.Sprintf("%d bytes/token", compaction.BytesPerToken)) {
+		t.Errorf("note = %q, want it to name the %d bytes/token divisor",
+			plain[note], compaction.BytesPerToken)
+	}
+	// It qualifies the usage total, so it must carry no token count of its
+	// own — a number here would be one more invented figure.
+	if strings.Contains(plain[note], " tokens") {
+		t.Errorf("note = %q, want no token count of its own", plain[note])
+	}
+	// It belongs to the descriptor block: after Free space, before the tail.
+	freeIdx := -1
+	for i, l := range plain {
+		if strings.Contains(l, "Free space:") {
+			freeIdx = i
+			break
+		}
+	}
+	if freeIdx < 0 || note != freeIdx+1 {
+		t.Errorf("note at row %d, want it directly below the free-space row %d", note, freeIdx)
+	}
+	// The two other layouts already announce their estimates; the note is
+	// specific to the completed turn.
+	for _, mode := range []Mode{ModeEmpty, ModeStreaming} {
+		for _, l := range plainLines(Lines(State{Mode: mode, Model: "M"})) {
+			if strings.Contains(l, "Estimated ·") {
+				t.Errorf("mode %v rendered the completed-turn estimate note: %q", mode, l)
+			}
+		}
+	}
+}
+
+// TestEstimateNoteDoesNotMoveTheGrid — the note is a plain line, not a
+// category.
+//
+// A Category becomes a grid row, and GridRowFilled paints from
+// `fill[i*cols]`, so adding one as a row would slide every usage cell down
+// a row. This pins that the grid`s fill sequence is unchanged by the note.
+func TestEstimateNoteDoesNotMoveTheGrid(t *testing.T) {
+	st := State{
+		Mode:  ModeLive,
+		Model: "M",
+		User:  400_000,
+		Agent: 200_000,
+		Tool:  100_000,
+	}
+	withNote := plainLines(Lines(st))
+
+	// Every line but the note must be exactly what the layout produced
+	// before the note existed. Dropping the one line that names the divisor
+	// reconstructs that baseline without a toggle flag.
+	withoutNote := make([]string, 0, len(withNote))
+	note := -1
+	for i, l := range withNote {
+		if strings.Contains(l, "Estimated ·") {
+			note = i
+			continue
+		}
+		withoutNote = append(withoutNote, l)
+	}
+	if note < 0 {
+		t.Fatal("no estimate note")
+	}
+
+	// The grid is the descriptor block, and each usage row carries a fill
+	// painted from `fill[i*cols]`. Appending the note *inside* the row
+	// slice enlarges totalDots; ProportionalFill then redistributes every
+	// cell and each usage row shifts. The golden snapshot caught that, so
+	// this compares the painted grid against the note-free baseline cell by
+	// cell — a note that rejoins the block changes a cell and fails here.
+	// Build the block the layout produced before the note existed, from the
+	// same primitives and with totalDots computed over the usage rows only.
+	// This is an independent oracle: if the note rejoins the row slice, the
+	// real totalDots grows, ProportionalFill redistributes, and the painted
+	// rows stop matching this reconstruction.
+	ctxMax := st.ContextMax
+	if ctxMax <= 0 {
+		ctxMax = MaxContextTokens
+	}
+	cols := ColsFor(st.Width)
+	cats := st.breakdown().Categories()
+	total := 0
+	for _, c := range cats {
+		total += c.Tokens
+	}
+	used, free := ClampedUsage(ctxMax, total)
+	oldRows := insertAutoCompactRows(
+		LiveRowsWithPreambleAndCheckpoint(st.Model, used, free, ctxMax, cats, "Token usage by category", st.CheckpointBuffer),
+		st.AutoCompactTokens,
+		st.AutoCompactOverrideSpec,
+	)
+	oldFill := ProportionalFill(cats, ctxMax, len(oldRows)*cols)
+	if len(oldFill) == 0 {
+		oldFill = LiveFill(cats)
+	}
+	want := plainLines(RenderGridLines(oldRows, oldFill, cols))
+
+	got := plainLines(st.gridLines())
+	// got is want plus the note line.
+	if len(got) != len(want)+1 {
+		t.Fatalf("grid lines = %d, want %d usage rows plus the note", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("usage row %d changed when the note was added:\n  expected: %q\n  got:      %q",
+				i, want[i], got[i])
+		}
+	}
+
+	freeRow := -1
+	for i, l := range withNote {
+		if strings.Contains(l, "Free space:") {
+			freeRow = i
+		}
+	}
+	if note != freeRow+1 {
+		t.Errorf("note at %d, free space at %d: the note must sit on the line below the grid", note, freeRow)
 	}
 }
 

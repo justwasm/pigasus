@@ -35,6 +35,7 @@ import (
 	"github.com/justwasm/pigasus/internal/app/prompt/agyprompt"
 	"github.com/justwasm/pigasus/internal/app/session/convstore"
 	"github.com/justwasm/pigasus/internal/core/backend"
+	"github.com/justwasm/pigasus/internal/core/tokenfmt"
 	"github.com/justwasm/pigasus/internal/features/tools/clipboard"
 	"github.com/justwasm/pigasus/internal/infra/backend/cloudcode"
 	"github.com/justwasm/pigasus/internal/ui/tuitools"
@@ -90,7 +91,7 @@ func (m *RootModel) contextWireSections() []debugpanel.WireSection {
 		return []debugpanel.WireSection{{
 			Name:   "agent prompt",
 			Bytes:  len(full),
-			Tokens: len(full) / 3,
+			Tokens: int(float64(len(full)) / tokenfmt.Divisor()),
 		}}
 	}
 	sections := agyprompt.Sections(m.promptOptions())
@@ -119,7 +120,7 @@ func (m *RootModel) contextWireTools() []debugpanel.WireTool {
 		out = append(out, debugpanel.WireTool{
 			Name:   d.Name,
 			Bytes:  n,
-			Tokens: n / 3,
+			Tokens: int(float64(n) / tokenfmt.Divisor()),
 		})
 	}
 	return out

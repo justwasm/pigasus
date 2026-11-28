@@ -82,10 +82,6 @@ func TestWorkdirScope_AllowList(t *testing.T) {
 // TestWorkdirScope_RelativePath covers the
 // "relative path" path: "src/main.go" resolves
 // against the workspace.
-
-// TestWorkdirScope_RelativePath covers the
-// "relative path" path: "src/main.go" resolves
-// against the workspace.
 func TestWorkdirScope_RelativePath(t *testing.T) {
 	s := &WorkdirScope{Workspace: "/workspace"}
 	canon, err := s.ResolvePolicy("src/main.go")
@@ -99,19 +95,12 @@ func TestWorkdirScope_RelativePath(t *testing.T) {
 
 // TestWorkdirScope_EmptyPath covers the "empty path"
 // path: returns ErrPathNotAllowed.
-
-// TestWorkdirScope_EmptyPath covers the "empty path"
-// path: returns ErrPathNotAllowed.
 func TestWorkdirScope_EmptyPath(t *testing.T) {
 	s := &WorkdirScope{Workspace: "/workspace"}
 	if _, err := s.ResolvePolicy(""); !errors.Is(err, ErrPathNotAllowed) {
 		t.Errorf("empty path: err = %v, want ErrPathNotAllowed", err)
 	}
 }
-
-// TestMemFS_ReadFile_Binary covers the MemProvider-level
-// binary-detection path: bytes with NULs are
-// classified as binary.
 
 // TestMemFS_ReadFile_Binary covers the MemProvider-level
 // binary-detection path: bytes with NULs are
@@ -143,10 +132,6 @@ func TestMemFS_ReadFile_Binary(t *testing.T) {
 // TestMemFS_ReadFile_Directory covers the
 // MemProvider-level "not a regular file" path: reading a
 // directory returns ErrNotRegularFile.
-
-// TestMemFS_ReadFile_Directory covers the
-// MemProvider-level "not a regular file" path: reading a
-// directory returns ErrNotRegularFile.
 func TestMemFS_ReadFile_Directory(t *testing.T) {
 	m := NewMemProvider(map[string][]MemEntry{
 		"/x": {
@@ -158,9 +143,6 @@ func TestMemFS_ReadFile_Directory(t *testing.T) {
 		t.Errorf("MemProvider.ReadFile on directory: err = %v, want ErrNotRegularFile", err)
 	}
 }
-
-// TestMemFS_ReadFile_OffsetBeyondSize covers the
-// MemProvider-level offset > size path.
 
 // TestMemFS_ReadFile_OffsetBeyondSize covers the
 // MemProvider-level offset > size path.
@@ -178,12 +160,6 @@ func TestMemFS_ReadFile_OffsetBeyondSize(t *testing.T) {
 		t.Errorf("total = %d, want 2", total)
 	}
 }
-
-// TestWorkdirScope_ReadFile covers the production
-// ReadFile path against a real temporary file. The
-// test creates a tmp file, configures a WorkdirScope
-// whose workspace is the tmp dir's parent, and
-// exercises the read / truncation / binary paths.
 
 // TestWorkdirScope_ReadFile covers the production
 // ReadFile path against a real temporary file. The
@@ -254,10 +230,6 @@ func TestWorkdirScope_ReadFile(t *testing.T) {
 // TestWorkdirScope_ReadFile_Directory covers the
 // production ReadFile path's directory rejection:
 // ErrNotRegularFile.
-
-// TestWorkdirScope_ReadFile_Directory covers the
-// production ReadFile path's directory rejection:
-// ErrNotRegularFile.
 func TestWorkdirScope_ReadFile_Directory(t *testing.T) {
 	dir := t.TempDir()
 	s := &WorkdirScope{Workspace: dir}
@@ -266,9 +238,6 @@ func TestWorkdirScope_ReadFile_Directory(t *testing.T) {
 		t.Errorf("ReadFile on dir: err = %v, want ErrNotRegularFile", err)
 	}
 }
-
-// TestWorkdirScope_ReadDir covers the production
-// ReadDir path against a real temporary directory.
 
 // TestWorkdirScope_ReadDir covers the production
 // ReadDir path against a real temporary directory.

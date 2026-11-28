@@ -44,6 +44,11 @@ const lsStreamPoll = 2 * time.Second
 // The frame is exa.language_server_pb.JetboxSubscribeToStateResponse:
 // the `appState` and `userConfig` blocks.
 func (d *Dispatcher) streamJetboxSubscribeToState(ctx context.Context, payload string, emit func(json.RawMessage) error) (bool, error) {
+	if d == nil {
+		// Nothing to stream and no state to snapshot: answer "not handled" so
+		// the caller falls through to its own not-found path.
+		return false, nil
+	}
 	frame, err := marshalAnswer("JetboxSubscribeToState", d.state.snapshot())
 	if err != nil {
 		return true, err

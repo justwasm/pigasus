@@ -17,6 +17,7 @@ import (
 
 	"github.com/justwasm/pigasus/geminicode"
 	"github.com/justwasm/pigasus/internal/core/backend"
+	"github.com/justwasm/pigasus/internal/features/models"
 	"github.com/justwasm/pigasus/internal/infra/backend/retry"
 	"github.com/justwasm/pigasus/internal/infra/backend/streampipe"
 )
@@ -81,6 +82,10 @@ type anthropicEvent struct {
 		Usage struct {
 			InputTokens  int `json:"input_tokens"`
 			OutputTokens int `json:"output_tokens"`
+			// Cache reads/writes are billed separately and are *not*
+			// included in input_tokens, but they do occupy the window.
+			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 	} `json:"message"`
 	Index        int `json:"index"`
@@ -103,7 +108,21 @@ type anthropicEvent struct {
 	Usage struct {
 		InputTokens  int `json:"input_tokens"`
 		OutputTokens int `json:"output_tokens"`
+		// The terminal `message_delta` repeats the cache split; the
+		// message_start event carries the authoritative one.
+		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 	} `json:"usage"`
+}
+
+// anthropicOccupancy turns the Messages API's three input counters into the
+// one number the rest of the tree uses.
+//
+// The arithmetic lives in models.AnthropicInputTokens because the native
+// Anthropic provider needs exactly the same sum; two copies of it would
+// drift the moment one dialect gained a counter the other did not.
+func anthropicOccupancy(input, cacheRead, cacheCreation int) (occupancy, cached int) {
+	return models.AnthropicInputTokens(input, cacheRead, cacheCreation)
 }
 
 type anthropicToolBlock struct {
@@ -398,9 +417,15 @@ func (c *GatewayClient) dispatchAnthropicEvent(ctx context.Context, ev anthropic
 	}
 	switch ev.Type {
 	case "message_start":
+		occupancy, cached := anthropicOccupancy(
+			ev.Message.Usage.InputTokens,
+			ev.Message.Usage.CacheReadInputTokens,
+			ev.Message.Usage.CacheCreationInputTokens,
+		)
 		*meta = &backend.ChunkMeta{
-			PromptTokens:      ev.Message.Usage.InputTokens,
+			PromptTokens:      occupancy,
 			CompletionTokens:  ev.Message.Usage.OutputTokens,
+			CachedTokens:      cached,
 			SystemFingerprint: GatewaySystemFingerprint(c.baseURL, externalModel),
 		}
 	case "content_block_start":
@@ -476,7 +501,13 @@ func updateAnthropicMeta(meta **backend.ChunkMeta, ev anthropicEvent, baseURL, e
 		*meta = &backend.ChunkMeta{SystemFingerprint: GatewaySystemFingerprint(baseURL, externalModel)}
 	}
 	if ev.Usage.InputTokens > 0 {
-		(*meta).PromptTokens = ev.Usage.InputTokens
+		occupancy, cached := anthropicOccupancy(
+			ev.Usage.InputTokens,
+			ev.Usage.CacheReadInputTokens,
+			ev.Usage.CacheCreationInputTokens,
+		)
+		(*meta).PromptTokens = occupancy
+		(*meta).CachedTokens = cached
 	}
 	if ev.Usage.OutputTokens > 0 {
 		(*meta).CompletionTokens = ev.Usage.OutputTokens

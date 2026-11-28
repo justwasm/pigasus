@@ -133,8 +133,12 @@ const FormInputWidth = 52
 // FormInputLimit bounds what a single field can hold.
 const FormInputLimit = 512
 
-// Title is the form's heading.
+// Title is the form's heading. Nil-safe like Field and HasChoice: the panel
+// reads it before a form is open, when the form value is the zero one.
 func (f *Form) Title() string {
+	if f == nil {
+		return ""
+	}
 	switch f.Kind {
 	case FormProvider:
 		if f.Provider == "" {
@@ -174,8 +178,12 @@ func (f *Form) HasChoice() bool {
 	return false
 }
 
-// Value returns the form's value for a label.
+// Value returns the form's value for a label. Nil-safe: a closed panel has no
+// form, and the panel reads values from it while rendering.
 func (f *Form) Value(label string) string {
+	if f == nil {
+		return ""
+	}
 	for _, field := range f.Fields {
 		if field.Label == label {
 			return field.Value

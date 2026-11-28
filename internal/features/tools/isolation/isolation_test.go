@@ -177,3 +177,93 @@ func TestIsolatedWorkspace_RunInvokesCallback(t *testing.T) {
 		t.Error("sandbox should be inactive after Run returns")
 	}
 }
+
+// TestIsolatedWorkspace_NilReceiverIsInert pins the nil-receiver rule every
+// Workspace method carries: a nil *Workspace is a valid "there is no sandbox"
+// value, so every method must answer instead of dereferencing.
+//
+// The package's other tests always hold a real *Workspace, so deleting any one
+// of these guards leaves the suite green — `nilguard mutate` reports twelve
+// survivors here for exactly that reason. This test is what makes the guards'
+// existence visible to `go test`, and it names every method so a new one
+// without a guard shows up as a panic rather than as a silent gap.
+func TestIsolatedWorkspace_NilReceiverIsInert(t *testing.T) {
+	var iw *Workspace
+
+	// Lifecycle: Enter, Exit, Run, Active.
+	iw.Enter() // must not panic
+	if iw.Active() {
+		t.Error("nil Active() = true, want false")
+	}
+	if got := iw.Exit(); len(got) != 0 {
+		t.Errorf("nil Exit() = %v, want empty", got)
+	}
+	// Exit is idempotent: a second call answers the same way.
+	if got := iw.Exit(); len(got) != 0 {
+		t.Errorf("nil Exit() called twice = %v, want empty", got)
+	}
+	if got := iw.Run(func(*Workspace) { t.Error("nil Run invoked its callback") }); len(got) != 0 {
+		t.Errorf("nil Run() = %v, want empty", got)
+	}
+	// Run's guard is `iw == nil || fn == nil`, two conditions in one branch.
+	// The nil receiver is the first half; a nil callback on a real workspace is
+	// the second, and it must not Enter the sandbox either.
+	real := New()
+	real.Capture("/parent", map[string]string{})
+	if got := real.Run(nil); len(got) != 0 {
+		t.Errorf("Run(nil) = %v, want empty", got)
+	}
+	if real.Active() {
+		t.Error("Run(nil) entered the sandbox; a nil callback must leave it untouched")
+	}
+
+	// The CWD view.
+	if got := iw.Cwd(); got != "" {
+		t.Errorf("nil Cwd() = %q, want empty", got)
+	}
+	iw.SetCwd("/somewhere") // must not panic
+	if got := iw.Cwd(); got != "" {
+		t.Errorf("after nil SetCwd: Cwd() = %q, want still empty", got)
+	}
+
+	// The environment view. Setenv and Unsetenv answer false: a nil workspace
+	// holds no allow-list, so nothing is writable.
+	if got := iw.Getenv("HOME"); got != "" {
+		t.Errorf("nil Getenv(HOME) = %q, want empty", got)
+	}
+	if iw.Setenv("HOME", "/x") {
+		t.Error("nil Setenv returned true, want false (no allow-list to write through)")
+	}
+	if iw.Unsetenv("HOME") {
+		t.Error("nil Unsetenv returned true, want false (no allow-list to write through)")
+	}
+
+	// Capture is the snapshot the rest reads from; on nil there is nothing to
+	// snapshot into.
+	iw.Capture("/parent", map[string]string{"HOME": "/parent/home"}) // must not panic
+	if got := iw.Cwd(); got != "" {
+		t.Errorf("after nil Capture: Cwd() = %q, want empty", got)
+	}
+
+	// The registry view. Every Register* answers false and every Registered*
+	// answers empty, so a caller iterating the result sees nothing to do.
+	if iw.RegisterSkill("s") {
+		t.Error("nil RegisterSkill returned true, want false")
+	}
+	if iw.RegisterAgent("a") {
+		t.Error("nil RegisterAgent returned true, want false")
+	}
+	if got := iw.RegisteredSkills(); len(got) != 0 {
+		t.Errorf("nil RegisteredSkills() = %v, want empty", got)
+	}
+	if got := iw.RegisteredAgents(); len(got) != 0 {
+		t.Errorf("nil RegisteredAgents() = %v, want empty", got)
+	}
+
+	// The transcript buffer.
+	iw.CaptureOutput("line")        // must not panic
+	iw.Capturef("formatted %d", 42) // must not panic
+	if got := iw.Output(); len(got) != 0 {
+		t.Errorf("nil Output() = %v, want empty", got)
+	}
+}

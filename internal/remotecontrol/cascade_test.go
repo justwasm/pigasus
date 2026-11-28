@@ -83,19 +83,6 @@ func TestDispatcher_StartRemoteAgentCascade_OK(t *testing.T) {
 // The test injects a deterministic CreatedAt via SessionState
 // and verifies the response string parses back to the same
 // instant (modulo the layout resolution precision).
-
-// TestDispatcher_StartRemoteAgentCascade_CreatedAtRFC3339Nano
-// pins the rc-polish (G15) fix: the response.created_at field
-// must be parseable as RFC3339 (Nano). The pre-fix implementation
-// at dispatch.go:1234 passed the formatted timestamp string back
-// into Format as if it were a layout constant, producing garbage
-// like "18186-100-108T180:08:180.78Z". The current implementation
-// uses time.RFC3339Nano directly. Pinning the parse here keeps
-// the regression from sneaking back in.
-//
-// The test injects a deterministic CreatedAt via SessionState
-// and verifies the response string parses back to the same
-// instant (modulo the layout resolution precision).
 func TestDispatcher_StartRemoteAgentCascade_CreatedAtRFC3339Nano(t *testing.T) {
 	sess := NewSessionState("1.3.4-test")
 	sess.Model = "Gemini 3.8 Flash (Medium)"
@@ -139,13 +126,6 @@ func TestDispatcher_StartRemoteAgentCascade_CreatedAtRFC3339Nano(t *testing.T) {
 		t.Errorf("response.created_at = %q looks like pre-fix garbage (contains %q)", createdAt, "18186")
 	}
 }
-
-// TestDispatcher_StartRemoteAgentCascade_ParamsBackendWins
-// pins the rc-polish (G16) fix: when the dashboard pins
-// `params.backend`, that value must be honored over the host
-// session's backend and must round-trip into the cascade's
-// BackendLabel. Pre-fix, the params struct had no Backend
-// field, so the dashboard's choice was silently dropped.
 
 // TestDispatcher_StartRemoteAgentCascade_ParamsBackendWins
 // pins the rc-polish (G16) fix: when the dashboard pins
@@ -198,14 +178,6 @@ func TestDispatcher_StartRemoteAgentCascade_ParamsBackendWins(t *testing.T) {
 // echoed "" because no per-cascade override ever existed; the
 // cycle-15 verifier's known-gap note ("host session, params.backend
 // is not parsed") was on this exact behaviour.
-
-// TestDispatcher_StartRemoteAgentCascade_ParamsBackendEmptyFallsBack
-// pins the inverse path of the G16 fix: when the dashboard
-// omits `params.backend` (or sends ""), the host session's
-// backend is the source of truth. Pre-fix the response always
-// echoed "" because no per-cascade override ever existed; the
-// cycle-15 verifier's known-gap note ("host session, params.backend
-// is not parsed") was on this exact behaviour.
 func TestDispatcher_StartRemoteAgentCascade_ParamsBackendEmptyFallsBack(t *testing.T) {
 	sess := NewSessionState("1.3.4-test")
 	sess.Model = "Gemini 3.8 Flash (Medium)"
@@ -237,12 +209,6 @@ func TestDispatcher_StartRemoteAgentCascade_ParamsBackendEmptyFallsBack(t *testi
 // remotetransport: a numeric "model" field must yield -32602.
 // Goes through Dispatch directly so we lock the behavior
 // independently of the ws adapter.
-
-// TestDispatcher_StartRemoteAgentCascade_InvalidNumericModel
-// covers the dispatcher-level shape of the wire-level test in
-// remotetransport: a numeric "model" field must yield -32602.
-// Goes through Dispatch directly so we lock the behavior
-// independently of the ws adapter.
 func TestDispatcher_StartRemoteAgentCascade_InvalidNumericModel(t *testing.T) {
 	sess := NewSessionState("")
 	d, err := NewDispatcher(Config{Session: sess})
@@ -263,10 +229,6 @@ func TestDispatcher_StartRemoteAgentCascade_InvalidNumericModel(t *testing.T) {
 		t.Errorf("Cascades().Len() = %d, want 0 (invalid params must not register)", got)
 	}
 }
-
-// TestDispatcher_StartRemoteAgentCascade_MalformedJSON covers
-// the parse-error path: invalid JSON must yield -32700 and the
-// cascade registry must NOT see a partial insert.
 
 // TestDispatcher_StartRemoteAgentCascade_MalformedJSON covers
 // the parse-error path: invalid JSON must yield -32700 and the
@@ -294,11 +256,6 @@ func TestDispatcher_StartRemoteAgentCascade_MalformedJSON(t *testing.T) {
 // the brief asks for. A nil dispatcher must return nil (no
 // panic), and a freshly-built dispatcher must return a
 // non-nil registry.
-
-// TestDispatcher_CascadesAccessor covers the public accessor
-// the brief asks for. A nil dispatcher must return nil (no
-// panic), and a freshly-built dispatcher must return a
-// non-nil registry.
 func TestDispatcher_CascadesAccessor(t *testing.T) {
 	var d *Dispatcher
 	if got := d.Cascades(); got != nil {
@@ -317,13 +274,6 @@ func TestDispatcher_CascadesAccessor(t *testing.T) {
 		t.Errorf("Cascades().Max() = %d, want %d", got, cascades.RegistryDefaultMax)
 	}
 }
-
-// TestDispatcher_InjectedRegistry covers the brief's "host
-// passes a fresh registry into the daemon / dispatcher"
-// affordance: a Config.Cascades value must be the same
-// instance the dispatcher surfaces through Cascades(). The
-// host wiring uses this to pin a custom cap; cycle
-// rc-cascade-start's TCP test does exactly that.
 
 // TestDispatcher_InjectedRegistry covers the brief's "host
 // passes a fresh registry into the daemon / dispatcher"
@@ -434,11 +384,6 @@ func TestDispatcher_SendRemoteAgentCascadeMessage_OK(t *testing.T) {
 // covers the "-32602 when cascade_id is missing or empty"
 // rule. Both the absent-field and empty-string paths must
 // produce the same error envelope.
-
-// TestDispatcher_SendRemoteAgentCascadeMessage_NoCascadeID
-// covers the "-32602 when cascade_id is missing or empty"
-// rule. Both the absent-field and empty-string paths must
-// produce the same error envelope.
 func TestDispatcher_SendRemoteAgentCascadeMessage_NoCascadeID(t *testing.T) {
 	sess := NewSessionState("")
 	d, err := NewDispatcher(Config{Session: sess})
@@ -468,9 +413,6 @@ func TestDispatcher_SendRemoteAgentCascadeMessage_NoCascadeID(t *testing.T) {
 
 // TestDispatcher_SendRemoteAgentCascadeMessage_NoText covers
 // the matching "text is required" rule.
-
-// TestDispatcher_SendRemoteAgentCascadeMessage_NoText covers
-// the matching "text is required" rule.
 func TestDispatcher_SendRemoteAgentCascadeMessage_NoText(t *testing.T) {
 	sess := NewSessionState("")
 	d, err := NewDispatcher(Config{Session: sess})
@@ -487,13 +429,6 @@ func TestDispatcher_SendRemoteAgentCascadeMessage_NoText(t *testing.T) {
 		t.Errorf("error.code = %d, want -32602", got)
 	}
 }
-
-// TestDispatcher_SendRemoteAgentCascadeMessage_BadEffort
-// pins the effort-validation rule. The dispatcher rejects
-// any effort value not in DefaultEffortValues with -32602
-// before the cascade is even looked up — a buggy dashboard
-// gets a clear error rather than silently defaulting to
-// the cascade's pinned effort.
 
 // TestDispatcher_SendRemoteAgentCascadeMessage_BadEffort
 // pins the effort-validation rule. The dispatcher rejects
@@ -532,11 +467,6 @@ func TestDispatcher_SendRemoteAgentCascadeMessage_BadEffort(t *testing.T) {
 // covers the -32004 envelope path: the cascade id is
 // well-formed but no cascade is registered under it. The
 // dispatcher surfaces this with the brief's custom code.
-
-// TestDispatcher_SendRemoteAgentCascadeMessage_NotFound
-// covers the -32004 envelope path: the cascade id is
-// well-formed but no cascade is registered under it. The
-// dispatcher surfaces this with the brief's custom code.
 func TestDispatcher_SendRemoteAgentCascadeMessage_NotFound(t *testing.T) {
 	sess := NewSessionState("")
 	d, err := NewDispatcher(Config{Session: sess})
@@ -556,11 +486,6 @@ func TestDispatcher_SendRemoteAgentCascadeMessage_NotFound(t *testing.T) {
 		t.Errorf("error.code = %d, want %d (Cascade not found)", got, rpc.ErrCodeCascadeNotFound)
 	}
 }
-
-// TestDispatcher_SendRemoteAgentCascadeMessage_Closed
-// covers the -32005 envelope path: the cascade is
-// registered but has been marked closed. The dispatcher
-// surfaces this with the brief's custom code.
 
 // TestDispatcher_SendRemoteAgentCascadeMessage_Closed
 // covers the -32005 envelope path: the cascade is
@@ -597,11 +522,6 @@ func TestDispatcher_SendRemoteAgentCascadeMessage_Closed(t *testing.T) {
 		t.Errorf("error.code = %d, want %d (Cascade closed)", got, rpc.ErrCodeCascadeClosed)
 	}
 }
-
-// TestDispatcher_SendRemoteAgentCascadeMessage_PropagatesError
-// covers the -32603 envelope path when the backend itself
-// fails: the registry wraps the error in ErrTurnFailed and
-// the dispatcher's default branch surfaces it as -32603.
 
 // TestDispatcher_SendRemoteAgentCascadeMessage_PropagatesError
 // covers the -32603 envelope path when the backend itself
@@ -708,15 +628,6 @@ func TestConnNotifierSink_NilSafe(t *testing.T) {
 	s2.OnError(nil, errors.New("x"))
 	s2.OnUserInteraction(nil, &cascades.PendingInteraction{ID: "x"})
 }
-
-// TestDispatcher_WithConnID pins the public interface
-// method the remotetransport package uses to thread a
-// per-connection connID through the dispatcher's request
-// context. The dispatcher is built without a notifier here
-// so the test asserts only the WithConnID seam; cycle-5
-// wire tests in remotetransport assert the end-to-end
-// effect (notifications actually arrive on the right
-// connection).
 
 // TestDispatcher_WithConnID pins the public interface
 // method the remotetransport package uses to thread a
@@ -841,10 +752,6 @@ func TestDispatcher_CancelRemoteAgentCascade_BadParams(t *testing.T) {
 // TestDispatcher_CancelRemoteAgentCascade_NotFound
 // covers the brief's "unknown cascade" path: -32004
 // Cascade not found.
-
-// TestDispatcher_CancelRemoteAgentCascade_NotFound
-// covers the brief's "unknown cascade" path: -32004
-// Cascade not found.
 func TestDispatcher_CancelRemoteAgentCascade_NotFound(t *testing.T) {
 	sess := NewSessionState("")
 	d, err := NewDispatcher(Config{Session: sess})
@@ -862,14 +769,6 @@ func TestDispatcher_CancelRemoteAgentCascade_NotFound(t *testing.T) {
 		t.Errorf("error.code = %d, want %d (Cascade not found)", got, rpc.ErrCodeCascadeNotFound)
 	}
 }
-
-// TestDispatcher_CancelRemoteAgentCascade_Idempotent
-// covers the in-process idempotency path: cancel twice
-// on the same dispatcher; the second response carries
-// already_cancelled:true.
-//
-// The test installs a cancel func via the registry's
-// StartCancel so the first call fires.
 
 // TestDispatcher_CancelRemoteAgentCascade_Idempotent
 // covers the in-process idempotency path: cancel twice
@@ -933,13 +832,6 @@ func TestDispatcher_CancelRemoteAgentCascade_Idempotent(t *testing.T) {
 		t.Errorf("second cancelled_at missing or non-string: %#v", res2["cancelled_at"])
 	}
 }
-
-// TestDispatcher_CancelRemoteAgentCascade_RecordsError
-// pins the brief's "after cancel,
-// RemoteAgentErrorStatus returns the cancel reason
-// in the ring" rule: a successful cancel records
-// an entry the dashboard's error-status probe can
-// surface.
 
 // TestDispatcher_CancelRemoteAgentCascade_RecordsError
 // pins the brief's "after cancel,

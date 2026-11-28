@@ -23,6 +23,8 @@ import (
 	"net"
 	"net/url"
 	"testing"
+
+	"golang.org/x/net/http2"
 )
 
 func TestIsTransientNetworkErr_PhrasesCovered(t *testing.T) {
@@ -101,6 +103,50 @@ func TestIsTransientNetworkErr_PiG051GatewayPhrases(t *testing.T) {
 		// just because the gateway wording is nearby.
 		{"scope denied", fmt.Errorf("HTTP 403: insufficient_scope"), false},
 		{"quota", fmt.Errorf("HTTP 429: rate limit exceeded"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsTransientNetworkErr(tc.err); got != tc.want {
+				t.Errorf("IsTransientNetworkErr(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestIsTransientNetworkErr_HTTP2StreamReset pins the typed branch.
+//
+// Without it a single per-stream reset fell through to the phrase table and,
+// finding no socket wording, earned only AutoContMaxDepth (3) instead of
+// AutoContMaxNetworkDepth. The code matrix also has to keep a
+// protocol-violation reset OUT: the phrase table cannot tell the two apart, so
+// a regression here would retry a request that can only fail again.
+func TestIsTransientNetworkErr_HTTP2StreamReset(t *testing.T) {
+	endpoint := "https://codexfree.xiaotuxp.com/v1/chat/completions"
+	wrap := func(err error) error {
+		return &url.Error{Op: "Post", URL: endpoint, Err: err}
+	}
+
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		// Retryable codes.
+		{"INTERNAL_ERROR", wrap(http2.StreamError{StreamID: 81, Code: http2.ErrCodeInternal}), true},
+		{"REFUSED_STREAM", wrap(http2.StreamError{StreamID: 81, Code: http2.ErrCodeRefusedStream}), true},
+		{"CANCEL", wrap(http2.StreamError{StreamID: 81, Code: http2.ErrCodeCancel}), true},
+		{"STREAM_CLOSED", wrap(http2.StreamError{StreamID: 81, Code: http2.ErrCodeStreamClosed}), true},
+		{"ENHANCE_YOUR_CALM", wrap(http2.StreamError{StreamID: 81, Code: http2.ErrCodeEnhanceYourCalm}), true},
+
+		// Terminal codes: the phrase branch must not rescue them.
+		{"PROTOCOL_ERROR", wrap(http2.StreamError{StreamID: 81, Code: http2.ErrCodeProtocol}), false},
+		{"FLOW_CONTROL_ERROR", wrap(http2.StreamError{StreamID: 81, Code: http2.ErrCodeFlowControl}), false},
+		{"FRAME_SIZE_ERROR", wrap(http2.StreamError{StreamID: 81, Code: http2.ErrCodeFrameSize}), false},
+
+		// Text-only shapes (a peer that re-words the frame, a non-Go hop).
+		{"text stream error", wrap(fmt.Errorf("stream error: stream ID 81; INTERNAL_ERROR; received from peer")), true},
+		{"connection-level error", wrap(fmt.Errorf("http2: server sent GOAWAY and closed the connection; LastStreamID=81, ErrCode=NO_ERROR, debug=\"\"")), true},
+		{"client conn not usable", wrap(fmt.Errorf("http2: client conn not usable")), true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

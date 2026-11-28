@@ -24,7 +24,8 @@ SETTINGS '{"agentMode":"auto","showTips":false}'
 #   and may not be rolled out to you yet" — and falls back to default. The
 #   bare prompt is the default mode's prompt.
 #
-# The auto banner string is present verbatim in agy 1.5.18:
+# The auto banner string is present verbatim in agy 1.5.19 (one occurrence in
+# the 229,574,304 B binary, sha256 757cf6cc…):
 #   "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"
 # so the reference does name auto in the composer. Do not infer the banner
 # from a capture on a host whose terminal sandbox is unavailable; check the

@@ -10,6 +10,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/justwasm/pigasus/internal/core/version"
 )
 
 // row builds a status-row line: the hint, the padding, then the segment.
@@ -22,9 +24,15 @@ func row(hint, segment string) string {
 }
 
 // screen assembles a frame with a composer line and a status row.
+//
+// The banner line carries the *pinned* version rather than a literal. It used
+// to say "1.5.18" and stayed behind when the pin moved to 1.5.19: nothing
+// asserted it, so it rotted silently. These tests only care that a banner line
+// exists above the composer, so reading the constant removes the rot without
+// weakening anything.
 func screen(composer, statusRow string) string {
 	return strings.Join([]string{
-		"  ▀▀▄      ▄▀▀    Pigasus CLI 1.5.18",
+		"  ▀▀▄      ▄▀▀    Pigasus CLI " + version.Reference,
 		"",
 		"────────────────────────────────────",
 		composer,

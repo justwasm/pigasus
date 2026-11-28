@@ -13,12 +13,28 @@ package main
 //
 // # Where the reference string comes from
 //
-// 【一手】 The agy 1.5.18 binary carries each of these prompts as one literal.
-// `/learn`, for instance, sits at file offset 0x3ee0d64 as a 1,965 B block
+// 【一手】 The agy 1.5.19 binary carries each of these prompts as one literal.
+// `/learn`, for instance, sits at file offset 0x3f2f69d as a 1,973 B block
 // wrapped in `<LEARN>` … `</LEARN>`, with a single `%s` filled from a second
 // literal (`Check the `%s` skill in the skills section …`, `%s` =
 // `agy-customizations`). The body below is that block with the wrapper
 // stripped and the `%s` filled.
+//
+// The 1.5.18 → 1.5.19 re-measurement moved every one of these literals and
+// changed exactly one of them. The movement is not interesting; the change is:
+// 1.5.18 spelled step 1 of /learn's "Mandatory Proposal Workflow" inline
+// (`1. Check the `agy-customizations` skill …`), while 1.5.19 spells the
+// template `1. %s` and passes that same sentence in. The filled text on the
+// wire is therefore byte-identical to 1.5.18 — measured, 2,178 B both — and
+// only the template shrank. The pin below is the filled form, so the pin did
+// not move. `/grill-me`, `/plan`, `/goal`, `/schedule` and `/teamwork` are
+// unchanged outright: each fill- and strip-transformed 1.5.19 literal equals
+// its pin byte for byte.
+//
+// Every offset quoted in this file is informational. The gate does not trust
+// them: slashprompts_binary_test.go locates each literal by its wrapper tag and
+// re-derives the pin from the installed binary, so a version bump that moves
+// the string table cannot quietly turn the pin into a copy of itself.
 //
 // # How the check works
 //
@@ -116,21 +132,27 @@ type slashPromptSpec struct {
 	// /plan is the one such command. It is an agent mode, not a
 	// prompt-sending command: twenty live 1.5.18 captures contain zero
 	// occurrences of <PLAN>, the command is absent from the reference's
-	// picker, and plan mode's system instruction is byte-identical to the
+	// picker (re-confirmed on 1.5.19: `/plan` shows "No matches"), and plan
+	// mode's system instruction is byte-identical to the
 	// normal one. Pinning its body as if it were sent — which this file did
 	// before the captures — asserts a behaviour the reference does not have.
 	NotSent bool
 }
 
-// LearnPromptReference is the agy 1.5.18 `/learn` body.
+// LearnPromptReference is the agy 1.5.19 `/learn` body.
 //
-// Recovered from the binary's `<LEARN>` literal (file offset 0x3ee0d64,
-// 1,965 B including the wrapper), with the wrapper removed and the `%s` in
+// Recovered from the binary's `<LEARN>` literal (file offset 0x3f2f69d,
+// 1,973 B including the wrapper), with the wrapper removed and the `%s` in
 // step 1 of "Mandatory Proposal Workflow" filled from the sibling literal
 // `Check the `%s` skill in the skills section (including its relevant guide)
 // and inspect existing workspace rules/skills to follow their exact schema,
 // frontmatter, directory conventions, and size/budget limits.` (the
 // reference passes `agy-customizations`).
+//
+// 1.5.19 rewrote that step in the template — it is now literally `1. %s` — but
+// the sentence passed into the slot is the same one, so this filled body is
+// byte-identical to the 1.5.18 one: 2,178 B, and identical again to the body a
+// live 1.5.18 capture recorded (testdata/capture_learn_1_5_18.txt).
 //
 // This is the instruction behind the 1.5.8 changelog entry: `/learn` must
 // check the documented rule size limits and, when an update would approach
@@ -166,7 +188,7 @@ func AllSlashPrompts() []slashPromptSpec {
 		{
 			Command: "learn",
 			Want:    LearnPromptReference,
-			Why: "agy 1.5.18, the <LEARN> literal at file offset 0x3ee0d64 (1,965 B, " +
+			Why: "agy 1.5.19, the <LEARN> literal at file offset 0x3f2f69d (1,973 B, " +
 				"wrapper stripped, %s filled with `agy-customizations`). The clone used " +
 				"to send a one-sentence summary of the 1.5.8 size-limit fix, which dropped " +
 				"the rule-vs-skill classification, the update-before-create preference, the " +
@@ -175,7 +197,7 @@ func AllSlashPrompts() []slashPromptSpec {
 		{
 			Command: "grill-me",
 			Want:    GrillMePromptReference,
-			Why: "agy 1.5.18, the <GRILL_ME> literal at file offset 0x3e73ac4 (491 B, " +
+			Why: "agy 1.5.19, the <GRILL_ME> literal at file offset 0x3ebedef (491 B, " +
 				"wrapper stripped; no %s). The clone used to send an invented sentence " +
 				"(\"Interrogate my reasoning on the topic I just raised…\") that is not in " +
 				"the binary at all, and that asked for adversarial interrogation rather " +
@@ -191,16 +213,17 @@ func AllSlashPrompts() []slashPromptSpec {
 				"reference sets the mode and sends the turn verbatim. Twenty live 1.5.18 " +
 				"captures (TUI, `--mode plan`, `-p`) contain zero occurrences of <PLAN>; " +
 				"the command is absent from the reference's picker (typed bare it answers " +
-				"\"Unknown command\"); and plan mode's system instruction is byte-identical " +
-				"to the normal one. The <PLAN> literal does exist (file offset 0x3f7245b, " +
-				"3,722 B, wrapper stripped, no %s) but this path never reaches it. The " +
+				"\"Unknown command\") — re-confirmed against 1.5.19, where `/plan` shows " +
+				"\"No matches\"; and plan mode's system instruction is byte-identical " +
+				"to the normal one. The <PLAN> literal does exist (file offset 0x3fbf50e, " +
+				"3,735 B, wrapper stripped, no %s) but this path never reaches it. The " +
 				"clone used to prepend it, sending the model a block the reference never " +
 				"sends; it now sends the verbatim turn. This entry pins the absence.",
 		},
 		{
 			Command: "goal",
 			Want:    GoalPromptReference,
-			Why: "agy 1.5.18, the bare literal at file offset 0x3e758f4 (535 B, no " +
+			Why: "agy 1.5.19, the bare literal at file offset 0x3ec221f (535 B, no " +
 				"wrapper — /goal is the one prompt-sending command shipped bare), and " +
 				"confirmed byte-for-byte against a live capture: this is the body the " +
 				"reference puts in <ADDITIONAL_METADATA> for `/goal ship the release`. " +
@@ -212,7 +235,7 @@ func AllSlashPrompts() []slashPromptSpec {
 		{
 			Command: "schedule",
 			Want:    SchedulePromptReference,
-			Why: "agy 1.5.18, the bare literal at file offset 0x3df6776 (74 B, no " +
+			Why: "agy 1.5.19, the bare literal at file offset 0x3e4297b (74 B, no " +
 				"wrapper), confirmed on the wire: `/schedule run the tests every " +
 				"morning` produces a 437 B turn whose expansion body is exactly this " +
 				"line. The clone used to send an invented three-clause sentence " +
@@ -225,11 +248,12 @@ func AllSlashPrompts() []slashPromptSpec {
 			Want:    "",
 			NotSent: true,
 			Why: "NOT SENT, and the pin is CONTINGENT rather than structural. " +
-				"Captured from agy 1.5.18: `/boost analyze the retry layer` produces a " +
-				"160 B turn with nothing in <ADDITIONAL_METADATA> but the timestamp. " +
-				"That is not because the reference has no /boost body — it does. The " +
-				"binary carries the `<ORCHESTRATOR>\\n%s\\n</ORCHESTRATOR>` format " +
-				"string (0x3d25678) and the full owl.OrchestratorPrompt body, and the " +
+				"Captured from agy 1.5.18 and re-checked on 1.5.19: `/boost` shows " +
+				"\"No matches\" in the 1.5.19 picker too, so the command is still " +
+				"switched off on this account. That is not because the reference has no " +
+				"/boost body — it does. The binary carries the `<ORCHESTRATOR>\\n%s\\n" +
+				"</ORCHESTRATOR>` format string (0x3d6fd12, 33 B) and the full " +
+				"owl.OrchestratorPrompt body, and the " +
 				"clone's builtin.OrchestratorPrompt reproduces it line for line (26 of " +
 				"26 paragraphs, every line found in the reference). The gate is " +
 				"server-side: AdminControls.FeatureControls.MultiagentControls carries " +
@@ -248,9 +272,11 @@ func AllSlashPrompts() []slashPromptSpec {
 				"build a parser` in the TUI, `/teamwork build a parser` in the TUI " +
 				"(the alias), and the same through `-p` — and every turn went out " +
 				"verbatim with no expansion, exactly like /plan. The command is not in " +
-				"the reference's picker, and the system instruction for those turns " +
+				"the reference's picker (re-checked on 1.5.19: `/teamw` shows \"No " +
+				"matches\"), and the system instruction for those turns " +
 				"(11,140 B) mentions teamwork nowhere. The <TEAMWORK> literal does " +
-				"exist (file offset 0x3e9fef2, 1,072 B body, 1,103 B once %[1]s -> " +
+				"exist (file offset 0x3eec81d, 1,072 B body, 1,093 B span, 1,103 B once " +
+				"%[1]s -> " +
 				"`invoke_subagent` and %[2]s -> `sentinel` are filled) but no captured " +
 				"path reaches it. This entry pins the absence; the clone sends the turn " +
 				"verbatim like /plan. Like /boost, this pin is CONTINGENT: the same " +
@@ -263,9 +289,9 @@ func AllSlashPrompts() []slashPromptSpec {
 	}
 }
 
-// GrillMePromptReference is the agy 1.5.18 `/grill-me` body.
+// GrillMePromptReference is the agy 1.5.19 `/grill-me` body.
 //
-// Recovered from the binary's `<GRILL_ME>` literal (file offset 0x3e73ac4,
+// Recovered from the binary's `<GRILL_ME>` literal (file offset 0x3ebedef,
 // 491 B including the wrapper), wrapper removed. Nothing is substituted: the
 // literal has no `%s`.
 //

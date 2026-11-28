@@ -37,11 +37,22 @@ func RenderTrustPrompt(cwd string, w io.Writer) error {
 	if home, hErr := os.UserHomeDir(); hErr == nil && strings.HasPrefix(abs, home) {
 		abs = "~" + strings.TrimPrefix(abs, home)
 	}
-	fmt.Fprintln(w, bold+"\n  Trust this folder?"+reset)
-	fmt.Fprintln(w, yellow+"  Do you trust the contents of this project?"+reset)
-	fmt.Fprintln(w, dim+"    "+abs+reset)
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "  "+invert+" Yes, I trust this folder "+reset+"  "+dim+"Esc/n = exit"+reset)
+	// Every write is checked: the dialog is the user's only notice that a
+	// consent decision is being asked for, so a write that fails has to reach
+	// the caller rather than leave someone answering a question they cannot
+	// see. fmt.Fprintln does not fail on a short write to a non-nil writer,
+	// so the errors here are the writer's own.
+	for _, line := range []string{
+		bold + "\n  Trust this folder?" + reset,
+		yellow + "  Do you trust the contents of this project?" + reset,
+		dim + "    " + abs + reset,
+		"",
+		"  " + invert + " Yes, I trust this folder " + reset + "  " + dim + "Esc/n = exit" + reset,
+	} {
+		if _, err := fmt.Fprintln(w, line); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

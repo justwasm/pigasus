@@ -5,23 +5,23 @@
 02: |  The terminal-first surface to interact with Pigasus agents. Stay in your flow |
 03: |without context switching.                                                      |
 04: |                                                                                |
-05: |  ## 1.5.17                                                                     |
+05: |  ## 1.5.19                                                                     |
 06: |                                                                                |
-07: |  • Added mouse cursor placement and text selection inside the prompt box in    |
-08: |  the full screen (altscreen) rendering mode: click to move the cursor, or      |
-09: |  drag and double-click (and double-click-drag by word) to highlight text for   |
-10: |  typing or paste replacement, Backspace/Delete, Ctrl+C copy, and Ctrl+X cut    |
-11: |  without overwriting your clipboard on release. When Vim mode is on, mouse     |
-12: |  selections outside Insert mode enter characterwise Visual mode so Vim         |
-13: |  operators and motions act on the selection, and Normal-mode clicks past the   |
-14: |  end of a line land on the last character.                                     |
-15: |  • Improved background shell command tracking by letting run_command set a     |
-16: |  NotificationTimeoutSeconds wakeup, so the CLI automatically notifies the      |
-17: |  agent when a long-running command is still running instead of spending extra  |
-18: |  turns on separate polling timers.                                             |
-19: |  • Improved the Orchestrator row in /model so that picking the same model and  |
-20: |  thinking Effort for both Planner and Executor runs single-agent directly on   |
-21: |  (0–20 of 4455 lines)                                                          |
+07: |  • Added agy conversations list to show saved conversations and their disk     |
+08: |  usage, and agy conversations clean (with --dry-run, --older-than, --keep-     |
+09: |  --min-size, or explicit conversation IDs) to delete old or oversized          |
+10: |  conversations together with their subagents.                                  |
+11: |  • Added transcript mode: press Esc twice on an empty prompt in full-screen    |
+12: |  mode to browse the conversation, search it with /, and jump between your      |
+13: |  prompts with [ and ].                                                         |
+14: |  • Added a quick way to rewind the conversation: in transcript mode, press r   |
+15: |  to go back to a prompt and load it into the input box to edit and resend,     |
+16: |  leaving your files untouched. In inline mode, pressing Esc twice on an empty  |
+17: |  prompt opens the same chat-only rewind picker.                                |
+18: |  • Improved /rename so it works before you send your first message: it         |
+19: |  creates an empty conversation and names it instead of failing with "no        |
+20: |  active conversation".                                                         |
+21: |  (0–20 of 4520 lines)                                                          |
 22: |                                                                                |
 23: |  ↑/↓ Navigate · esc Cancel                                                     |
 --- ATTRIBUTE MATRIX ---
@@ -35,17 +35,17 @@
 07: [2:78] fg=#e8eaed
 08: [2:78] fg=#e8eaed
 09: [2:78] fg=#e8eaed
-10: [2:78] fg=#e8eaed
+10: [2:46] fg=#e8eaed
 11: [2:78] fg=#e8eaed
 12: [2:78] fg=#e8eaed
-13: [2:78] fg=#e8eaed
-14: [2:43] fg=#e8eaed
+13: [2:23] fg=#e8eaed
+14: [2:78] fg=#e8eaed
 15: [2:78] fg=#e8eaed
 16: [2:78] fg=#e8eaed
-17: [2:78] fg=#e8eaed
-18: [2:35] fg=#e8eaed
+17: [2:48] fg=#e8eaed
+18: [2:78] fg=#e8eaed
 19: [2:78] fg=#e8eaed
-20: [2:78] fg=#e8eaed
+20: [2:23] fg=#e8eaed
 21: [0:22] fg=#657b83
 22: (plain)
 23: [2:5] fg=#268bd2,bold | [5:17] fg=#657b83 | [17:20] fg=#268bd2,bold | [20:27] fg=#657b83

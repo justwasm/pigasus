@@ -21,6 +21,11 @@ PACKAGES = [
     r"^google3/third_party/jetski/cli/commands/commands\.",
     r"^google3/third_party/jetski/cli/updater/updater\.",
     r"^google3/third_party/jetski/language_server/code_assist_client/codeassistclient\.",
+    # 1.5.19 added `agy conversations` (a whole cli/conversations package) and
+    # the transcript/rewind surface in cli/model. Both are user-visible CLI
+    # behaviour, which is what this list exists to cover.
+    r"^google3/third_party/jetski/cli/conversations/conversations\.",
+    r"^google3/third_party/jetski/cli/model/model\.",
 ]
 # Generated protobuf/grpc boilerplate — huge, low value, slows the run down.
 SKIP = re.compile(

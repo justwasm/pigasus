@@ -31,8 +31,8 @@ import (
 	"github.com/justwasm/pigasus/internal/ui/views/artifactpanel"
 	"github.com/justwasm/pigasus/internal/ui/views/codesearchpanel"
 	"github.com/justwasm/pigasus/internal/ui/views/contextpanel"
-	"github.com/justwasm/pigasus/internal/ui/views/historypanel"
 	"github.com/justwasm/pigasus/internal/ui/views/debugpanel"
+	"github.com/justwasm/pigasus/internal/ui/views/historypanel"
 	"github.com/justwasm/pigasus/internal/ui/views/narration"
 	"github.com/justwasm/pigasus/internal/ui/views/terminalpanel"
 	"github.com/justwasm/pigasus/vim"
@@ -613,10 +613,10 @@ const (
 )
 
 type slashPanel struct {
-	kind       panelregistry.Kind
-	cmd        string
-	cursor     int
-	window     int
+	kind        panelregistry.Kind
+	cmd         string
+	cursor      int
+	window      int
 	debugFollow bool
 	// debugHeight is the /logs frame's usable height, memoised for the
 	// length of one repaint. Computing it renders the status row, which
@@ -624,26 +624,26 @@ type slashPanel struct {
 	// (see debugPanelHeight).
 	debugHeight      int
 	debugHeightValid bool
-	ag              *agentspanel.Panel
-	fb              *feedbackpanel.Panel
-	cr              *creditspanel.Panel
-	plg             *pluginsui.Panel
-	rn              *renamepanel.Panel
-	ad              *adddirpanel.Panel
-	vw              *viewerpanel.Panel
-	csp             *codesearchpanel.Panel
-	quota           quotaState
-	prov            *providerpanel.Panel
-	acct            *accountspanel.Panel
-	cfg             *configpanel.Panel
-	mdl             *modelpicker.Panel
-	sk              *skillsui.Panel
-	perm            *permissionspanel.Panel
-	hk              *hookspanel.Panel
-	tp              *taskspanel.Panel
-	ef              *effortpanel.Panel
-	proj            *projectspanel.Panel
-	ctxp            *contextpanel.Panel
+	ag               *agentspanel.Panel
+	fb               *feedbackpanel.Panel
+	cr               *creditspanel.Panel
+	plg              *pluginsui.Panel
+	rn               *renamepanel.Panel
+	ad               *adddirpanel.Panel
+	vw               *viewerpanel.Panel
+	csp              *codesearchpanel.Panel
+	quota            quotaState
+	prov             *providerpanel.Panel
+	acct             *accountspanel.Panel
+	cfg              *configpanel.Panel
+	mdl              *modelpicker.Panel
+	sk               *skillsui.Panel
+	perm             *permissionspanel.Panel
+	hk               *hookspanel.Panel
+	tp               *taskspanel.Panel
+	ef               *effortpanel.Panel
+	proj             *projectspanel.Panel
+	ctxp             *contextpanel.Panel
 	debugp           *debugpanel.Panel
 	// ctxHydrated holds the cold steps the /context panel asked the store
 	// for. The panel does the asking; the host owns the map, because the
@@ -738,6 +738,10 @@ func (m *RootModel) initOpenedSlashPanelData(kind panelregistry.Kind) {
 		m.overlays.panel.hist = m.newHistoryPanel()
 	case panelregistry.Terminal:
 		m.overlays.panel.term = m.terminalPanel()
+	case panelregistry.Transcript:
+		// Transcript mode is not a panel (see panels_transcript.go): it is
+		// a state of the ordinary view with one bar row under the
+		// composer, so there is nothing to build here.
 	case panelregistry.Debug:
 		m.overlays.panel.debugFollow = true
 		m.overlays.panel.window = tuiviewer.MaxOffset(m.debugViewerSpec())

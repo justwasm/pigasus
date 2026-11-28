@@ -130,14 +130,6 @@ func TestToolBlockLines_StepBulletIsStyled(t *testing.T) {
 // pre-cycle-178 fixture of "+added\n-removed\n context" without
 // the markers no longer triggers the diff path — that's the whole
 // point of cycle 178's tightened heuristic.
-
-// Cycle 127: expanded detail with a diff body uses coloured +/- prefixes.
-//
-// Cycle 178: the fixture must contain `@@` hunk markers (or both
-// `--- ` / `+++ ` file headers) for tuitools.LooksLikeDiff to fire. The
-// pre-cycle-178 fixture of "+added\n-removed\n context" without
-// the markers no longer triggers the diff path — that's the whole
-// point of cycle 178's tightened heuristic.
 func TestStepDetailLines_ColoredDiff(t *testing.T) {
 	s := Step{
 		Name:   "replace_file_content",
@@ -210,16 +202,6 @@ func TestStepDetailLines_NoSpuriousDiffColoringOnGitignore(t *testing.T) {
 // walker which closed with ESC[22m to keep the bold attribute
 // off only). The structural property — bold-on around the
 // emphasised span, no raw markers surviving — is preserved.
-
-// Cycle 176: tool-result content that contains Markdown markers
-// gets rendered through mdrender. The transcript rows show the
-// bold / italic / heading styling instead of the raw markers.
-//
-// Cycle glamour-migration: bold spans now ship with glamour's
-// closing escape (ESC[m = full style reset, vs the cycle-175
-// walker which closed with ESC[22m to keep the bold attribute
-// off only). The structural property — bold-on around the
-// emphasised span, no raw markers surviving — is preserved.
 func TestStepDetailLines_RendersMarkdown(t *testing.T) {
 	s := Step{
 		Name:   "read_url_content",
@@ -256,20 +238,6 @@ func TestStepDetailLines_RendersMarkdown(t *testing.T) {
 		t.Errorf("first row missing detail bullet:\n%s", lines[0])
 	}
 }
-
-// Cycle 176: fenced code blocks from `cat <file>.md` get the
-// 4-space indent and the ``` marker lines are stripped (cycle-127
-// diff path doesn't apply because no `+` / `-` is at line start
-// after mdrender runs).
-//
-// Cycle 233: a language-tagged fence ("```go") is now chroma-
-// styled by the cycle-233 chroma Restore pass (see
-// internal/mdrender/chroma_inline.go). The 4-space indent on each
-// line of the rendered block survives chroma — the chroma output
-// is wrapped through indentChromaBlock before insertion — so the
-// shape of the result is the same as cycle 176/232, just with
-// ANSI SGR escapes between tokens. The test strips ANSI before
-// checking for "    func main()" to keep the structural pin.
 
 // Cycle 176: fenced code blocks from `cat <file>.md` get the
 // 4-space indent and the ``` marker lines are stripped (cycle-127
@@ -339,10 +307,6 @@ func TestStepDetailLines_PlainTextUnchanged(t *testing.T) {
 // Cycle 176: an empty / whitespace-only detail returns nil, same
 // as cycle-127 (no Markdown rendering happens because the
 // stepDetailLines early-return fires before the heuristic).
-
-// Cycle 176: an empty / whitespace-only detail returns nil, same
-// as cycle-127 (no Markdown rendering happens because the
-// stepDetailLines early-return fires before the heuristic).
 func TestStepDetailLines_EmptyPassthrough(t *testing.T) {
 	for _, body := range []string{"", "   ", "\n\n", " \t\n"} {
 		s := Step{Name: "x", Title: "y", Detail: body}
@@ -351,18 +315,6 @@ func TestStepDetailLines_EmptyPassthrough(t *testing.T) {
 		}
 	}
 }
-
-// Cycle 178: bullet-only Markdown (e.g. `cat .gitignore` payload,
-// or `cat TODO`) now trips the cycle-178-widened tuitools.LooksLikeMarkdown
-// heuristic (because `- ` at line start is now a Markdown
-// marker). The body is rendered through mdrender so `- foo`
-// becomes `␡ foo`, and the cycle-127 diff colouring does NOT run
-// (tuitools.LooksLikeDiff is false — no `@@` or `---`/`+++`).
-//
-// This is the deliberate cycle-178 trade: the spurious red colouring
-// is gone (correct), and the bullet rows render as round-dot
-// Markdown bullets (also correct for any payload that genuinely is
-// a bulleted list).
 
 // Cycle 178: bullet-only Markdown (e.g. `cat .gitignore` payload,
 // or `cat TODO`) now trips the cycle-178-widened tuitools.LooksLikeMarkdown
@@ -405,14 +357,6 @@ func TestStepDetailLines_BulletOnlyRendersAsMarkdown(t *testing.T) {
 		t.Errorf("bullet-only line should NOT get cycle-127 red diff colour (cycle-178 trade):\n%s", joined)
 	}
 }
-
-// Cycle 176: real `replace_file_content` diff output (with
-// hunk / file headers) does NOT trip the Markdown heuristic —
-// `@@` is not a Markdown marker, `---` / `+++` files are not
-// Markdown markers, and the diff body has no `**` / ``` /
-// `# ` / `[...](...)` content. The cycle-127 path renders the
-// +/- colour and the user's snapshot expectations continue to
-// hold for real diffs.
 
 // Cycle 176: real `replace_file_content` diff output (with
 // hunk / file headers) does NOT trip the Markdown heuristic —
@@ -480,9 +424,6 @@ func TestNewToolStep_EditDiffFromFile(t *testing.T) {
 		t.Errorf("title = %q", s.Title)
 	}
 }
-
-// TestReadFile_OneLineHasNoDetail pins the 1.4.3 rule that a single-line
-// read renders no "⎿" row at all; the hint moves onto the call head.
 
 // TestReadFile_OneLineHasNoDetail pins the 1.4.3 rule that a single-line
 // read renders no "⎿" row at all; the hint moves onto the call head.
@@ -665,10 +606,6 @@ func TestStepTitle_NonZeroExit_HasFailedLabel(t *testing.T) {
 		t.Fatalf("expanded detail missing empty-output line:\n%s", expanded)
 	}
 }
-
-// TestStepTitle_ZeroExit_NoFailedLabel pins the happy path: teal bullet,
-// no failure word, and the output body in the reference's "Command output:"
-// shape.
 
 // TestStepTitle_ZeroExit_NoFailedLabel pins the happy path: teal bullet,
 // no failure word, and the output body in the reference's "Command output:"

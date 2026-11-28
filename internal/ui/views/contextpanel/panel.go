@@ -25,7 +25,9 @@ package contextpanel
 
 import (
 	"fmt"
+	"strconv"
 
+	"github.com/justwasm/pigasus/internal/core/tokenfmt"
 	"github.com/justwasm/pigasus/internal/ui/tuilib"
 	"github.com/justwasm/pigasus/palette"
 )
@@ -131,21 +133,22 @@ type State struct {
 
 	// ScrollOffset is the vertical scroll offset in rows.
 	ScrollOffset int
-
-	// The *Estimated flags mark a count the host could not measure and
-	// filled from a built-in figure. The row shows a leading "~" so the
-	// user can tell a constant from a measurement.
-	SystemPromptEstimated   bool
-	SystemToolsEstimated    bool
-	RulesEstimated          bool
-	SkillsEstimated         bool
-	SubagentsEstimated      bool
-	SystemMessagesEstimated bool
 }
 
 // TotalUsed returns the unclamped sum of active token categories counted in usage.
 func (st State) TotalUsed() int {
 	return st.breakdown().TotalUsed()
+}
+
+// VisibleCategories returns the rows the panel draws for this state.
+//
+// It is the same list gridLines renders, exposed so a caller — a test, or a
+// host that wants to explain the headline number — can check the total
+// against the rows a reader actually sees. A category counted in TotalUsed
+// but missing here is a number with no row, which is the shape the
+// fabricated-constant bug took.
+func (st State) VisibleCategories() []Category {
+	return st.breakdown().Categories()
 }
 
 // breakdown is the panel's view of the session's counts: the categories
@@ -172,13 +175,6 @@ func (st State) breakdown() Breakdown {
 		MCPTools:         st.MCPTools,
 		SystemMessages:   st.SystemMessages,
 		CheckpointBuffer: st.CheckpointBuffer,
-
-		SystemPromptEstimated:   st.SystemPromptEstimated,
-		SystemToolsEstimated:    st.SystemToolsEstimated,
-		RulesEstimated:          st.RulesEstimated,
-		SkillsEstimated:         st.SkillsEstimated,
-		SubagentsEstimated:      st.SubagentsEstimated,
-		SystemMessagesEstimated: st.SystemMessagesEstimated,
 	}
 }
 
@@ -325,12 +321,62 @@ func (st State) renderLiveGrid(ctxMax, cols int, cats []Category, preamble strin
 		st.AutoCompactTokens,
 		st.AutoCompactOverrideSpec,
 	)
+	// totalDots is the grid's capacity: the rows that carry usage cells,
+	// times the columns. The note below is not one of them.
 	totalDots := len(rows) * cols
 	fill := ProportionalFill(cats, ctxMax, totalDots)
 	if len(fill) == 0 {
 		fill = LiveFill(cats)
 	}
-	return RenderGridLines(rows, fill, cols)
+	out := RenderGridLines(rows, fill, cols)
+
+	// The note closes the block, under the free-space row it qualifies, so
+	// the reader finishes knowing what the numbers above are worth.
+	//
+	// It is painted with no fill, which is what keeps it additive: a row
+	// inside `rows` would enlarge totalDots, and ProportionalFill would
+	// redistribute every usage cell above it across the taller grid. It
+	// carries cells (dim, empty) so it lines up with the descriptors rather
+	// than hanging in the left margin.
+	note := estimateNoteRow()
+	return append(out, GridRowFilled(note.Text, note.Pad, cols, nil, 0))
+}
+
+// estimateNoteRow is the line that says what the completed-turn rows are
+// worth.
+//
+// Every row the ModeLive layout prints is an estimate: each one divides a
+// byte count by a divisor rather than reading a provider report. The
+// reference's own wording for the descriptor block is "Token usage by
+// category", which claims no accuracy at all, and the two other layouts
+// already say "Estimated usage (awaiting generation)" — so the completed
+// turn was the one place the panel presented arithmetic as measurement
+// (TestEstimateNoteNamesTheDivisor).
+//
+// The note is a plain line rather than a category: a Category becomes a
+// grid row, and GridRowFilled paints from `fill[i*cols]`, so one extra row
+// would slide the whole usage grid by a row. It sits under Free space, the
+// same place the auto-compact rows put their explanatory prose.
+func estimateNoteRow() Row {
+	return Row{
+		Text: palette.DimGrayOpen + fmt.Sprintf(
+			"Estimated · %s bytes/token, not reported by the provider", divisorLabel(tokenfmt.Divisor())) + "\x1b[39m",
+		Pad: 5,
+	}
+}
+
+// divisorLabel renders the divisor the rows actually divided by.
+//
+// It reads the session's live divisor rather than the reference constant,
+// because the two differ once a session has calibrated — and a note that
+// printed 3 while the arithmetic used 2.0 would be the same defect it
+// exists to prevent. A whole divisor prints as an integer, a calibrated one
+// to one decimal.
+func divisorLabel(d float64) string {
+	if d == float64(int(d)) {
+		return strconv.Itoa(int(d))
+	}
+	return fmt.Sprintf("%.1f", d)
 }
 
 // TailLines is the shared bottom of every /context state: the

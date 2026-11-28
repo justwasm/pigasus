@@ -518,8 +518,20 @@ func IsFailoverEligible(err error) bool {
 			return true
 		}
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	// A net.Error is eligible only when it says so itself. *url.Error
+	// satisfies net.Error structurally — it has Timeout() and Temporary()
+	// that delegate to its cause — so a bare errors.As(err, &netErr) answers
+	// true for every transport failure, including the ones a retry cannot
+	// fix. Ask the error what it is instead of what it can be coerced into.
+	if netErr, ok := err.(net.Error); ok && (netErr.Timeout() || netErr.Temporary()) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
 		return true
 	}
 	if retry.IsConnectionDropped(err) {

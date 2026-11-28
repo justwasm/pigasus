@@ -60,6 +60,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/justwasm/pigasus/internal/core/apierror"
 	"github.com/justwasm/pigasus/retry"
 )
 
@@ -177,6 +178,11 @@ func IsConnectionDropped(err error) bool {
 //
 // Signals that classify as a connection drop:
 //
+//   - an HTTP/2 RST_STREAM whose code says a fresh request can survive it
+//     (INTERNAL_ERROR, REFUSED_STREAM, CANCEL, STREAM_CLOSED,
+//     ENHANCE_YOUR_CALM — see apierror.HTTP2StreamReset). The reset ends one
+//     stream, not the connection, so the request is worth re-issuing; a
+//     protocol-violation reset is not, and stays out
 //   - io.ErrUnexpectedEOF                  (server closed mid-frame)
 //   - io.EOF (any)                         (server closed without [DONE])
 //   - syscall.ECONNRESET, syscall.EPIPE    (kernel-level reset/break)
@@ -215,6 +221,17 @@ func ClassifyTransportError(err error, url string) error {
 			cde.URL = url
 		}
 		return cde
+	}
+	// An HTTP/2 RST_STREAM is decided by its code, once, before either
+	// table below runs. The phrase table cannot make that distinction — a
+	// PROTOCOL_ERROR reset and an INTERNAL_ERROR reset read alike — so a
+	// terminal reset that reached the string scan would be retried, which is
+	// exactly what the code matrix exists to prevent.
+	switch apierror.HTTP2StreamReset(err) {
+	case apierror.StreamResetRetryable:
+		return &ConnectionDroppedError{Err: err, URL: url}
+	case apierror.StreamResetTerminal:
+		return err
 	}
 	if isTypedConnectionDropped(err) || isStringConnectionDropped(err.Error()) {
 		return &ConnectionDroppedError{Err: err, URL: url}
@@ -258,6 +275,36 @@ func isStringConnectionDropped(msg string) bool {
 		"network is down",
 		"http2: client connection lost",
 		"client connection lost",
+		// HTTP/2 stream- and connection-level failures whose type the
+		// x/net conversion does not cover (net/http's own
+		// http2.ConnectionError is a bare ErrCode with no As method, and
+		// the transport's internal sentinels are unexported). A
+		// `stream error: stream ID …; INTERNAL_ERROR` reaching us as text
+		// only — a proxy that re-words the frame, a non-Go hop — is still
+		// the same failure and still worth one more request.
+		//
+		// These are matched against Go's own wording, which is capitalised:
+		// "stream ID", "GOAWAY", "Server's". The needle list stays
+		// case-sensitive on purpose (see isStringConnectionDropped).
+		//
+		// Note the deliberate asymmetry with the typed branch above: a
+		// stream-level PROTOCOL_ERROR is terminal, but a *connection*-level
+		// one is retried. A GOAWAY with PROTOCOL_ERROR means the peer
+		// rejected the connection (we cannot talk to it — retrying with the
+		// same client will fail), while a RST_STREAM with PROTOCOL_ERROR
+		// means the peer rejected this one request. The distinction is
+		// expressible by type for the stream case and not for the
+		// connection case, because net/http's ConnectionError is a bare
+		// ErrCode; treating the connection case as retryable keeps the
+		// behaviour the phrase table already had.
+		"stream error: stream ID",
+		"connection error: ",
+		"received from peer",
+		"http2: stream closed",
+		"http2: client conn is closed",
+		"http2: client conn not usable",
+		"http2: server sent GOAWAY",
+		"http2: Transport received Server's graceful shutdown GOAWAY",
 		// AGY 1.5.3: a model that takes longer than 60 s to start
 		// responding surfaces as "http2: timeout awaiting response
 		// headers"; it is a transient transport failure, not a turn

@@ -141,10 +141,8 @@ func (p *Panel) ApplyVerifyMsg(msg VerifyMsg) {
 
 // verifySelectedProvider probes the provider under the cursor, with the
 // credential the file holds.
+// Nil-safe through CurrentRow, which carries the receiver guard.
 func (p *Panel) verifySelectedProvider() tea.Cmd {
-	if p == nil {
-		return nil
-	}
 	row, ok := p.CurrentRow()
 	if !ok {
 		return nil
@@ -216,10 +214,8 @@ func (p *Panel) verifyForm() tea.Cmd {
 // The first `d` arms the delete and the second one carries it out: a
 // provider can hold several models, and deleting one of them by accident
 // is not recoverable.
+// Nil-safe through CurrentRow, which carries the receiver guard.
 func (p *Panel) deleteRow() {
-	if p == nil {
-		return
-	}
 	row, ok := p.CurrentRow()
 	if !ok {
 		return

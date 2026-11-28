@@ -396,6 +396,7 @@ func executeActorPrintRun(ctx context.Context, act *actor.Actor, cfg actorPrintC
 			PromptTokens:     lastSummary.PromptTokens,
 			CompletionTokens: lastSummary.OutputTokens,
 			TotalTokens:      lastSummary.TotalTokens,
+			CachedTokens:     lastSummary.CachedTokens,
 		}
 	}
 

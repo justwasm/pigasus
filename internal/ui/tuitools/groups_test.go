@@ -157,9 +157,6 @@ func TestCountLabel(t *testing.T) {
 
 // TestToolCategory checks that every catalogued tool name maps onto a category
 // that has a recovered singular/plural pair.
-
-// TestToolCategory checks that every catalogued tool name maps onto a category
-// that has a recovered singular/plural pair.
 func TestToolCategory(t *testing.T) {
 	for name, cat := range ToolCategories {
 		if _, ok := CategoryWords[cat]; !ok {
@@ -484,10 +481,6 @@ func TestEditDiff_MatchesReferenceHunk(t *testing.T) {
 // TestEditDiff_SingleLineFile pins the shape the reference printed for a
 // one-line file: only the changed pair, and the collapse hint on its own
 // row (a changed row would inherit the base3 stripe).
-
-// TestEditDiff_SingleLineFile pins the shape the reference printed for a
-// one-line file: only the changed pair, and the collapse hint on its own
-// row (a changed row would inherit the base3 stripe).
 func TestEditDiff_SingleLineFile(t *testing.T) {
 	// No trailing newline: the reference file was written by write_file with
 	// the exact content, so there is no line 2 to show as context.
@@ -650,14 +643,6 @@ func TestLooksLikeMarkdown(t *testing.T) {
 		})
 	}
 }
-
-// Cycle 178: LooksLikeDiff covers the unified-diff markers that
-// gate the cycle-127 per-line diff colouring pass. Cases that
-// fire: real diff hunk markers (`@@` at line start), both
-// `--- ` and `+++ ` file headers. Cases that must NOT fire:
-// content with `- ` bullet rows (Markdown), single `-` / `+`
-// lines without diff context (tool output), thematic break
-// `---` alone (Markdown), and shell arithmetic `+++` alone.
 
 // Cycle 178: LooksLikeDiff covers the unified-diff markers that
 // gate the cycle-127 per-line diff colouring pass. Cases that

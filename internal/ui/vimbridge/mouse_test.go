@@ -278,3 +278,32 @@ func TestMouseClickOnAWideRune(t *testing.T) {
 		t.Fatalf("column = %d after a mid-rune click, want 1", eng.Col)
 	}
 }
+
+// TestBridge_NilReceiverAnswersEveryAccessor extends the nil-bridge check to
+// the methods that were left unguarded.
+//
+// mouse_test.go already asserts that a nil bridge is inert for the mouse path
+// (MousePending, MouseClick, SelectRange). The rest of the surface did not
+// follow: Ports, Mode, resolveRemoteModel, setModel, completeInto,
+// resetComposer and respond each reached into b.ports, which panics on a nil
+// receiver. The composer's mirror builds a bridge before the host wires its
+// ports, so those methods are reachable while b is still nil.
+func TestBridge_NilReceiverAnswersEveryAccessor(t *testing.T) {
+	var b *Bridge
+
+	if got := b.Ports(); got.Input != nil || got.Session != nil || got.Host != nil {
+		t.Errorf("nil Ports() = %+v, want the zero ports", got)
+	}
+	if got := b.Mode(); got != vim.Normal {
+		t.Errorf("nil Mode() = %v, want vim.Normal", got)
+	}
+	if _, ok := b.resolveRemoteModel("/model x"); ok {
+		t.Error("nil resolveRemoteModel reported a model")
+	}
+	if cmd := b.setModel("id", "label", ""); cmd != nil {
+		t.Errorf("nil setModel = %v, want nil", cmd)
+	}
+	b.completeInto("text")    // must not panic
+	b.resetComposer()         // must not panic
+	b.respond("/model", "hi") // must not panic
+}

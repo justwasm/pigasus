@@ -69,11 +69,6 @@ func TestRegistry_RegisterGetDrop(t *testing.T) {
 // dispatcher surfaces this as -32603 Internal error; the
 // registry itself returns ErrRegistryFull with the registry
 // unchanged (a Register that fails must not partially insert).
-
-// TestRegistry_Full covers the over-cap path. The
-// dispatcher surfaces this as -32603 Internal error; the
-// registry itself returns ErrRegistryFull with the registry
-// unchanged (a Register that fails must not partially insert).
 func TestRegistry_Full(t *testing.T) {
 	r := NewRegistry(2)
 	c1, _ := New(Opts{Model: "a"})
@@ -109,12 +104,6 @@ func TestRegistry_Full(t *testing.T) {
 // documented default. The host's Config.Cascades nil path goes
 // through NewRegistry(0); we want the cap to actually
 // be the default rather than "unlimited".
-
-// TestRegistry_MaxDefault covers the misconfigured-caller
-// path: passing 0 (or negative) as max collapses to the
-// documented default. The host's Config.Cascades nil path goes
-// through NewRegistry(0); we want the cap to actually
-// be the default rather than "unlimited".
 func TestRegistry_MaxDefault(t *testing.T) {
 	if got := NewRegistry(0).Max(); got != RegistryDefaultMax {
 		t.Errorf("Max after New(0) = %d, want %d", got, RegistryDefaultMax)
@@ -126,14 +115,6 @@ func TestRegistry_MaxDefault(t *testing.T) {
 		t.Errorf("Max after New(8) = %d, want 8", got)
 	}
 }
-
-// TestRegistry_IDsUnique covers the "all ID allocations
-// must be unique" invariant. mintCascadeID uses crypto/rand with
-// 64 bits of entropy so collisions within a single test run are
-// vanishingly unlikely; a duplicate would signal a fundamental
-// bug rather than a probabilistic flake. We assert uniqueness
-// rather than a literal byte-pattern — the test should not have
-// to be updated when mintCascadeID's prefix changes.
 
 // TestRegistry_IDsUnique covers the "all ID allocations
 // must be unique" invariant. mintCascadeID uses crypto/rand with
@@ -167,19 +148,6 @@ func TestRegistry_IDsUnique(t *testing.T) {
 		t.Errorf("IDs returned %d ids, want %d", len(ids), N)
 	}
 }
-
-// TestRegistry_Concurrent runs many goroutines through
-// Register/Get/Drop simultaneously. Run under `go test -race`
-// to catch any unsynchronised map access (we use sync.RWMutex
-// so the map itself is protected; the test exists to prove
-// that discipline holds across a realistic concurrency level).
-//
-// The test doesn't assert exact counts — a slow goroutine's
-// Drop can race a later one — but it does enforce the weaker
-// invariants (no panic, no race detector flag, eventually
-// drainable). If a future change accidentally replaces the
-// RWMutex with a plain Mutex and triggers contention, this
-// test's `-race` output will name the offending line.
 
 // TestRegistry_Concurrent runs many goroutines through
 // Register/Get/Drop simultaneously. Run under `go test -race`
@@ -247,12 +215,6 @@ func TestRegistry_Concurrent(t *testing.T) {
 // during shutdown race conditions; we want them to be no-ops
 // rather than panic, so a teardown sequence that nulls the
 // registry out doesn't crash later.
-
-// TestRegistry_NilSafety covers the helper functions
-// on a nil *Registry. The dispatcher might call these
-// during shutdown race conditions; we want them to be no-ops
-// rather than panic, so a teardown sequence that nulls the
-// registry out doesn't crash later.
 func TestRegistry_NilSafety(t *testing.T) {
 	var r *Registry
 	if err := r.Register(nil); err == nil {
@@ -272,13 +234,6 @@ func TestRegistry_NilSafety(t *testing.T) {
 		t.Errorf("IDs on nil registry = %v, want nil", got)
 	}
 }
-
-// TestNew_Defaults covers the default-population path of
-// New: when every Opts field is zero, the
-// resulting Cascade has a non-empty ID, a non-zero CreatedAt
-// within the last second, and empty values for everything
-// optional. The cycle brief calls out "empty model stays empty"
-// and "effort is opaque passthrough"; the assertions pin those.
 
 // TestNew_Defaults covers the default-population path of
 // New: when every Opts field is zero, the
@@ -314,12 +269,6 @@ func TestNew_Defaults(t *testing.T) {
 		t.Errorf("ClientInfo = %+v, want zero", c.ClientInfo)
 	}
 }
-
-// TestNew_ClientInfoPopulated covers the populated path:
-// every Opts field the dashboard might pin lands in the
-// matching Cascade field. The rc-cascade-message cycle's
-// per-cascade logger will use these; a typo here would silently
-// strip the dashboard's self-description from the logs.
 
 // TestNew_ClientInfoPopulated covers the populated path:
 // every Opts field the dashboard might pin lands in the
@@ -411,13 +360,6 @@ func registerWithBackend(t *testing.T, b Backend) (*Registry, string) {
 // the cascade's ConversationID + LastReplyAt fields. The
 // cascade's Backend field (the new Backend seam)
 // keeps a reference to whatever the dashboard installed.
-
-// TestRegistry_Send_Success pins the headline ask of cycle
-// rc-cascade-message's registry layer: a successful Send
-// returns the backend's Result verbatim AND updates
-// the cascade's ConversationID + LastReplyAt fields. The
-// cascade's Backend field (the new Backend seam)
-// keeps a reference to whatever the dashboard installed.
 func TestRegistry_Send_Success(t *testing.T) {
 	before := time.Now().UTC().Add(-time.Second)
 	be := &StubBackend{
@@ -468,13 +410,6 @@ func TestRegistry_Send_Success(t *testing.T) {
 // ConversationID must be untouched. The brief's contract:
 // only update when non-empty (so follow-up turns that
 // reuse the same conversation don't lose the id).
-
-// TestRegistry_Send_ConversationIDRetained covers the
-// "empty NewConversationID means reuse" path: the backend
-// returns empty NewConversationID, the cascade's existing
-// ConversationID must be untouched. The brief's contract:
-// only update when non-empty (so follow-up turns that
-// reuse the same conversation don't lose the id).
 func TestRegistry_Send_ConversationIDRetained(t *testing.T) {
 	be := &StubBackend{Reply: "ok", StopReason: StopReasonEndTurn}
 	reg, cid := registerWithBackend(t, be)
@@ -489,11 +424,6 @@ func TestRegistry_Send_ConversationIDRetained(t *testing.T) {
 		t.Errorf("ConversationID = %q, want conv-existing (unchanged)", got.ConversationID)
 	}
 }
-
-// TestRegistry_Send_PropagatesError covers the registry's
-// error-wrapping path: backend returns ErrSome → registry
-// wraps in ErrTurnFailed (still recognizable via errors.Is).
-// The dispatcher maps ErrTurnFailed to JSON-RPC -32603.
 
 // TestRegistry_Send_PropagatesError covers the registry's
 // error-wrapping path: backend returns ErrSome → registry
@@ -515,13 +445,6 @@ func TestRegistry_Send_PropagatesError(t *testing.T) {
 		t.Errorf("err = %v, want errors.Is(., innerErr)", err)
 	}
 }
-
-// TestRegistry_Send_Timeout pins the rc-cascade-message
-// timeout contract: a backend that runs longer than the
-// configured SendOptions.Timeout returns ErrTurnTimeout.
-// We give the stub a 200ms Sleep and the call a 30ms
-// Timeout so the deadline wins; the stub's select-on-ctx
-// wakes up early with ctx.Err() = context.DeadlineExceeded.
 
 // TestRegistry_Send_Timeout pins the rc-cascade-message
 // timeout contract: a backend that runs longer than the
@@ -552,12 +475,6 @@ func TestRegistry_Send_Timeout(t *testing.T) {
 // shorter than the configured Timeout, the send completes
 // successfully. Without this, a buggy timeout handler that
 // always races could pass the previous test.
-
-// TestRegistry_Send_NoTimeoutSucceeds is the contrast to
-// TestRegistry_Send_Timeout: when the backend's Sleep is
-// shorter than the configured Timeout, the send completes
-// successfully. Without this, a buggy timeout handler that
-// always races could pass the previous test.
 func TestRegistry_Send_NoTimeoutSucceeds(t *testing.T) {
 	be := &StubBackend{Sleep: 10 * time.Millisecond, Reply: "fast"}
 	reg, cid := registerWithBackend(t, be)
@@ -575,12 +492,6 @@ func TestRegistry_Send_NoTimeoutSucceeds(t *testing.T) {
 // id returns ErrNotFound. The dispatcher maps this
 // to JSON-RPC -32004 (covered separately in the
 // dispatcher-level tests).
-
-// TestRegistry_Send_NotFound covers the brief's "register
-// empty, send to cas_doesnotexist" path: an unknown cascade
-// id returns ErrNotFound. The dispatcher maps this
-// to JSON-RPC -32004 (covered separately in the
-// dispatcher-level tests).
 func TestRegistry_Send_NotFound(t *testing.T) {
 	reg := NewRegistry(8)
 	_, err := reg.Send(context.Background(), "cas_doesnotexist", Prompt{Text: "hi"}, SendOptions{})
@@ -588,13 +499,6 @@ func TestRegistry_Send_NotFound(t *testing.T) {
 		t.Errorf("Send error = %v, want ErrNotFound", err)
 	}
 }
-
-// TestRegistry_Send_ClosedSentinel covers the
-// MarkClosed / IsClosed contract: a closed cascade's Send
-// returns ErrClosed regardless of whether the
-// cascade is still in the registry. The future
-// rc-cancel-cascade cycle wires an RPC for MarkClosed;
-// today only test code calls it.
 
 // TestRegistry_Send_ClosedSentinel covers the
 // MarkClosed / IsClosed contract: a closed cascade's Send
@@ -636,16 +540,6 @@ func TestRegistry_Send_ClosedSentinel(t *testing.T) {
 // panics — that's a Go semantic, not anything in this
 // package, so the test deliberately stays above the
 // accessor / setter layer.)
-
-// TestNilSafe_SendAndAccessors is the brief's "no
-// panic on nil receiver" rule applied to the new methods.
-// Send on a nil registry returns ErrNotFound; the
-// accessor / setter methods are no-ops.
-//
-// (Field access on a nil *Cascade dereferences nil and
-// panics — that's a Go semantic, not anything in this
-// package, so the test deliberately stays above the
-// accessor / setter layer.)
 func TestNilSafe_SendAndAccessors(t *testing.T) {
 	var (
 		nilReg  *Registry
@@ -661,13 +555,6 @@ func TestNilSafe_SendAndAccessors(t *testing.T) {
 	nilCasc.MarkClosed()               // must not panic
 	_ = nilCasc.IsClosed()             // must not panic
 }
-
-// TestBackendAccessorRoundtrip covers the
-// (*Cascade).Backend / SetBackend round-trip:
-//   - the constructor-seeded default is a *StubBackend so
-//     callers always get a usable backend;
-//   - SetBackend swaps the implementation;
-//   - the install is observable via Backend().
 
 // TestBackendAccessorRoundtrip covers the
 // (*Cascade).Backend / SetBackend round-trip:
@@ -692,12 +579,6 @@ func TestBackendAccessorRoundtrip(t *testing.T) {
 		t.Errorf("after SetBackend(custom), Backend() = %p, want custom (%p)", got, custom)
 	}
 }
-
-// TestStubBackend_DefaultNoOp pins the zero-value
-// behaviour: an un-configured StubBackend returns the zero
-// Result with StopReasonEndTurn and no error. The
-// dispatcher relies on this so a freshly-started cascade
-// doesn't return a malformed response envelope.
 
 // TestStubBackend_DefaultNoOp pins the zero-value
 // behaviour: an un-configured StubBackend returns the zero
@@ -832,13 +713,6 @@ func (b *recordingBackend) snapshot() []sinkEvent {
 	copy(out, b.events)
 	return out
 }
-
-// TestSendStream_EmitsAllEventKinds pins the cycle-5
-// contract: a streaming backend that has Reply + ToolCalls
-// drives the dispatcher through every OnXxx method. The
-// in-process test sees the captured events without going
-// through the JSON-RPC notification path; the wire-level
-// cycle-5 test pins the same shape over the ws adapter.
 
 // TestSendStream_EmitsAllEventKinds pins the cycle-5
 // contract: a streaming backend that has Reply + ToolCalls
@@ -1050,13 +924,6 @@ func TestSendStream_ErrorPath_EmitsOnError(t *testing.T) {
 // right OnXxx methods. Nil-safe (every method is a no-op on
 // a nil receiver) so a future test that omits construction
 // doesn't crash.
-
-// captureSink is the test-side EventSink the cascade_test.go
-// tests use. It captures every call so the test can assert
-// the dispatcher drove the streaming backend through the
-// right OnXxx methods. Nil-safe (every method is a no-op on
-// a nil receiver) so a future test that omits construction
-// doesn't crash.
 type captureSink struct {
 	mu           sync.Mutex
 	states       []StateFrame
@@ -1103,14 +970,6 @@ func (s *captureSink) OnError(_ *Cascade, err error) {
 	s.errors = append(s.errors, err)
 	s.mu.Unlock()
 }
-
-// OnUserInteraction captures the interaction pointer so
-// rc-handle-user-interaction tests can assert the sink
-// saw it. Cycle rc-handle-user-interaction adds this method
-// to satisfy the EventSink interface — every prior test
-// that passed a *captureSink to SendStream is unchanged
-// because the cycle doesn't fire OnUserInteraction from
-// the StubBackend unless the test populates Interactions.
 
 // OnUserInteraction captures the interaction pointer so
 // rc-handle-user-interaction tests can assert the sink
@@ -1206,14 +1065,6 @@ func TestCancel_Idempotent(t *testing.T) {
 // without panicking. The dispatcher always passes a
 // non-nil cascade; a future caller that forgets
 // must not crash the cancel path.
-
-// TestCancel_NilSafe pins the cycle's
-// nil-receiver discipline: every Cancel /
-// CancelReason / IsCancelled / StartCancel /
-// StopCancel accessor must accept a nil *Cascade
-// without panicking. The dispatcher always passes a
-// non-nil cascade; a future caller that forgets
-// must not crash the cancel path.
 func TestCancel_NilSafe(t *testing.T) {
 	var c *Cascade
 	// StartCancel returns parent verbatim on nil receiver.
@@ -1236,16 +1087,6 @@ func TestCancel_NilSafe(t *testing.T) {
 		t.Errorf("CancelReason on nil cascade = %q; want empty", got)
 	}
 }
-
-// TestCancel_InterruptedBackend pins the
-// registry-side ctx plumbing: a StubBackend
-// parked on a 30s Sleep is interrupted when the
-// cascade's cancel func fires mid-park. The
-// registry's per-turn ctx (derived via
-// StartCancel) carries the cancel signal; the
-// StubBackend's select-on-ctx.Done wakes up
-// early; SendStream returns ErrTurnCancelled
-// (the registry's IsCancelled-aware branch).
 
 // TestCancel_InterruptedBackend pins the
 // registry-side ctx plumbing: a StubBackend
@@ -1325,12 +1166,6 @@ func TestCancel_InterruptedBackend(t *testing.T) {
 // an empty reason records "user requested" on
 // the cascade (the handler's notification and the
 // error ring both surface this default).
-
-// TestCancel_DefaultReason pins the
-// CancelReason lazy-default: a Cancel call with
-// an empty reason records "user requested" on
-// the cascade (the handler's notification and the
-// error ring both surface this default).
 func TestCancel_DefaultReason(t *testing.T) {
 	c, err := New(Opts{Model: "Gemini 3.8 Flash (Medium)"})
 	if err != nil {
@@ -1369,15 +1204,6 @@ func TestCancel_DefaultReason(t *testing.T) {
 // tag is "CancelRemoteAgentCascade" so a dashboard
 // filter can route cancel errors to a distinct UI
 // surface.
-
-// TestRecordCancel_AppendsToErrorRing pins
-// the cycle's error-ring hook: a cancel records
-// into the cascade's bounded error ring so a
-// follow-up RemoteAgentErrorStatus call surfaces
-// the cancel as the most-recent error. The Method
-// tag is "CancelRemoteAgentCascade" so a dashboard
-// filter can route cancel errors to a distinct UI
-// surface.
 func TestRecordCancel_AppendsToErrorRing(t *testing.T) {
 	c, err := New(Opts{Model: "Gemini 3.8 Flash (Medium)"})
 	if err != nil {
@@ -1404,13 +1230,6 @@ func TestRecordCancel_AppendsToErrorRing(t *testing.T) {
 		t.Errorf("ErrorsSnapshot[0].At is zero; want non-zero (recordCancel stamps the wall-clock)")
 	}
 }
-
-// TestCancel_DoesNotPanicOnDoubleClose runs
-// 100 concurrent Cancel() calls from multiple
-// goroutines and asserts that no panic fires
-// (run with `-race`). The atomic cancelled flag
-// and the cancelMu guarding the cancel func must
-// be race-clean.
 
 // TestCancel_DoesNotPanicOnDoubleClose runs
 // 100 concurrent Cancel() calls from multiple

@@ -285,6 +285,10 @@ type Usage struct {
 	CompletionTokens int `json:"completion_tokens,omitempty"`
 	TotalTokens      int `json:"total_tokens,omitempty"`
 	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
+	// CachedTokens is the prompt portion the provider served from cache.
+	// It rides the frame so a client can tell a small *billed* prompt from
+	// a small *occupancy* prompt; the two differ by exactly this number.
+	CachedTokens int `json:"cached_tokens,omitempty"`
 }
 
 // Result is a turn's outcome, on a result frame.

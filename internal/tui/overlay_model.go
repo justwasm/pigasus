@@ -24,6 +24,7 @@ import (
 	"github.com/justwasm/pigasus/internal/ui/resumepicker"
 	"github.com/justwasm/pigasus/internal/ui/views/announce"
 	"github.com/justwasm/pigasus/internal/ui/views/sidequestion"
+	"github.com/justwasm/pigasus/internal/ui/views/transcriptpanel"
 	"github.com/justwasm/pigasus/internal/ui/views/wirehud"
 )
 
@@ -32,8 +33,13 @@ import (
 // Eligibility Notices, and Login Dialog).
 type OverlayModel struct {
 	// Modal Panels & Pickers
-	panel          slashPanel
-	panelReg       *panelregistry.Registry
+	panel    slashPanel
+	panelReg *panelregistry.Registry
+	// transcript is the 1.5.19 transcript mode's state. It is not a panel:
+	// the reference draws the conversation unchanged and adds one bar row
+	// under the composer, so the mode lives here rather than in the slash
+	// panel bucket.
+	transcript     *transcriptpanel.Panel
 	resumePicker   *resumepicker.Picker
 	panelSelection tuiviewport.TextSelection
 	panelScreenY   int
