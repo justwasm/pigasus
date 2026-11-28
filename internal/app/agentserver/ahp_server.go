@@ -130,7 +130,12 @@ type ahpChat struct {
 	engine        agentturn.Engine
 	history       []agentlink.Message
 	turnCancel    context.CancelFunc
-	turnMu        sync.Mutex
+	// turnRunning is the slot tryBeginTurn claims, held for the whole turn.
+	// It is a separate flag from turnCancel because the cancel func is only
+	// installed once the turn's goroutine starts, and the claim has to be
+	// atomic with the check that rejects a second turn.
+	turnRunning bool
+	turnMu      sync.Mutex
 }
 
 func (c *ahpChat) summary() ahptypes.ChatSummary {
@@ -159,6 +164,37 @@ func (c *ahpChat) cancelTurn() {
 		c.turnCancel()
 		c.turnCancel = nil
 	}
+}
+
+// tryBeginTurn claims the chat's single turn slot.
+//
+// It reports false when a turn is already running. The claim and the
+// running-turn check are one critical section on purpose: `prompt` used to
+// check `turnCancel == nil`, release the lock, and only then start the turn,
+// so two concurrent prompts could both pass the check and both start — the
+// second one then cancelled the first (`setCancel` cancels an existing
+// cancel) instead of being rejected with TurnInProgress. CI's
+// TestAHPServer_ConcurrentTurnRejected caught exactly that window.
+//
+// The caller must pair a successful claim with endTurn, either by handing the
+// cancel func to setCancel or by calling endTurn directly when the turn never
+// started.
+func (c *ahpChat) tryBeginTurn() bool {
+	c.turnMu.Lock()
+	defer c.turnMu.Unlock()
+	if c.turnRunning {
+		return false
+	}
+	c.turnRunning = true
+	return true
+}
+
+// endTurn releases the slot tryBeginTurn claimed.
+func (c *ahpChat) endTurn() {
+	c.turnMu.Lock()
+	defer c.turnMu.Unlock()
+	c.turnRunning = false
+	c.turnCancel = nil
 }
 
 // ahpConn represents a single client connection.
@@ -739,25 +775,23 @@ func (h *AHPHost) listSessions() []ahptypes.SessionSummary {
 }
 
 // startTurn executes a turn on the specified chat.
+//
+// The chat's turn slot is claimed here, atomically, before anything else:
+// a caller that loses the claim returns immediately and the turn never
+// starts. The slot is released when the turn's goroutine finishes.
 func (h *AHPHost) startTurn(chat *ahpChat, action *ahptypes.ChatTurnStartedAction, origin ...*ahptypes.ActionOrigin) {
-	chat.turnMu.Lock()
-	if chat.turnCancel != nil {
-		chat.turnMu.Unlock()
-		for i := 0; i < 25; i++ {
-			time.Sleep(20 * time.Millisecond)
-			chat.turnMu.Lock()
-			if chat.turnCancel == nil {
-				break
-			}
-			chat.turnMu.Unlock()
-		}
-		chat.turnMu.Lock()
-		if chat.turnCancel != nil {
-			chat.turnMu.Unlock()
-			return
-		}
+	if !chat.tryBeginTurn() {
+		return
 	}
-	chat.turnMu.Unlock()
+	h.runTurn(chat, action, origin...)
+}
+
+// runTurn starts a turn whose slot the caller has already claimed.
+//
+// It reports whether the turn was started. Every caller that claims the slot
+// with tryBeginTurn must either hand it to runTurn or release it with
+// endTurn; the turn's own goroutine releases it when it finishes.
+func (h *AHPHost) runTurn(chat *ahpChat, action *ahptypes.ChatTurnStartedAction, origin ...*ahptypes.ActionOrigin) bool {
 
 	turnID := action.TurnId
 	if turnID == "" {
@@ -781,6 +815,9 @@ func (h *AHPHost) startTurn(chat *ahpChat, action *ahptypes.ChatTurnStartedActio
 		chat.setCancel(cancel)
 		defer func() {
 			chat.cancelTurn()
+			// Release the slot tryBeginTurn claimed. cancelTurn clears the
+			// cancel func; endTurn is what lets the next turn in.
+			chat.endTurn()
 		}()
 
 		userText := action.Message.Text
@@ -1015,6 +1052,7 @@ func (h *AHPHost) startTurn(chat *ahpChat, action *ahptypes.ChatTurnStartedActio
 			},
 		})
 	}()
+	return true
 }
 
 // handleMessage processes a single inbound JSON-RPC message.
@@ -1473,13 +1511,10 @@ func (h *AHPHost) handleRequest(ctx context.Context, conn *ahpConn, req ahptypes
 			return
 		}
 
-		chat.turnMu.Lock()
-		if chat.turnCancel != nil {
-			chat.turnMu.Unlock()
+		if !chat.tryBeginTurn() {
 			_ = conn.sendError(req.ID, ahptypes.ErrorCodeTurnInProgress, "turn already in progress")
 			return
 		}
-		chat.turnMu.Unlock()
 
 		turnAction := &ahptypes.ChatTurnStartedAction{
 			Type:      ahptypes.ActionTypeChatTurnStarted,
@@ -1492,7 +1527,15 @@ func (h *AHPHost) handleRequest(ctx context.Context, conn *ahpConn, req ahptypes
 				},
 			},
 		}
-		h.startTurn(chat, turnAction)
+		// The slot is already claimed, so the turn is started in place
+		// rather than through startTurn (which would claim it again and
+		// refuse). A turn that never gets to run must release the slot, or
+		// the chat would stay locked for the rest of the session.
+		if !h.runTurn(chat, turnAction) {
+			chat.endTurn()
+			_ = conn.sendError(req.ID, ahptypes.ErrorCodeInternalError, "turn could not start")
+			return
+		}
 		_ = conn.sendResult(req.ID, map[string]any{"turnId": turnAction.TurnId})
 
 	default:

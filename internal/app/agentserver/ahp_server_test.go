@@ -1617,7 +1617,7 @@ func TestAHPServer_ConcurrentTurnRejected(t *testing.T) {
 		"prompt":  "Second concurrent turn",
 	}, nil)
 	if err == nil {
-		t.Errorf("expected second concurrent turn to be rejected with TurnInProgress error")
+		t.Fatalf("expected second concurrent turn to be rejected with TurnInProgress error")
 	}
 	if !strings.Contains(err.Error(), "turn already in progress") && !strings.Contains(err.Error(), "-32004") {
 		t.Errorf("expected error -32004 (TurnInProgress), got %v", err)
