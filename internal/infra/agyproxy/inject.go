@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -128,9 +129,8 @@ func FilterGoogleModels(list []models.Model) []models.Model {
 	return out
 }
 
-// Slug returns the stable id agy passes back as `model`: the
-// lowercased model or external model name with runs of non-alphanumerics collapsed.
-// It preserves the model's actual name rather than forcefully prepending "custom-".
+// Slug returns the legacy catalogue id derived from the upstream model name.
+// bindModels qualifies colliding ids with the provider and registry handle.
 func Slug(m models.Model) string {
 	src := strings.TrimSpace(m.ExternalModelName)
 	if src == "" {
@@ -167,6 +167,113 @@ func Placeholder(m models.Model) string {
 	return fmt.Sprintf("MODEL_PLACEHOLDER_M%d", placeholderBase+djb2(displayName(m))%placeholderSpan)
 }
 
+// modelBinding keeps catalogue identifiers and request routing on the same allocation.
+type modelBinding struct {
+	model       models.Model
+	slug        string
+	placeholder string
+}
+
+// bindingKey breaks ties between equal hashes and equal slugs. It never
+// depends on catalogue order, so the same configuration always allocates the
+// same identifiers, whatever order the registry file lists.
+func bindingKey(m models.Model) string {
+	qualified := m
+	qualified.ExternalModelName = qualified.QualifiedName()
+	return strings.Join([]string{
+		Slug(qualified), Slug(m), m.ProviderID, m.Name, m.ExternalModelName, m.DisplayName,
+	}, "\x00")
+}
+
+// bindModels allocates one catalogue id and one placeholder per configured
+// model. An id used by exactly one model survives verbatim. The display-name
+// hash supplies the preferred slot; only models whose preference collides are
+// relocated, and the winner is chosen by bindingKey so that reordering the
+// registry cannot move a model to a different slot.
+func bindModels(custom []models.Model) ([]modelBinding, error) {
+	if len(custom) > placeholderSpan {
+		return nil, fmt.Errorf("custom model catalogue has %d models, only %d placeholder slots available", len(custom), placeholderSpan)
+	}
+	bindings := make([]modelBinding, len(custom))
+	for i, m := range custom {
+		bindings[i].model = m
+	}
+
+	counts := make(map[string]int, len(custom))
+	for _, m := range custom {
+		counts[Slug(m)]++
+	}
+	taken := make(map[string]bool, len(custom))
+	conflicts := make([]int, 0, len(custom))
+	for i, m := range custom {
+		if counts[Slug(m)] == 1 {
+			bindings[i].slug = Slug(m)
+			taken[bindings[i].slug] = true
+			continue
+		}
+		conflicts = append(conflicts, i)
+	}
+	sort.SliceStable(conflicts, func(i, j int) bool {
+		return bindingKey(bindings[conflicts[i]].model) < bindingKey(bindings[conflicts[j]].model)
+	})
+	for _, i := range conflicts {
+		qualified := bindings[i].model
+		qualified.ExternalModelName = qualified.QualifiedName()
+		base := Slug(qualified)
+		slug := base
+		for suffix := 2; taken[slug]; suffix++ {
+			slug = fmt.Sprintf("%s-%d", base, suffix)
+		}
+		bindings[i].slug = slug
+		taken[slug] = true
+	}
+
+	groups := make(map[string][]int, len(custom))
+	for i := range bindings {
+		preferred := Placeholder(bindings[i].model)
+		groups[preferred] = append(groups[preferred], i)
+	}
+	displaced := make([]int, 0, len(custom))
+	for preferred, members := range groups {
+		sort.SliceStable(members, func(i, j int) bool {
+			return bindingKey(bindings[members[i]].model) < bindingKey(bindings[members[j]].model)
+		})
+		bindings[members[0]].placeholder = preferred
+		displaced = append(displaced, members[1:]...)
+	}
+	sort.SliceStable(displaced, func(i, j int) bool {
+		return bindingKey(bindings[displaced[i]].model) < bindingKey(bindings[displaced[j]].model)
+	})
+	next := placeholderBase
+	for _, i := range displaced {
+		assigned := false
+		for next < placeholderBase+placeholderSpan {
+			candidate := fmt.Sprintf("MODEL_PLACEHOLDER_M%d", next)
+			next++
+			if groups[candidate] == nil {
+				bindings[i].placeholder = candidate
+				groups[candidate] = []int{i}
+				assigned = true
+				break
+			}
+		}
+		if !assigned {
+			return nil, fmt.Errorf("custom model %q has no free placeholder slot", bindings[i].model.QualifiedName())
+		}
+	}
+
+	seenSlots := make(map[string]bool, len(bindings))
+	seenSlugs := make(map[string]bool, len(bindings))
+	for _, binding := range bindings {
+		if binding.slug == "" || binding.placeholder == "" || seenSlots[binding.placeholder] || seenSlugs[binding.slug] {
+			return nil, fmt.Errorf("custom model catalogue has duplicate routing identifiers")
+		}
+		seenSlots[binding.placeholder] = true
+		seenSlugs[binding.slug] = true
+	}
+	return bindings, nil
+}
+
 // displayName is what agy shows and what the placeholder hash is built from.
 func displayName(m models.Model) string {
 	if s := strings.TrimSpace(m.DisplayName); s != "" {
@@ -190,13 +297,13 @@ func djb2(s string) uint32 {
 
 // modelEntry is the `models[]` element that advertises one custom model in the
 // array-shaped variant of fetchAvailableModels (see the contract).
-func modelEntry(m models.Model) map[string]any {
+func modelEntry(m models.Model, placeholder string) map[string]any {
 	limit := m.ContextWindow
 	if limit <= 0 {
 		limit = 1048576
 	}
 	return map[string]any{
-		"name":                       "models/" + Placeholder(m),
+		"name":                       "models/" + placeholder,
 		"version":                    "1.0",
 		"displayName":                displayName(m),
 		"description":                modelDescription(m),
@@ -219,6 +326,11 @@ func modelEntry(m models.Model) map[string]any {
 // "plan model not specified; you must specify a valid model", because no
 // placeholder id was advertised where agy looks for it (measured, cycle 274).
 func capabilityEntry(m models.Model) map[string]any {
+	return capabilityEntryWithPlaceholder(m, Placeholder(m))
+}
+
+// capabilityEntryWithPlaceholder advertises the slot allocated for this catalogue.
+func capabilityEntryWithPlaceholder(m models.Model, placeholder string) map[string]any {
 	limit := m.ContextWindow
 	if limit <= 0 {
 		limit = 1048576
@@ -239,8 +351,6 @@ func capabilityEntry(m models.Model) map[string]any {
 		apiProvider = m.Provider
 		modelProvider = m.Provider
 	}
-	placeholder := Placeholder(m)
-
 	ckptConfig := map[string]any{
 		"strategy":                        "CHECKPOINT_STRATEGY_SAME_MODEL",
 		"max_token_limit":                 fmt.Sprintf("%d", limit),
@@ -312,83 +422,92 @@ func modelDescription(m models.Model) string {
 	return "model"
 }
 
-// modelIDs returns every id that refers to m: the placeholder (with and
-// without the "models/" prefix), the clean slug, the legacy custom- slug, the registry name, the
-// external model name and the display name.
-func modelIDs(m models.Model) []string {
-	ph := strings.ToLower(Placeholder(m))
-	sl := strings.ToLower(Slug(m))
-	return []string{
-		ph,
-		"models/" + ph,
-		sl,
-		"custom-" + sl,
-		strings.ToLower(strings.TrimSpace(m.Name)),
-		strings.ToLower(strings.TrimSpace(m.ExternalModelName)),
-		strings.ToLower(strings.TrimSpace(m.DisplayName)),
+// bindingIDs returns every id that refers to the allocated catalogue identity.
+// Only the allocated slug appears here, never a bare legacy slug that another
+// provider shares, so a decorated request resolves against the advertised id.
+func bindingIDs(binding modelBinding) []string {
+	ph := strings.ToLower(binding.placeholder)
+	sl := strings.ToLower(binding.slug)
+	ids := []string{ph, "models/" + ph, sl, "custom-" + sl}
+	for _, extra := range []string{
+		binding.model.QualifiedName(),
+		binding.model.Name,
+		binding.model.ExternalModelName,
+		binding.model.DisplayName,
+	} {
+		if s := strings.ToLower(strings.TrimSpace(extra)); s != "" {
+			ids = append(ids, s)
+		}
 	}
+	return ids
 }
 
-// MatchModel reports whether a requested model string refers to m. agy sends
-// any of: the placeholder (with or without "models/"), the custom- slug, the
-// registry name, or the external model name — so all of them are accepted,
-// case-insensitively.
-func MatchModel(requested string, m models.Model) bool {
-	want := strings.ToLower(strings.TrimSpace(requested))
+// matchesBindingID is the strict half of the fuzzy matcher: no substring rule.
+func matchesBindingID(requested string, binding modelBinding) bool {
+	want := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(requested)), "models/")
 	if want == "" {
 		return false
 	}
-	for _, id := range modelIDs(m) {
-		if id == "" {
-			continue
-		}
-		if want == id {
-			return true
-		}
-		// Substring match covers agy prepending "models/" or appending a
-		// variant suffix. Short ids are skipped: a 2-char name would match
-		// half the model list.
-		if len(id) >= 4 && strings.Contains(want, id) {
+	for _, id := range bindingIDs(binding) {
+		if want == strings.TrimPrefix(id, "models/") {
 			return true
 		}
 	}
 	return false
 }
 
-// matchesExactly reports whether requested is exactly one of m's ids — the
-// strict half of MatchModel, without the substring rule.
-func matchesExactly(requested string, m models.Model) bool {
-	want := strings.ToLower(strings.TrimSpace(requested))
-	if want == "" {
-		return false
-	}
-	for _, id := range modelIDs(m) {
-		if id != "" && want == id {
-			return true
+// uniqueBinding reports the sole binding a predicate accepts. The count is
+// returned so an ambiguous reference can be refused instead of routed to
+// whichever provider happened to be listed first.
+func uniqueBinding(bindings []modelBinding, match func(modelBinding) bool) (models.Model, int) {
+	var selected models.Model
+	count := 0
+	for _, binding := range bindings {
+		if match(binding) {
+			selected = binding.model
+			count++
 		}
 	}
-	return false
+	return selected, count
 }
 
-// matchCustom returns the configured model that MatchModel accepts.
+// matchCustom returns the configured model that a request refers to.
 //
-// An exact id match is looked for across every entry first, and only then
-// does the substring rule apply. Two MiniMax models share a prefix — the
-// slug of one contains the slug of the other ("custom-minimax-m3" is a
-// substring of "custom-minimax-m3.1-flash") — so without this pass the
-// shorter model, which sorts first, would swallow the longer one's requests
-// and the turn would run on the wrong model.
+// The catalogue ids are checked exactly, in order: allocated placeholder,
+// canonical slug, provider-qualified name, then the legacy `custom-` alias.
+// Fuzzy matching comes last and only when exactly one model accepts the
+// request. Two MiniMax models share a prefix — the slug of one contains the
+// slug of the other ("custom-minimax-m3" is a substring of
+// "custom-minimax-m3.1-flash") — so the exact passes must run first, or the
+// shorter model would swallow the longer one's requests.
 func (s *Server) matchCustom(requested string) (models.Model, bool) {
 	mods := s.models()
-	for _, m := range mods {
-		if matchesExactly(requested, m) {
-			return m, true
+	bindings, err := bindModels(mods)
+	if err != nil {
+		s.logf("custom model catalogue: %v", err)
+		return models.Model{}, false
+	}
+	want := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(requested)), "models/")
+	for _, binding := range bindings {
+		qualified := strings.ToLower(binding.model.QualifiedName())
+		if want == strings.ToLower(binding.placeholder) || want == binding.slug || want == qualified {
+			return binding.model, true
 		}
 	}
-	for _, m := range mods {
-		if MatchModel(requested, m) {
-			return m, true
+	for _, binding := range bindings {
+		if want == "custom-"+binding.slug {
+			return binding.model, true
 		}
+	}
+	if selected, count := uniqueBinding(bindings, func(b modelBinding) bool {
+		return matchesBindingID(want, b)
+	}); count > 0 {
+		return selected, count == 1
+	}
+	if selected, count := uniqueBinding(bindings, func(b modelBinding) bool {
+		return len(b.slug) >= 4 && strings.Contains(want, b.slug)
+	}); count > 0 {
+		return selected, count == 1
 	}
 	return models.Model{}, false
 }
@@ -404,30 +523,37 @@ func MergeAvailableModels(upstream []byte, custom []models.Model) ([]byte, error
 			return nil, fmt.Errorf("parse upstream models: %w", err)
 		}
 	}
-	MergeAvailableModelsDoc(doc, custom)
+	if err := MergeAvailableModelsDoc(doc, custom); err != nil {
+		return nil, err
+	}
 	return json.Marshal(doc)
 }
 
 // MergeAvailableModelsDoc is the in-place form. It accepts both shapes agy has
 // seen from Google: `models` as an array of {name: "models/…"} objects, and
 // `models` as a map keyed by slug.
-func MergeAvailableModelsDoc(doc map[string]any, custom []models.Model) {
+func MergeAvailableModelsDoc(doc map[string]any, custom []models.Model) error {
 	if doc == nil {
-		return
+		return nil
 	}
-	slugs := make([]string, 0, len(custom))
-	entries := make([]any, 0, len(custom))
-	caps := make([]any, 0, len(custom))
-	for _, m := range custom {
-		slugs = append(slugs, Slug(m))
-		entries = append(entries, modelEntry(m))
-		caps = append(caps, capabilityEntry(m))
+	bindings, err := bindModels(custom)
+	if err != nil {
+		return err
+	}
+	slugs := make([]string, 0, len(bindings))
+	entries := make([]any, 0, len(bindings))
+	caps := make([]any, 0, len(bindings))
+	for _, binding := range bindings {
+		slugs = append(slugs, binding.slug)
+		entries = append(entries, modelEntry(binding.model, binding.placeholder))
+		caps = append(caps, capabilityEntryWithPlaceholder(binding.model, binding.placeholder))
 	}
 
-	mergeModelsField(doc, slugs, entries, caps, len(custom))
+	mergeModelsField(doc, slugs, entries, caps, len(bindings))
 	if len(slugs) > 0 {
 		mergeAgentModelSorts(doc, slugs)
 	}
+	return nil
 }
 
 func mergeModelsField(doc map[string]any, slugs []string, entries, caps []any, customLen int) {

@@ -154,8 +154,8 @@ The two agree on every number the clone uses:
 | **window** | `min(model input limit, checkpoint max_token_limit)` — the checkpoint's limit is ignored when the checkpoint is disabled |
 | **reserve** | the checkpoint's `max_output_tokens`; for a model with no checkpoint experiment, the catalogue's own output cap |
 
-The table is pinned to **agy 1.5.19**'s document
-(`testdata/model_profiles_1.5.19.json`: 13 families, 56 aliases). Its numbers
+The table is pinned to **agy 1.5.20**'s document
+(`testdata/model_profiles_1.5.20.json`: 13 families, 56 aliases). Its numbers
 at that baseline:
 
 | family | window | reserve | hard limit |

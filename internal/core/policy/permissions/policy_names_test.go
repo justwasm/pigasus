@@ -35,7 +35,9 @@ func TestDecideNamesJudgesBothSpellings(t *testing.T) {
 func TestDecideNamesHonoursAnAllowUnderEitherSpelling(t *testing.T) {
 	p := Policy{
 		Mode:   ModePlan,
-		Strict: true,
+		// Strict is deliberately NOT set: this test is about the two spellings
+		// of a tool name. With strict on, every undecided call becomes ask and
+		// the spelling under test stops being observable.
 		Allow:  []Rule{{Tool: "write_to_file", Pattern: "/tmp/"}},
 	}
 
@@ -43,9 +45,12 @@ func TestDecideNamesHonoursAnAllowUnderEitherSpelling(t *testing.T) {
 	if got := p.DecideNames("/tmp/x", "write_to_file", "write_file"); got != Allow {
 		t.Fatalf("DecideNames = %v, want Allow", got)
 	}
-	// Without the rule, plan mode refuses the edit.
-	if got := p.DecideNames("/var/x", "write_to_file", "write_file"); got != Ask {
-		t.Fatalf("DecideNames = %v, want Ask", got)
+	// Without the rule, plan mode does not approve the edit — and with no
+	// strict the undecided call falls through to the documented allow-by-default
+	// (R9). This assertion used to expect Ask, which only held because strict
+	// was set; that masked the ordering bug the TLA+ model found.
+	if got := p.DecideNames("/var/x", "write_to_file", "write_file"); got != Allow {
+		t.Fatalf("DecideNames = %v, want Allow (R9 default, plan does not approve)", got)
 	}
 	// A read is allowed in plan mode.
 	if got := p.DecideNames("/var/x", "view_file", "read_file"); got != Allow {

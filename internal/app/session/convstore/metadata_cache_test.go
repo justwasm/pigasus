@@ -93,10 +93,18 @@ func TestResolveSelection_ContinueAncestorFallback(t *testing.T) {
 	}
 }
 
-func TestResolveSelection_IncompleteUUIDWarnsAndHints(t *testing.T) {
+// A truncated id prints the same single warning and nothing else.
+//
+// 【一手】 This test used to pin a uuid-shape diagnostic and a did-you-mean
+// hint. The 1.5.20 reference does neither: `agy -p --conversation cafe0000`
+// prints exactly one line (`warning: conversation "cafe0000" not found`, no
+// UUID note) and `--conversation <real prefix>` prints the same line rather
+// than resolving the prefix. The hints were invented here, so they were
+// removed and this test now pins their absence.
+func TestResolveSelection_IncompleteIDWarnsOnceAndHintsNothing(t *testing.T) {
 	storeTestFixture(t, fixtureID)
 	var warn strings.Builder
-	// fixtureID is "f65cfba7-0331-4091-a128-bd5a48529248".
+	// fixtureID is "cafe0000-0000-4000-8000-000000000001".
 	// Truncate by 1 character: 35 chars.
 	truncated := fixtureID[:len(fixtureID)-1]
 	sel := convstore.ResolveSelection(truncated, false, "/tmp", &warn)
@@ -105,13 +113,35 @@ func TestResolveSelection_IncompleteUUIDWarnsAndHints(t *testing.T) {
 	}
 
 	got := warn.String()
-	if !strings.Contains(got, fmt.Sprintf("warning: conversation %q not found", truncated)) {
-		t.Errorf("expected not-found warning, got: %s", got)
+	want := fmt.Sprintf("warning: conversation %q not found\n", truncated)
+	if got != want {
+		t.Errorf("warning output:\n got %q\nwant %q (no UUID diagnostic, no hint)", got, want)
 	}
-	if !strings.Contains(got, "is not a complete UUID (length is 35, expected 36") {
-		t.Errorf("expected incomplete UUID warning, got: %s", got)
+	for _, invented := range []string{
+		"is not a complete UUID",
+		"did you mean",
+		"matching prefix",
+	} {
+		if strings.Contains(got, invented) {
+			t.Errorf("the reference prints no %q line; got: %s", invented, got)
+		}
 	}
-	if !strings.Contains(got, fmt.Sprintf("hint: did you mean --conversation=%s ?", fixtureID)) {
-		t.Errorf("expected did-you-mean hint with %s, got: %s", fixtureID, got)
+}
+
+// A prefix of a conversation that exists is NOT resolved: the reference
+// reports it not found. Only `agy conversations` subcommands accept prefixes.
+//
+// 【一手】 2026-11-20, agy 1.5.20: `--conversation 00196fc9` against a store
+// where `00196fc9-5c95-4984-9d10-cd5cd7f467e3` exists prints
+// `warning: conversation "00196fc9" not found` and starts a new conversation.
+func TestResolveSelection_PrefixIsNotResolved(t *testing.T) {
+	storeTestFixture(t, fixtureID)
+	var warn strings.Builder
+	sel := convstore.ResolveSelection(fixtureID[:8], false, "/tmp", &warn)
+	if sel.ID != "" || sel.Store != nil {
+		t.Fatalf("a prefix must not resolve, got %+v", sel)
+	}
+	if want := fmt.Sprintf("warning: conversation %q not found\n", fixtureID[:8]); warn.String() != want {
+		t.Errorf("warning:\n got %q\nwant %q", warn.String(), want)
 	}
 }

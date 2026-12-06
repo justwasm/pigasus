@@ -1,7 +1,7 @@
 {
   "version": "1.0",
   "agy_version": "1.4.2",
-"clone_version": "0.0.0-cycle-264",
+  "clone_version": "0.0.0-cycle-264",
   "notes": "Source of truth for `wagyu --diff-with-agy` and the /feature-diff slash panel. Categories are alphabetical; rows within a category are alphabetical by name. Each row carries the originating cycle, the evidence path inside the clone, and a one-line description.",
   "categories": [
     "agent-loop",
@@ -468,7 +468,7 @@
       "notes": "AGY 1.3.3: 'Authentication expired. Please log back in.'. Clone prints the same string."
     },
     {
-"name": "OAuth code paste via /dev/tty in print mode",
+      "name": "OAuth code paste via /dev/tty in print mode",
       "category": "auth",
       "agy": true,
       "clone": true,
@@ -943,6 +943,42 @@
       "cycle": 264,
       "evidence": "internal/rchost/remote_control_adc.go",
       "notes": "AGY 1.4.1: --remote-control + AGY_ADC_AUTH exits 3 (AGY_ERROR) naming AGY_ADC_AUTH and /logout; /remote-control slash command shows the same error and the slash menu hides the entry under ADC. Clone preserves the gate, the message, and the picker filter."
+    },
+    {
+      "name": "`/config` collapsible setting groups (`Settings › <Group>` sub-pages)",
+      "category": "settings",
+      "agy": true,
+      "clone": false,
+      "cycle": null,
+      "evidence": "",
+      "notes": "AGY 1.5.20: \"/config\" collapses multi-setting groups (Editor Mode, Voice) into single summary rows that open Settings > <Group> sub-pages with Enter or Right (and return with Esc), while root-box typing still searches every nested setting. The clone's panel is 26 FLAT rows with `Editor Mode > Insert First`-style prefixed labels and no sub-page model at all, so this is a functional gap, not a wording difference. NOT IMPLEMENTED because it cannot be observed: the panel is behind the sign-in screen, and on 1.5.20 the login screen ignores Esc, ignores GEMINI_API_KEY / GOOGLE_API_KEY / ANTIGRAVITY_API_KEY (all three still reach the same 403), and needs a browser for OAuth. Implementing it from the binary's strings alone would be the same class of error as the `panelRowState` fiction this table already had to retract."
+    },
+    {
+      "name": "Inline rendering: redraw without a resize must not erase reprinted lines",
+      "category": "rendering",
+      "agy": true,
+      "clone": false,
+      "cycle": null,
+      "evidence": "",
+      "notes": "AGY 1.5.20: \"Fixed inline rendering mode erasing reprinted conversation lines when the CLI clears and redraws the conversation without a terminal resize, such as after changing the color scheme in /config.\" NOT VERIFIED and NOT IMPLEMENTED for the same reason as the row above: the only known trigger is \"change the colour scheme in /config\", and /config is unreachable without a signed-in session. The clone's inline path does clear the screen unconditionally in several places, so a redraw-without-resize bug is plausible here too — but plausible is not measured, and this table does not score plausible. (No path is named here on purpose: this row has to stay in gapRows, and that classification forbids an evidence path.)"
+    },
+    {
+      "name": "`--continue` with no prior conversation: what it prints",
+      "category": "cli",
+      "agy": true,
+      "clone": false,
+      "cycle": null,
+      "evidence": "",
+      "notes": "MEASURED DIVERGENCE, but the reference's answer is unknown, so this row records the observation and not a target. 1.5.20 with an empty $HOME: `agy -p hi -c` goes straight to the OAuth login prompt (`Authentication required. Please visit the URL to log in:`), i.e. the auth check runs BEFORE any conversation lookup. The clone instead prints `No previous conversation to continue.` and exits 1, because dispatchPrintModeWithPrompt resolves `-c` before the backend is built. The clone's message is also not in the reference binary at all — searched for the exact string and for every continue-related message it could plausibly be, and there is no `no previous conversation` / `--continue:` literal in 1.5.20. So the clone invented both the wording and the ordering. NOT FIXED because the reference's post-auth behaviour cannot be reached: the account is suspended (a turn answers PERMISSION_DENIED 403), so whether the reference would then say something else, or open /resume, is unmeasured. Guessing a message would repeat exactly the invention this row is reporting."
+    },
+    {
+      "name": "`customModels` entries and model URLs accept `xhigh`/`max` effort",
+      "category": "settings",
+      "agy": true,
+      "clone": false,
+      "cycle": null,
+      "evidence": "",
+      "notes": "AGY 1.5.20: settings `customModels` entries and model URLs such as `gemini-api://...` accept `xhigh` and `max` reasoning efforts via `--effort` and `thinkingLevel`, and `max` is mapped in the Gemini Developer API request codec instead of being rejected locally. The clone has NO customModels parsing at all: `customModelsConfig` appears only as a settings allowlist key and there is no entry/URL parser, so neither the per-model tier list nor the `gemini-api://` scheme exists to attach an effort to. Measured on 1.5.20: `--model gemini-api://gemini-3.8-flash --effort max` is rejected as `--effort is not supported for model`, i.e. the reference refuses a URL model that is not a CONFIGURED custom model, so the accepting path needs a customModels entry this clone cannot express. The codec half is an independent gap: geminicode/request.go's level switch only accepts low/medium/high, while the binary carries THINKING_LEVEL_MAX and backend.applyCustomModelThinkingLevel."
     }
   ]
 }

@@ -19,12 +19,59 @@ import (
 // userAgentTemplate is the User-Agent the reference sends, byte for byte,
 // including the `cl=` build number.
 //
-// 【一手】 the 1.5.3 CLI's header, recovered from live agy request capture.
-const userAgentTemplate = "antigravity/cli/1.5.3 (aidev_client; os_type=%s; arch=%s; cl=1016078699; auth_method=consumer)"
+// 【一手】 captured 2026-12-06 by pointing agy 1.5.25 (`/Users/gear/.openagy/bin/agy-1.5.17`,
+// `--version` 1.5.25) at a local header logger through `CLOUD_CODE_URL`:
+//
+//	User-Agent: antigravity/cli/1.5.25 (aidev_client; os_type=darwin; arch=arm64; cl=1036773067; auth_method=consumer)
+//
+// The same string arrived on loadCodeAssist, fetchAdminControls,
+// fetchAvailableModels, retrieveUserQuotaSummary and fetchUserInfo, so one
+// constant covers every RPC. It supersedes the 1.5.3 capture (`cl=1016078699`)
+// this file used to carry; the `cl=` number moves with the release, so it is
+// re-read from the same capture whenever the pin moves.
+const userAgentTemplate = "antigravity/cli/1.5.25 (aidev_client; os_type=%s; arch=%s; cl=1036773067; auth_method=consumer)"
 
 // UserAgent returns the header value the reference sends.
 func UserAgent() string {
 	return fmt.Sprintf(userAgentTemplate, runtime.GOOS, runtime.GOARCH)
+}
+
+// SetRequestHeaders writes the reference's header set onto req — and only that
+// set.
+//
+// 【一手】 2026-12-06, agy 1.5.25 driven against a local header logger and then
+// against wirealign's mock, across all eight RPCs it calls
+// (loadCodeAssist, fetchAdminControls, fetchAvailableModels,
+// retrieveUserQuotaSummary, fetchUserInfo, streamGenerateContent and the
+// model-config reads): every one carried exactly
+//
+//	Content-Type: application/json
+//	Authorization: Bearer <token>
+//	User-Agent: <UserAgent()>
+//	Accept-Encoding: gzip        (added by the HTTP transport, not here)
+//	Content-Length: <body size>  (added by the HTTP transport, not here)
+//
+// Note what is NOT there: no `Accept`, and no `X-Goog-Api-Client`. Both were
+// being sent by parts of this repository before the capture; they are drift,
+// not features. Every CloudCode call site goes through this function so a
+// seventh site cannot quietly grow its own set.
+func SetRequestHeaders(req *http.Request, token string) {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", UserAgent())
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	// Delete rather than merely not-set: four call sites used to add Accept,
+	// and a caller that sets it before calling this helper would otherwise
+	// reintroduce the drift silently.
+	req.Header.Del("Accept")
+	req.Header.Del("X-Goog-Api-Client")
+}
+
+// RequestHeaderNames is the header-name set SetRequestHeaders writes, without
+// the two the transport adds itself. Tests pin the reference against it.
+func RequestHeaderNames() []string {
+	return []string{"Accept-Encoding", "Authorization", "Content-Length", "Content-Type", "User-Agent"}
 }
 
 // StreamPath is the RPC the clone calls for a turn's inference. The
@@ -211,9 +258,10 @@ func (c *Client) OpenAt(ctx context.Context, turn Turn, endpoint string) (*http.
 	if err != nil {
 		return nil, fmt.Errorf("geminicode: build request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", c.userAgent())
-	req.Header.Set("Authorization", "Bearer "+token)
+	SetRequestHeaders(req, token)
+	if ua := strings.TrimSpace(c.cfg.UserAgent); ua != "" {
+		req.Header.Set("User-Agent", ua)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, err
@@ -370,9 +418,10 @@ func (c *Client) postUnaryWithToken(ctx context.Context, endpoint, path string, 
 	if err != nil {
 		return nil, token, fmt.Errorf("geminicode: build request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", c.userAgent())
-	req.Header.Set("Authorization", "Bearer "+token)
+	SetRequestHeaders(req, token)
+	if ua := strings.TrimSpace(c.cfg.UserAgent); ua != "" {
+		req.Header.Set("User-Agent", ua)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, token, err

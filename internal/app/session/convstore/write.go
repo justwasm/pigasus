@@ -488,6 +488,10 @@ func WriteConversation(path, trajectoryID string, steps []Step) error {
 			rinfo = s.RawRenderInfo
 			metadata = s.RawMetadata
 		} else {
+			// A step this clone produced still gets its header metadata: the
+			// two timestamps are what makes a stored trajectory answer "how
+			// long did this take" at all. Foreign rows keep their own blob.
+			metadata = encodeStepMetadata(s)
 			if s.Type == StepToolCall {
 				rinfo = encodeStepRenderInfo(s)
 				payload = encodeToolCallPayload(s, rinfo)
@@ -559,6 +563,10 @@ func appendChangedSteps(path string, prev, next []Step) error {
 			rinfo = s.RawRenderInfo
 			metadata = s.RawMetadata
 		} else {
+			// A step this clone produced still gets its header metadata: the
+			// two timestamps are what makes a stored trajectory answer "how
+			// long did this take" at all. Foreign rows keep their own blob.
+			metadata = encodeStepMetadata(s)
 			if s.Type == StepToolCall {
 				rinfo = encodeStepRenderInfo(s)
 				payload = encodeToolCallPayload(s, rinfo)

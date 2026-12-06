@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/justwasm/pigasus/internal/core/confhome"
+	"github.com/justwasm/pigasus/internal/core/settings"
 )
 
 // GlobalPath is the global hooks document: ~/.gemini/config/hooks.json.
@@ -61,6 +62,28 @@ func Load(workspace string) *Registry {
 		reg.Entries = append(reg.Entries, entries...)
 		for _, reason := range problems {
 			reg.Problems = append(reg.Problems, Problem{Path: path, Reason: reason})
+		}
+	}
+
+	// Also load the organization's required hooks from the managed
+	// admin_settings.json. They are the one source the reference keeps
+	// fail-closed (agy 1.5.25: "Organization-required PreToolUse hooks ... remain
+	// enforced"), so every entry from it is marked Required.
+	//
+	// Schema note: the section reuses the hooks.json shape the loader already
+	// reads, because the reference's admin schema is not recoverable from the
+	// binary. The clone's contract is therefore "the organization puts a hooks
+	// document under the `hooks` key of admin_settings.json"; nothing else is
+	// read from there.
+	if raw, ok := settings.ReadAdminSection("hooks"); ok {
+		entries, problems := Parse(raw)
+		for i := range entries {
+			entries[i].Required = true
+		}
+		reg.Sources = append(reg.Sources, "admin_settings.json:hooks")
+		reg.Entries = append(reg.Entries, entries...)
+		for _, reason := range problems {
+			reg.Problems = append(reg.Problems, Problem{Path: "admin_settings.json:hooks", Reason: reason})
 		}
 	}
 

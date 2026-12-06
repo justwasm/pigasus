@@ -368,7 +368,11 @@ func (e *HTTPError) Message() string {
 			} `json:"error"`
 			Message string `json:"message"`
 		}
-		if err := json.Unmarshal(body, &v); err == nil {
+		// Decode the first JSON value rather than the whole body: a proxy
+		// (or an SSE frame followed by a hint line) can append text after
+		// the error object, and Unmarshal would reject the lot and let the
+		// raw payload through.
+		if err := json.NewDecoder(bytes.NewReader(body)).Decode(&v); err == nil {
 			if v.Error.Message != "" {
 				return v.Error.Message
 			}
@@ -460,6 +464,54 @@ func LooksHTML(body []byte) bool {
 	return bytes.HasPrefix(low, []byte("<html"))
 }
 
+// historyLimitTokens are the upstream codes that mean "this request carries
+// too much conversation history".
+//
+// Exactly one token is measured, and it is the only one listed: xingchi's
+// Responses endpoint answers `400 session_turn_limit_exceeded` once `input[]`
+// carries 100 assistant messages (99 -> 200, 100 and 101 -> 400; commit
+// b18004e8). Other providers' spellings are not guessed here — a wrong match
+// would trigger a summarisation on an unrelated failure.
+var historyLimitTokens = []string{
+	"session_turn_limit_exceeded",
+}
+
+// IsHistoryLimit reports whether this error is the provider refusing the
+// request because the conversation history is too long.
+//
+// The status is gated to 4xx on purpose. Only 400 is measured, but a 5xx that
+// happened to carry the token would be a transient failure, and compacting on
+// it would replace history for no reason.
+func (e *HTTPError) IsHistoryLimit() bool {
+	if e == nil {
+		return false
+	}
+	if e.StatusCode < 400 || e.StatusCode >= 500 {
+		return false
+	}
+	for _, haystack := range []string{strings.ToLower(string(e.Body)), strings.ToLower(e.Message())} {
+		for _, token := range historyLimitTokens {
+			if strings.Contains(haystack, token) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// IsHistoryLimitErr walks err's chain looking for the history-limit rejection.
+// The turn loop wraps provider errors several times, so the as-walk matters.
+func IsHistoryLimitErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var he *HTTPError
+	if errors.As(err, &he) {
+		return he.IsHistoryLimit()
+	}
+	return false
+}
+
 // quotaKeywords are the lower-case substrings that tag a response as an
 // exhausted quota, spend cap, or prepaid balance error.
 // AGY 1.3.6 added "quota". AGY 1.5.10 added "spend cap", "prepaid balance", and "weekly quota".
@@ -468,6 +520,11 @@ var quotaKeywords = []string{
 	"spend cap",
 	"prepaid balance",
 	"weekly quota",
+	// AGY 1.5.25: the rolling 5-hour limit is a quota, not a transient
+	// failure; without these the turn retried it and surfaced the raw
+	// message.
+	"5-hour usage limit",
+	"5 hour usage limit",
 }
 
 // IsQuotaReached reports whether this error is the AGY "individual quota reached",
@@ -521,6 +578,48 @@ func IsQuotaReachedErr(err error) bool {
 		return false
 	}
 	return he.IsQuotaReached()
+}
+
+// FiveHourLimitMessage is the reference's sentence for the rolling 5-hour
+// usage limit.
+//
+// 【一手】 agy 1.5.25 changelog: "Fixed rolling 5-hour usage limit errors
+// being retried as transient errors in the CLI and showing an upgrade
+// prompt instead of `\"5-hour usage limit reached\"` with a `\"Select another
+// model\"` action in the Remote Control browser view."
+//
+// The browser-view action is not a CLI surface; the CLI sentence is.
+const FiveHourLimitMessage = "5-hour usage limit reached"
+
+// IsFiveHourLimit reports whether the response is the rolling 5-hour
+// usage limit. The status is not gated: the limit has arrived as both 429
+// and 403, and the message is the signal either way.
+func (e *HTTPError) IsFiveHourLimit() bool {
+	if e == nil {
+		return false
+	}
+	for _, body := range []string{strings.ToLower(string(e.Body)), strings.ToLower(e.Message())} {
+		if strings.Contains(body, "5-hour usage limit") || strings.Contains(body, "5 hour usage limit") {
+			return true
+		}
+	}
+	return false
+}
+
+// FiveHourLimitMessageErr returns the canonical sentence when err carries
+// the rolling 5-hour limit, or "" otherwise.
+func FiveHourLimitMessageErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	var he *HTTPError
+	if !errors.As(err, &he) {
+		return ""
+	}
+	if he.IsFiveHourLimit() {
+		return FiveHourLimitMessage
+	}
+	return ""
 }
 
 // scopeKeywords is the case-insensitive substring list that tags an
@@ -734,6 +833,81 @@ func AccountDisabledReason(err error) string {
 		return ""
 	}
 	return "Terms of Service violation / account service disabled"
+}
+
+// appealLink returns the appeal URL and its label from a Terms of Service
+// response body.
+//
+// The structured form carries both in a `google.rpc.ErrorInfo` detail's
+// metadata (`appeal_url`, `appeal_url_link_text`); the loose form only
+// mentions a URL, so AppealURL's regular expression finds it.
+func appealLink(body []byte) (url, label string) {
+	var parsed struct {
+		Error struct {
+			Details []struct {
+				Metadata map[string]string `json:"metadata"`
+			} `json:"details"`
+		} `json:"error"`
+		Details []struct {
+			Metadata map[string]string `json:"metadata"`
+		} `json:"details"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&parsed); err == nil {
+		details := parsed.Error.Details
+		if len(details) == 0 {
+			details = parsed.Details
+		}
+		for _, d := range details {
+			if d.Metadata == nil {
+				continue
+			}
+			if url == "" {
+				url = strings.TrimSpace(d.Metadata["appeal_url"])
+				label = strings.TrimSpace(d.Metadata["appeal_url_link_text"])
+			}
+		}
+	}
+	if url == "" {
+		url = AppealURL(&HTTPError{Body: body})
+	}
+	return url, label
+}
+
+// TermsViolationMessage returns the user-facing text for a Terms of Service
+// / account-disabled response: the server's own sentence, with the appeal
+// link on the line beneath it.
+//
+// It returns "" for every other failure, so a caller can use it as an
+// override and keep its existing formatting when it is not this case.
+//
+// 【一手】 agy 1.5.25 changelog: "Fixed `GEMINI_API_KEY` sessions printing
+// raw API error payloads instead of the server's user-facing message above
+// the appeal link on HTTP 403 terms-of-service responses."
+//
+// The sentence comes from Message(), which is the `error.message` of a
+// structured body; the link is the `appeal_url` detail when present and a
+// URL scan of the body otherwise. A session that carries no appeal link
+// keeps just the sentence.
+func TermsViolationMessage(err error) string {
+	if err == nil || !IsAccountDisabledErr(err) {
+		return ""
+	}
+	var he *HTTPError
+	if !errors.As(err, &he) {
+		return AccountDisabledReason(err)
+	}
+	msg := strings.TrimSpace(he.Message())
+	if msg == "" {
+		msg = AccountDisabledReason(err)
+	}
+	url, label := appealLink(he.Body)
+	if url == "" {
+		return msg
+	}
+	if label != "" {
+		return msg + "\n" + label + ": " + url
+	}
+	return msg + "\n" + url
 }
 
 // IsAuthFailure reports whether an error represents an authentication failure

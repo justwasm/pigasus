@@ -78,6 +78,29 @@ var modelToolsJSON []byte
 //go:embed model_tools_1.5.14.json
 var modelTools1514JSON []byte
 
+// model_tools_1.5.23.json is the CURRENT wire capture. 【一手】 taken from a real
+// 1.5.23 request body on 2026-12-03 (15 declarations, 29,656 B) and committed
+// verbatim, because the 1.5.14 fixture had drifted: the reference now sends
+// three more declarations (update_steps, run_workflow, swarm) and five of the
+// twelve common ones carry new descriptions.
+//
+//	1.4.6 / 1.5.14: 12 declarations
+//	1.5.23:         15 declarations — read_file, run_command, manage_task,
+//	                update_steps, send_message, schedule, invoke_subagent,
+//	                define_subagent, manage_subagents, write_file, edit_file,
+//	                search_web, run_workflow, swarm, ask_question
+//
+// The older fixtures stay embedded: model_surface_test.go compares them against
+// each other to pin what did NOT change.
+//
+//go:embed model_tools_1.5.23.json
+var modelTools1523JSON []byte
+
+// ModelTools1523JSON returns the raw embedded 1.5.23 declarations JSON.
+func ModelTools1523JSON() []byte {
+	return modelTools1523JSON
+}
+
 // ModelTools1514JSON returns the raw embedded 1.5.14 declarations JSON.
 func ModelTools1514JSON() []byte {
 	return modelTools1514JSON
@@ -95,26 +118,29 @@ type ModelToolDecl struct {
 
 var (
 	modelToolsOnce sync.Once
-	modelTools     []ModelToolDecl
+	// modelTools is the CURRENT declaration list: the 1.5.23 capture, in the
+	// reference's own order. Everything that reads the wire surface goes through
+	// it, so the clone sends what the reference sends.
+	modelTools []ModelToolDecl
 )
 
 func loadModelTools() {
 	modelToolsOnce.Do(func() {
-		if err := json.Unmarshal(modelToolsJSON, &modelTools); err != nil {
+		if err := json.Unmarshal(modelTools1523JSON, &modelTools); err != nil {
 			// The fixture is embedded at build time; a parse failure is a
 			// programming error, not a runtime condition.
-			panic("tools: model_tools_1.4.6.json: " + err.Error())
+			panic("tools: model_tools_1.5.23.json: " + err.Error())
 		}
 	})
 }
 
-// ModelDeclarations returns the twelve declarations the reference sends to the
-// default (unsandboxed) agent, in capture order.
+// ModelDeclarations returns the declarations the reference sends to the default
+// (unsandboxed) agent, in capture order. 【一手】 1.5.23: fifteen of them.
 func ModelDeclarations() []ModelToolDecl {
 	return ModelDeclarationsFor(false)
 }
 
-// RawModelDeclarations returns the raw embedded 1.4.6 declarations.
+// RawModelDeclarations returns the current (1.5.23) declarations, unmodified.
 func RawModelDeclarations() []ModelToolDecl {
 	loadModelTools()
 	out := make([]ModelToolDecl, len(modelTools))
@@ -130,16 +156,13 @@ func ModelDeclarationsFor(sandboxed bool) []ModelToolDecl {
 	for i, d := range out {
 		switch d.Name {
 		case "run_command":
-			if !sandboxed {
-				out[i].Parameters = stripBypassSandbox(d.Parameters)
+			// 【一手】 the 1.5.23 capture is an UNSANDBOXED session, so it is
+			// the one that omits BypassSandbox. A sandboxed session adds the
+			// property back, with the reference's own 1.5.14 wording — which is
+			// the same wording the reference still uses for it.
+			if sandboxed {
+				out[i].Parameters = addBypassSandbox(d.Parameters)
 			}
-		case "invoke_subagent":
-			out[i].Description = "Launch a subagent. It runs in the background with its own prompt and sends you a message when it completes or needs guidance; there is no need to poll.\n\nGuidelines:\n* The subagent is identified by the conversationId returned; message it with the send_message tool.\n* Multiple subagents may share a type name; each still gets a unique conversationId.\n* If a task continues an existing subagent's work, message that subagent instead of launching a new one."
-			out[i].Parameters = updateParamProperty(d.Parameters, "Model", "description",
-				"Model for the subagent. 'inherit' (default): Uses your model. Default to 'inherit' unless the user explicitly requests a different model. 'flash_lite': The lightest, fastest model for trivial or high-volume tasks. 'flash': A lighter, faster model for simple tasks. 'pro': A larger model for complex work.")
-		case "manage_subagents":
-			out[i].Parameters = updateParamProperty(d.Parameters, "Action", "description",
-				"'list' lists active direct subagents; 'kill' terminates the subagents named in ConversationIds; 'kill_all' terminates all.")
 		}
 	}
 	return out
@@ -202,13 +225,26 @@ func SwarmDeclaration() ModelToolDecl {
 	}
 }
 
-// ModelDeclarationsForSwarm returns the model declarations including the swarm tool.
+// ModelDeclarationsForSwarm returns the declarations a swarm coordinator sees.
+//
+// At 1.5.22 this appended SwarmDeclaration() to a twelve-entry list, because the
+// swarm tool was the clone's own addition. 【一手】 at 1.5.23 the reference sends
+// `swarm` itself, in its own position (14th of 15) with its own description, so
+// appending would declare it twice. The captured list is already what a
+// coordinator receives, which makes this an alias rather than an extension.
 func ModelDeclarationsForSwarm(sandboxed bool) []ModelToolDecl {
-	decls := ModelDeclarationsFor(sandboxed)
-	return append(decls, SwarmDeclaration())
+	return ModelDeclarationsFor(sandboxed)
 }
 
-func stripBypassSandbox(raw json.RawMessage) json.RawMessage {
+// addBypassSandbox puts the BypassSandbox property back onto a run_command
+// declaration.
+//
+// 【一手】 the 1.5.23 fixture was captured from an UNSANDBOXED session, and that
+// is the declaration which omits the property; a sandboxed session carries it so
+// the model can ask to step outside. The wording below is the reference's own,
+// unchanged since 1.4.6 (the 1.5.14 capture carries it byte-identically), which
+// is why adding it back is a faithful reconstruction rather than an invention.
+func addBypassSandbox(raw json.RawMessage) json.RawMessage {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return raw
@@ -217,7 +253,10 @@ func stripBypassSandbox(raw json.RawMessage) json.RawMessage {
 	if !ok {
 		return raw
 	}
-	delete(props, "BypassSandbox")
+	props["BypassSandbox"] = map[string]any{
+		"type":        "BOOLEAN",
+		"description": "Set to true to run outside the sandbox (requires elevated user permission for auth exchange, network, or port binding).",
+	}
 	out, err := json.Marshal(m)
 	if err != nil {
 		return raw

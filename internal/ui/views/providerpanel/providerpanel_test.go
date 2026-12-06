@@ -1,7 +1,13 @@
 package providerpanel
 
 import (
+	"fmt"
+	"os"
+	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/justwasm/pigasus/internal/features/models"
 )
@@ -303,5 +309,132 @@ func TestEndpoint(t *testing.T) {
 	}
 	if got := Endpoint(models.ProviderConfig{}); got != "(no endpoint)" {
 		t.Errorf("Endpoint = %q, want the placeholder", got)
+	}
+}
+
+// TestProviderModelCompactAssistantMessageThreshold distinguishes explicit zero from missing input.
+func TestProviderModelCompactAssistantMessageThreshold(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+		want  int
+	}{
+		{"missing", "", 80},
+		{"blank", " ", 80},
+		{"invalid", "not a number", 80},
+		{"unchanged", "80", 80},
+		{"updated", " 120 ", 120},
+		{"disabled", "0", 0},
+		{"nonpositive", "-1", -1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			form := &Form{Model: "custom-qwen"}
+			if tc.name != "missing" {
+				form.Fields = []FormField{{Label: FieldCompactAssistantMessageThreshold, Value: tc.value}}
+			}
+			entry, ok := ProviderModel(form, models.ProviderModel{
+				ID:                               "custom-qwen",
+				CompactThreshold:                 32000,
+				CompactAssistantMessageThreshold: 80,
+			})
+			if !ok {
+				t.Fatal("ProviderModel returned ok=false")
+			}
+			if entry.CompactAssistantMessageThreshold != tc.want || entry.CompactThreshold != 32000 {
+				t.Errorf("count/token thresholds = %d/%d, want %d/32000",
+					entry.CompactAssistantMessageThreshold, entry.CompactThreshold, tc.want)
+			}
+		})
+	}
+}
+
+// TestPanel_CompactAssistantMessageThreshold renders, edits, saves and reloads the real form.
+func TestPanel_CompactAssistantMessageThreshold(t *testing.T) {
+	p := newTestPanel(t, `{"providers": {"gateway": {"base_url": "https://gw.example/v1", "models": [{
+	  "id": "custom-qwen", "name": "Qwen", "compact_threshold": 32000, "compact_assistant_message_threshold": 80
+	}]}}}`)
+	steps := []struct {
+		name  string
+		field string
+		value string
+		want  int
+	}{
+		{"unrelated edit", FieldName, "Renamed", 80},
+		{"update", FieldCompactAssistantMessageThreshold, "120", 120},
+		{"disable", FieldCompactAssistantMessageThreshold, "0", 0},
+		{"enable", FieldCompactAssistantMessageThreshold, "64", 64},
+	}
+	previous := 80
+	for _, step := range steps {
+		rowIndex := -1
+		for i, row := range p.Rows() {
+			if row.Kind == RowModel && row.Provider == "gateway" && row.Model == "custom-qwen" {
+				rowIndex = i
+				break
+			}
+		}
+		if rowIndex < 0 {
+			t.Fatalf("%s: model row missing", step.name)
+		}
+		p.cursor = rowIndex
+		p.HandleKey(tea.Key{Code: tea.KeyEnter})
+		if p.form == nil {
+			t.Fatalf("%s: enter did not open the model form", step.name)
+		}
+		body := stripANSI(strings.Join(p.Lines(40, 100), "\n"))
+		want := fmt.Sprintf("  %s\n    └─ %d", FieldCompactAssistantMessageThreshold, previous)
+		if !strings.Contains(body, want) {
+			t.Fatalf("%s: loaded threshold not rendered as %q:\n%s", step.name, want, body)
+		}
+		fieldIndex := -1
+		for i, field := range p.form.Fields {
+			if field.Label == step.field {
+				fieldIndex = i
+				break
+			}
+		}
+		if fieldIndex < 0 {
+			t.Fatalf("%s: field %q missing", step.name, step.field)
+		}
+		p.formMove(fieldIndex - p.form.Cursor)
+		p.input.SetValue(step.value)
+		lines := p.Lines(40, 100)
+		body = stripANSI(strings.Join(lines, "\n"))
+		want = fmt.Sprintf("> %s\n    └─ %s", step.field, step.value)
+		if !strings.Contains(body, want) {
+			t.Fatalf("%s: edited field not rendered as %q:\n%s", step.name, want, body)
+		}
+		for i, line := range lines {
+			if width := ansi.StringWidth(line); width > 98 {
+				t.Errorf("%s: line %d width = %d, want <= 98", step.name, i, width)
+			}
+		}
+		p.HandleKey(tea.Key{Code: tea.KeyEnter})
+		if p.form != nil {
+			t.Fatalf("%s: save failed: %s", step.name, p.notice)
+		}
+		providers, err := models.ProviderEditor().List()
+		if err != nil {
+			t.Fatalf("%s: read saved config: %v", step.name, err)
+		}
+		if len(providers["gateway"].Models) != 1 {
+			t.Fatalf("%s: saved model missing", step.name)
+		}
+		entry := providers["gateway"].Models[0]
+		if entry.CompactAssistantMessageThreshold != step.want || entry.CompactThreshold != 32000 {
+			t.Fatalf("%s: saved count/token thresholds = %d/%d, want %d/32000",
+				step.name, entry.CompactAssistantMessageThreshold, entry.CompactThreshold, step.want)
+		}
+		if step.want == 0 {
+			raw, err := os.ReadFile(models.ProvidersPath())
+			if err != nil {
+				t.Fatalf("%s: read saved file: %v", step.name, err)
+			}
+			if strings.Contains(string(raw), `"compact_assistant_message_threshold"`) {
+				t.Fatalf("disabled threshold survived in the saved file:\n%s", raw)
+			}
+		}
+		previous = step.want
 	}
 }

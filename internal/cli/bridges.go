@@ -448,3 +448,26 @@ var webHandler func(j *JetskiCLI, args WebArgs) error
 func RegisterWebHandler(fn func(j *JetskiCLI, args WebArgs) error) {
 	webHandler = fn
 }
+
+// HubArgs is the typed argument set passed to the hubHandler (`--hub`).
+type HubArgs struct {
+	// Port is the --hub-port value; 0 means the default (4400).
+	Port int
+	// EnableWebUI is whether AGY_ENABLE_HUB is truthy. The server starts
+	// either way; this only decides whether the web UI page is served.
+	EnableWebUI bool
+	// Workspace is the served workspace root; empty means the process CWD.
+	Workspace string
+}
+
+// hubHandler is the handler implementation wired by rchost.
+var hubHandler func(j *JetskiCLI, args HubArgs) error
+
+// RegisterHubHandler registers the implementation for `pigasus --hub`.
+func RegisterHubHandler(fn func(j *JetskiCLI, args HubArgs) error) {
+	hubHandler = fn
+}
+
+// HubHandler is the registered hub runner, or nil when the binary was built
+// without the hub bridge.
+func HubHandler() func(j *JetskiCLI, args HubArgs) error { return hubHandler }

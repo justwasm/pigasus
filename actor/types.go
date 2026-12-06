@@ -153,11 +153,21 @@ type CheckpointProbe struct {
 	Model           string
 	LastStep        *Step
 	TurnUsage       TokenUsage
+	// Rejected is the error a model call failed with, when the call never
+	// opened a stream.
+	//
+	// It exists so a provider that refuses the request because the history
+	// is too long can be answered with a checkpoint instead of ending the
+	// turn. The policy classifies it; the actor does not, because "this
+	// error means the context is too big" is a provider fact.
+	Rejected error
 }
 
 // CheckpointDecision tells the actor how to replace the model context before
 // the next call.
 type CheckpointDecision struct {
+	// UserRequests preserves the capped request list across repeated checkpoints.
+	UserRequests []string
 	// Apply reports whether the actor should record the checkpoint and use
 	// ResumeText for the next call.
 	Apply bool

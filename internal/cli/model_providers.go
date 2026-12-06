@@ -79,13 +79,14 @@ func runModelShow(j *JetskiCLI, args []string) error {
 }
 
 type modelAddFlags struct {
-	provider         string
-	external         string
-	name             string
-	ctxWindow        int
-	maxTokens        int
-	compactThreshold int
-	effort           string
+	provider                         string
+	external                         string
+	name                             string
+	ctxWindow                        int
+	maxTokens                        int
+	compactThreshold                 int
+	compactAssistantMessageThreshold int
+	effort                           string
 	// reasoningEfforts are the reasoning tiers the model offers — the
 	// levels it can be selected at. The list is the closed set the Web
 	// UI's dispatcher accepts (low|medium|high|xhigh|max).
@@ -127,6 +128,8 @@ func newModelAddFlagSet(errOut io.Writer, f *modelAddFlags) *flag.FlagSet {
 	fs.IntVar(&f.maxTokens, "default_max_tokens", 0, "declared output cap in tokens")
 	fs.IntVar(&f.compactThreshold, "compact-threshold", 0, "soft auto-compaction trigger in tokens")
 	fs.IntVar(&f.compactThreshold, "compact_threshold", 0, "soft auto-compaction trigger in tokens")
+	fs.IntVar(&f.compactAssistantMessageThreshold, "compact-assistant-message-threshold", 0, "auto-compaction trigger in active assistant messages (0 = off)")
+	fs.IntVar(&f.compactAssistantMessageThreshold, "compact_assistant_message_threshold", 0, "auto-compaction trigger in active assistant messages (0 = off)")
 	fs.StringVar(&f.effort, "reasoning-effort", "", "low|medium|high|default")
 	fs.StringVar(&f.effort, "reasoning_effort", "", "low|medium|high|default")
 	fs.StringVar(&f.reasoningEfforts, "reasoning-efforts", "",
@@ -170,6 +173,9 @@ func applyModelFlags(entry *models.ProviderModel, f *modelAddFlags, set map[stri
 	}
 	if set["compact-threshold"] || set["compact_threshold"] {
 		entry.CompactThreshold = f.compactThreshold
+	}
+	if set["compact-assistant-message-threshold"] || set["compact_assistant_message_threshold"] {
+		entry.CompactAssistantMessageThreshold = f.compactAssistantMessageThreshold
 	}
 	if set["reasoning-effort"] || set["reasoning_effort"] {
 		entry.ReasoningEffort = f.effort
@@ -404,36 +410,40 @@ func deleteModelTarget(ed *models.Editor, id, wantProvider string) (bool, error)
 }
 
 var modelAddValueFlags = map[string]bool{
-	"provider":                     true,
-	"model":                        true,
-	"name":                         true,
-	"context-window":               true,
-	"context_window":               true,
-	"default-max-tokens":           true,
-	"default_max_tokens":           true,
-	"reasoning-effort":             true,
-	"reasoning_effort":             true,
-	"reasoning-efforts":            true,
-	"reasoning_efforts":            true,
-	"supports-images":              true,
-	"supports_images":              true,
-	"supported-mime-types":         true,
-	"supported_mime_types":         true,
-	"disabled":                     true,
-	"quota-reset-time":             true,
-	"quota_reset_time":             true,
-	"quota-remaining-fraction":     true,
-	"quota_remaining_fraction":     true,
-	"supports-thought-circulation": true,
-	"supports_thought_circulation": true,
-	"model-url":                    true,
-	"model_url":                    true,
-	"tag-title":                    true,
-	"tag_title":                    true,
-	"tag-description":              true,
-	"tag_description":              true,
-	"effort-supported":             true,
-	"effort_supported":             true,
+	"provider":                            true,
+	"model":                               true,
+	"name":                                true,
+	"context-window":                      true,
+	"context_window":                      true,
+	"default-max-tokens":                  true,
+	"default_max_tokens":                  true,
+	"compact-threshold":                   true,
+	"compact_threshold":                   true,
+	"compact-assistant-message-threshold": true,
+	"compact_assistant_message_threshold": true,
+	"reasoning-effort":                    true,
+	"reasoning_effort":                    true,
+	"reasoning-efforts":                   true,
+	"reasoning_efforts":                   true,
+	"supports-images":                     true,
+	"supports_images":                     true,
+	"supported-mime-types":                true,
+	"supported_mime_types":                true,
+	"disabled":                            true,
+	"quota-reset-time":                    true,
+	"quota_reset_time":                    true,
+	"quota-remaining-fraction":            true,
+	"quota_remaining_fraction":            true,
+	"supports-thought-circulation":        true,
+	"supports_thought_circulation":        true,
+	"model-url":                           true,
+	"model_url":                           true,
+	"tag-title":                           true,
+	"tag_title":                           true,
+	"tag-description":                     true,
+	"tag_description":                     true,
+	"effort-supported":                    true,
+	"effort_supported":                    true,
 }
 
 // ---- model_table.go ----
@@ -933,6 +943,8 @@ func usageModelAdd(n string) string {
 		"  --context-window           Declared context window in tokens\n" +
 		"  --default-max-tokens       Declared output cap in tokens\n" +
 		"  --compact-threshold        Soft auto-compaction trigger in tokens\n" +
+		"  --compact-assistant-message-threshold\n" +
+		"                             Auto-compaction trigger in active assistant messages (0 = off)\n" +
 		"  --reasoning-effort         low, medium, high or default\n" +
 		"  --reasoning-efforts        The reasoning tiers the model offers,\n" +
 		"                             comma separated: low, medium, high,\n" +

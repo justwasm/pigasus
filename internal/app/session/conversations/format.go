@@ -44,13 +44,26 @@ import (
 )
 
 // FormatBytes renders a byte count the way the reference does: binary units
-// (1024-based) with one decimal place, and no decimal at all for bytes.
+// (1024-based), one decimal place up to MB, and **two** from GB upward.
 //
-// 【一手】 Verified against the 1.5.19 binary by choosing files whose byte
+// 【一手】 Verified against the 1.5.20 binary by choosing files whose byte
 // counts are unambiguous — a 491,520-byte file renders `480.0 KB` (exactly
 // 480 KiB, so the divisor is 1024 and not 1000), a 5,447,680-byte file
 // renders `5.2 MB` (5.20 MiB, where 5.45 MB under a 1000 divisor would have
 // printed `5.4 MB`), and a 49,152-byte file renders `48.0 KB`.
+//
+// The GB tier was measured separately, because it is the one that differs
+// from the naive "always one decimal" rule. Three stores, same binary:
+//
+//	1,091,416,064 B (db files only)  -> `1.01 GB`
+//	1,091,416,064 B (with -wal/-shm) -> `1.02 GB`   (so the divisor is 1024)
+//	5,259,264 B                      -> `5.0 MB`    (5.02 MiB, still ONE decimal)
+//
+// Two decimals at GB and one at MB cannot both come from `%.1f`, and the
+// MB-tier point rules out "switch to two decimals once the number is small"
+// as the explanation: 5.0 is as small as 1.01. The tier itself decides. The
+// binary carries exactly one `%.1f %cB` literal, so the GB rendering is
+// built some other way; the observable rule is what this function pins.
 func FormatBytes(n int64) string {
 	const unit = 1024
 	if n < unit {
@@ -60,6 +73,10 @@ func FormatBytes(n int64) string {
 	for v := n / unit; v >= unit && exp < 4; v /= unit {
 		div *= unit
 		exp++
+	}
+	// exp 0=KB, 1=MB, 2=GB, 3=TB, 4=PB.
+	if exp >= 2 {
+		return fmt.Sprintf("%.2f %cB", float64(n)/float64(div), "KMGTPE"[exp])
 	}
 	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +16,9 @@ import (
 	"github.com/justwasm/pigasus/internal/app/agenttools"
 	"github.com/justwasm/pigasus/internal/app/agentturn"
 	"github.com/justwasm/pigasus/internal/app/prompt/agyprompt"
+	"github.com/justwasm/pigasus/internal/app/session/setup"
 	"github.com/justwasm/pigasus/internal/app/subagenttools"
+	"github.com/justwasm/pigasus/internal/app/toolrunner"
 	"github.com/justwasm/pigasus/internal/app/tools/surface"
 	"github.com/justwasm/pigasus/internal/app/tools/tasks"
 	terminaltool "github.com/justwasm/pigasus/internal/app/tools/terminal"
@@ -143,13 +146,19 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 	}
 
 	_, _ = pigasusskills.Install(configdir.Dir())
-	promptOpts := agyprompt.DefaultOptions(s.opts.Workspace, s.opts.AgentDir, convID)
-	skillPaths := agyprompt.AgySkillPaths(s.opts.AgentDir, s.opts.Workspace)
-	if dir := pigasusskills.SkillsDir(configdir.Dir()); dir != "" {
-		skillPaths = append(skillPaths, dir)
-	}
-	promptOpts.Skills = agyprompt.DiscoverSkills(skillPaths)
-	sysPrompt := agyprompt.Build(promptOpts)
+	sysPrompt := buildRemoteSystemPrompt(s.opts.Workspace, s.opts.AgentDir, convID)
+
+	// The permission policy the host's own settings describe. Without it
+	// every tool call runs unguarded: `GatedTool.RequiresApproval` falls back
+	// to the raw tool's answer, and a shell tool's answer is "no approval
+	// needed" — so a host in request-review mode executed commands silently
+	// and no prompt ever reached the client.
+	//
+	// Measured 2026-12-01: `remote-control serve` never called
+	// `setup.PolicyFrom` at all; only the agent server did. The daemon was
+	// serving turns with no policy in the picture.
+	permPolicy := setup.PolicyFrom("", false)
+	allTools = agentturn.GateTools(allTools, &permPolicy)
 
 	act, err := actor.Spawn(actor.Config{
 		ID: convID,
@@ -189,7 +198,6 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 	turnDone := make(chan struct{})
 	var turnDoneOnce sync.Once
 	signalDone := func() { turnDoneOnce.Do(func() { close(turnDone) }) }
-
 	turn, startErr := act.StartTurn(ctx, actor.TurnRequest{
 		Prompt: promptText,
 		TurnConfig: actor.TurnConfig{
@@ -218,6 +226,89 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 					events <- remotecontrol.SessionEvent{
 						Type:  remotecontrol.SessionEventTextDelta,
 						Delta: ev.Delta,
+					}
+				}
+			case actor.EventThought:
+				// The model's reasoning, forwarded as it arrives: a remote
+				// client draws the same thinking row a local one does. It
+				// used to be dropped here, so the row never appeared.
+				if ev.Thought != "" {
+					events <- remotecontrol.SessionEvent{
+						Type:  remotecontrol.SessionEventThought,
+						Delta: ev.Thought,
+					}
+				}
+			case actor.EventUsage:
+				if ev.Usage != nil {
+					events <- remotecontrol.SessionEvent{
+						Type: remotecontrol.SessionEventUsage,
+						Usage: &remotecontrol.SessionUsage{
+							PromptTokens:     ev.Usage.PromptTokens,
+							CompletionTokens: ev.Usage.OutputTokens,
+							TotalTokens:      ev.Usage.TotalTokens,
+							ReasoningTokens:  ev.Usage.ThoughtsTokens,
+							CachedTokens:     ev.Usage.CachedTokens,
+						},
+					}
+				}
+			case actor.EventApprovalRequired:
+				// The policy wants the user's approval before this call runs,
+				// and the actor is parked on `approvalWake` until it gets one.
+				// Forwarding the event is what turns that park into a prompt a
+				// remote client can answer. This case did not exist, so a host
+				// in request-review mode never asked: the turn looked like it
+				// ran, and the user never saw the question.
+				//
+				// The answer reaches the actor through the closure below, and
+				// the closure is called by whoever answers the client's card —
+				// not here. Parking this goroutine on the answer would stop the
+				// turn's only event reader, so the events the answer produces
+				// would never be read: the turn would deadlock on its own
+				// answer.
+				if ev.ToolCall != nil {
+					target := toolrunner.ToolTarget(backend.ToolCall{Name: ev.ToolCall.Name, Arguments: json.RawMessage(ev.ToolCall.Input)})
+					callID := ev.ToolCall.ID
+					events <- remotecontrol.SessionEvent{
+						Type: remotecontrol.SessionEventApproval,
+						Approval: &remotecontrol.SessionApproval{
+							ToolCallID: callID,
+							ToolName:   ev.ToolCall.Name,
+							Target:     target,
+							Reason:     "Approve '" + ev.ToolCall.Name + "' on '" + target + "'?",
+							Answer: func(approved bool, feedback string) {
+								if approved {
+									// The actor is about to release the call;
+									// the tool's own pipeline asks the same
+									// question again at Execute time and has
+									// nobody to ask, so the approval has to
+									// reach the gate that will run it. Without
+									// this the user says yes and the call comes
+									// back "denied".
+									for _, t := range allTools {
+										if g, ok := t.(*agentturn.GatedTool); ok && g.Name() == ev.ToolCall.Name {
+											g.AllowOnce(ev.ToolCall.Input)
+											break
+										}
+									}
+								}
+								if err := act.Approve(callID, approved, feedback); err != nil {
+									log.Printf("rchost: approval for %s: %v", callID, err)
+								}
+							},
+						},
+					}
+				}
+			case actor.EventRecoveryApplied, actor.EventSteerApplied:
+				// Notices are what the user sees while a turn recovers; they
+				// are not part of the answer and must not stop it.
+				notice := strings.TrimSpace(ev.Recovery)
+				if notice == "" {
+					notice = strings.TrimSpace(ev.SteerInstruction)
+				}
+				if notice != "" {
+					events <- remotecontrol.SessionEvent{
+						Type:   remotecontrol.SessionEventNotice,
+						Notice: notice,
 					}
 				}
 			case actor.EventToolCallStarted:
@@ -345,4 +436,30 @@ func NewRemoteCascadeSession(opts RemoteCascadeOptions) remotecontrol.SessionFac
 			sOpts:  sOpts,
 		}, nil
 	}
+}
+
+// buildRemoteSystemPrompt renders the system prompt a remote turn runs on.
+//
+// It is a function rather than inline code so the prompt a *remote* session
+// actually builds can be asserted on, instead of a test re-deriving it and
+// proving nothing about this path.
+//
+// The rule wiring is the part that was missing: this is the third caller of
+// agyprompt.Build (the TUI and the agent server are the others) and it was the
+// only one that never set Options.UserRules. A user's workspace AGENTS.md and
+// every enabled plugin's rules/ were therefore invisible to a remote turn —
+// silently, because the prompt still built and the session still worked, it
+// just had no rules in it. Measured 2026-12-02 with oil-oil/agy-fast-io
+// installed: DiscoverUserRules found its 4,623-byte rules/AGENTS.md, Build
+// carried it when UserRules was set (12,211 -> 17,236 bytes), and this path
+// produced the 12,211-byte prompt with no <RULE[...] block at all.
+func buildRemoteSystemPrompt(workspace, agentDir, convID string) string {
+	promptOpts := agyprompt.DefaultOptions(workspace, agentDir, convID)
+	skillPaths := agyprompt.AgySkillPaths(agentDir, workspace)
+	if dir := pigasusskills.SkillsDir(configdir.Dir()); dir != "" {
+		skillPaths = append(skillPaths, dir)
+	}
+	promptOpts.Skills = agyprompt.DiscoverSkills(skillPaths)
+	promptOpts.UserRules = agyprompt.DiscoverUserRules(workspace, agentDir)
+	return agyprompt.Build(promptOpts)
 }

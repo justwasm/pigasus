@@ -1076,10 +1076,14 @@ func runCommandResult(code string, output string) string {
 func TestAdvertisedToolDeclsDefaultAgent(t *testing.T) {
 	reg := surface.RuntimeCatalog(t.TempDir())
 	decls := toolrunner.AdvertisedToolDecls("", reg)
+	// 【一手】 1.5.23: fifteen declarations, in the reference's own order. The
+	// three additions (update_steps 4th, run_workflow 13th, swarm 14th) were
+	// implemented in the clone but never declared until the 1.5.23 capture.
 	want := []string{
-		"read_file", "run_command", "manage_task", "send_message", "schedule",
-		"invoke_subagent", "define_subagent", "manage_subagents",
-		"write_file", "edit_file", "search_web", "ask_question",
+		"read_file", "run_command", "manage_task", "update_steps", "send_message",
+		"schedule", "invoke_subagent", "define_subagent", "manage_subagents",
+		"write_file", "edit_file", "search_web", "run_workflow", "swarm",
+		"ask_question",
 	}
 	if len(decls) != len(want) {
 		t.Fatalf("declarations = %d, want %d", len(decls), len(want))
@@ -1093,14 +1097,22 @@ func TestAdvertisedToolDeclsDefaultAgent(t *testing.T) {
 		}
 	}
 
-	// In AGY 1.5.9, default unsandboxed execution omits BypassSandbox (13,602 B).
-	// With --sandbox enabled, run_command carries BypassSandbox (13,773 B).
-	if got, want := len(cloudcode.WireToolsJSON(decls)), 13602; got != want {
+	// 【一手】 1.5.23: 23,716 B unsandboxed, 23,887 B sandboxed. The 171-byte
+	// difference is run_command's BypassSandbox property, which an unsandboxed
+	// session omits — the same 171 B the 1.5.9 pair showed (13,602 / 13,773).
+	// The absolute numbers moved because the surface gained three declarations
+	// and five new descriptions; the DELTA is what stayed constant, so both
+	// numbers are pinned and the delta is asserted as well.
+	const unsandboxedWire, sandboxedWire = 23716, 23887
+	if got, want := len(cloudcode.WireToolsJSON(decls)), unsandboxedWire; got != want {
 		t.Errorf("tools wire bytes = %d, want %d", got, want)
 	}
 	sandboxedDecls := toolrunner.AdvertisedToolDeclsWithSandbox("", reg, true)
-	if got, want := len(cloudcode.WireToolsJSON(sandboxedDecls)), 13773; got != want {
+	if got, want := len(cloudcode.WireToolsJSON(sandboxedDecls)), sandboxedWire; got != want {
 		t.Errorf("sandboxed tools wire bytes = %d, want %d", got, want)
+	}
+	if got, want := sandboxedWire-unsandboxedWire, 171; got != want {
+		t.Errorf("BypassSandbox costs %d B on the wire, want %d", got, want)
 	}
 
 	required := func(name string) []string {
@@ -1123,8 +1135,12 @@ func TestAdvertisedToolDeclsDefaultAgent(t *testing.T) {
 	if got := required("read_file"); len(got) != 1 || got[0] != "Path" {
 		t.Errorf("read_file required = %v", got)
 	}
-	if got := required("edit_file"); len(got) != 3 || got[0] != "Path" || got[1] != "Target" || got[2] != "Replacement" {
-		t.Errorf("edit_file required = %v", got)
+	// 【一手】 1.5.23: edit_file requires ONLY Path. The Target/Replacement pair
+	// is one of two accepted forms now (the other is the Edits array), so
+	// neither can be required at the schema level — the tool rejects a call that
+	// sets neither at run time instead.
+	if got := required("edit_file"); len(got) != 1 || got[0] != "Path" {
+		t.Errorf("edit_file required = %v, want [Path]", got)
 	}
 	if got := required("run_command"); len(got) != 3 || got[0] != "CommandLine" {
 		t.Errorf("run_command required = %v", got)

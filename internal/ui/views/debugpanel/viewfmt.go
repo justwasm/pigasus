@@ -42,12 +42,14 @@ func trimZero(v float64, places int) string {
 }
 
 // padLeft right-aligns s in a column of the given width, leaving a
-// column that is already wider than the width alone.
+// column that is already wider than the width alone. Width is measured in
+// terminal cells, not bytes: the unavailable marker is one cell but three
+// bytes, and padding by len() would shift every cell after it.
 func padLeft(s string, width int) string {
-	if width <= len(s) {
-		return s
+	if n := ansi.StringWidth(s); n < width {
+		return strings.Repeat(" ", width-n) + s
 	}
-	return strings.Repeat(" ", width-len(s)) + s
+	return s
 }
 
 // padRight left-aligns s in a column of the given width, leaving a value

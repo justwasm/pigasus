@@ -133,6 +133,9 @@ type ProviderModel struct {
 	// CompactThreshold is the model's soft auto-compaction trigger in tokens.
 	// 0 means use the default threshold.
 	CompactThreshold int `json:"compact_threshold,omitempty"`
+	// CompactAssistantMessageThreshold synchronously compacts at this many active
+	// assistant history messages (including tool-only messages). 0 disables it.
+	CompactAssistantMessageThreshold int `json:"compact_assistant_message_threshold,omitempty"`
 	// ReasoningEffort is the sampling hint for models that take one
 	// ("low", "medium", "high", "default"). Empty means "do not send it".
 	//
@@ -534,37 +537,38 @@ func (p ProviderConfig) Flatten() []Model {
 			fallbacks = p.EffectiveFallbacks()
 		}
 		out = append(out, Model{
-			Name:                       id,
-			DisplayName:                label,
-			Provider:                   p.WireType(),
-			ProviderID:                 strings.TrimSpace(p.ID),
-			Type:                       p.WireType(),
-			APIKey:                     p.ResolvedAPIKey(),
-			APIURL:                     p.Endpoint(),
-			ExternalModelName:          wire,
-			ContextWindow:              m.ContextWindow,
-			DefaultMaxTokens:           m.DefaultMaxTokens,
-			CompactThreshold:           m.CompactThreshold,
-			ReasoningEffort:            strings.TrimSpace(m.ReasoningEffort),
-			ReasoningEfforts:           copyStrings(NormalizeEfforts(m.ReasoningEfforts)),
-			SupportsImages:             m.SupportsImages,
-			SupportedMimeTypes:         copyStrings(m.SupportedMimeTypes),
-			Disabled:                   m.Disabled,
-			QuotaInfo:                  m.QuotaInfo,
-			SupportsThoughtCirculation: m.SupportsThoughtCirculation,
-			ModelURL:                   strings.TrimSpace(m.ModelURL),
-			TagTitle:                   strings.TrimSpace(m.TagTitle),
-			TagDescription:             strings.TrimSpace(m.TagDescription),
-			EffortSupported:            m.EffortSupported,
-			SupportsThinking:           supportsThinking,
-			SupportsToolCalls:          supportsToolCalls,
-			ModelFeatures:              m.ModelFeatures,
-			TimeoutSeconds:             p.TimeoutSeconds,
-			MaxRetries:                 p.MaxRetries,
-			ExtraHeaders:               copyHeaders(p.EffectiveHeaders()),
-			Fallbacks:                  copyStrings(fallbacks),
-			Accounts:                   p.ResolvedAccounts(),
-			ActiveAccount:              strings.TrimSpace(p.ActiveAccount),
+			Name:                             id,
+			DisplayName:                      label,
+			Provider:                         p.WireType(),
+			ProviderID:                       strings.TrimSpace(p.ID),
+			Type:                             p.WireType(),
+			APIKey:                           p.ResolvedAPIKey(),
+			APIURL:                           p.Endpoint(),
+			ExternalModelName:                wire,
+			ContextWindow:                    m.ContextWindow,
+			DefaultMaxTokens:                 m.DefaultMaxTokens,
+			CompactThreshold:                 m.CompactThreshold,
+			CompactAssistantMessageThreshold: m.CompactAssistantMessageThreshold,
+			ReasoningEffort:                  strings.TrimSpace(m.ReasoningEffort),
+			ReasoningEfforts:                 copyStrings(NormalizeEfforts(m.ReasoningEfforts)),
+			SupportsImages:                   m.SupportsImages,
+			SupportedMimeTypes:               copyStrings(m.SupportedMimeTypes),
+			Disabled:                         m.Disabled,
+			QuotaInfo:                        m.QuotaInfo,
+			SupportsThoughtCirculation:       m.SupportsThoughtCirculation,
+			ModelURL:                         strings.TrimSpace(m.ModelURL),
+			TagTitle:                         strings.TrimSpace(m.TagTitle),
+			TagDescription:                   strings.TrimSpace(m.TagDescription),
+			EffortSupported:                  m.EffortSupported,
+			SupportsThinking:                 supportsThinking,
+			SupportsToolCalls:                supportsToolCalls,
+			ModelFeatures:                    m.ModelFeatures,
+			TimeoutSeconds:                   p.TimeoutSeconds,
+			MaxRetries:                       p.MaxRetries,
+			ExtraHeaders:                     copyHeaders(p.EffectiveHeaders()),
+			Fallbacks:                        copyStrings(fallbacks),
+			Accounts:                         p.ResolvedAccounts(),
+			ActiveAccount:                    strings.TrimSpace(p.ActiveAccount),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

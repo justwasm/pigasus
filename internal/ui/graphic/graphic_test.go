@@ -27,6 +27,17 @@ func TestDetect(t *testing.T) {
 		wantProbe bool
 	}{
 		{
+			// 【一手】 agy 1.5.25 changed the override's name and stopped
+			// reading the old one: "Changed the terminal graphics override
+			// environment variable from CLI_GRAPHICS to AGY_CLI_GRAPHICS ...
+			// CLI_GRAPHICS is no longer read."
+			name:      "the retired CLI_GRAPHICS name is ignored",
+			env:       map[string]string{"CLI_GRAPHICS": "kitty", "TERM": "xterm-256color"},
+			wantProto: ProtocolNone,
+			wantMux:   false,
+			wantProbe: false,
+		},
+		{
 			name:      "empty env falls back to none",
 			env:       map[string]string{},
 			wantProto: ProtocolNone,
@@ -132,43 +143,58 @@ func TestDetect(t *testing.T) {
 			wantProbe: false,
 		},
 		{
-			name:      "CLI_GRAPHICS=kitty overrides tmux",
-			env:       map[string]string{"CLI_GRAPHICS": "kitty", "TMUX": "/tmp/tmux,1,0", "TERM": "tmux-256color"},
+			name:      "AGY_CLI_GRAPHICS=kitty overrides tmux",
+			env:       map[string]string{"AGY_CLI_GRAPHICS": "kitty", "TMUX": "/tmp/tmux,1,0", "TERM": "tmux-256color"},
 			wantProto: ProtocolKitty,
 			wantMux:   true,
 			wantProbe: true,
 		},
 		{
-			name:      "CLI_GRAPHICS=kitty overrides vscode",
-			env:       map[string]string{"CLI_GRAPHICS": "kitty", "TERM_PROGRAM": "vscode"},
+			name:      "AGY_CLI_GRAPHICS=kitty overrides vscode",
+			env:       map[string]string{"AGY_CLI_GRAPHICS": "kitty", "TERM_PROGRAM": "vscode"},
 			wantProto: ProtocolKitty,
 			wantMux:   false,
 			wantProbe: true,
 		},
 		{
-			name:      "CLI_GRAPHICS=iterm2 overrides tmux",
-			env:       map[string]string{"CLI_GRAPHICS": "iterm2", "TMUX": "/tmp/tmux,1,0"},
+			name:      "AGY_CLI_GRAPHICS=iterm2 overrides tmux",
+			env:       map[string]string{"AGY_CLI_GRAPHICS": "iterm2", "TMUX": "/tmp/tmux,1,0"},
 			wantProto: ProtocolITerm2,
 			wantMux:   true,
 			wantProbe: false,
 		},
 		{
-			name:      "CLI_GRAPHICS=none disables kitty",
-			env:       map[string]string{"CLI_GRAPHICS": "none", "KITTY_WINDOW_ID": "1"},
+			name:      "AGY_CLI_GRAPHICS=none disables kitty",
+			env:       map[string]string{"AGY_CLI_GRAPHICS": "none", "KITTY_WINDOW_ID": "1"},
 			wantProto: ProtocolNone,
 			wantMux:   false,
 			wantProbe: false,
 		},
 		{
-			name:      "CLI_GRAPHICS=off disables ghostty",
-			env:       map[string]string{"CLI_GRAPHICS": "off", "GHOSTTY_RESOURCES_DIR": "/tmp/ghostty"},
+			name:      "AGY_CLI_GRAPHICS=off disables ghostty",
+			env:       map[string]string{"AGY_CLI_GRAPHICS": "off", "GHOSTTY_RESOURCES_DIR": "/tmp/ghostty"},
 			wantProto: ProtocolNone,
 			wantMux:   false,
 			wantProbe: false,
 		},
 		{
-			name:      "CLI_GRAPHICS=ascii disables iterm2",
-			env:       map[string]string{"CLI_GRAPHICS": "ascii", "TERM_PROGRAM": "iTerm.app"},
+			name:      "AGY_CLI_GRAPHICS=ascii disables iterm2",
+			env:       map[string]string{"AGY_CLI_GRAPHICS": "ascii", "TERM_PROGRAM": "iTerm.app"},
+			wantProto: ProtocolNone,
+			wantMux:   false,
+			wantProbe: false,
+		},
+		{
+			// 1.5.25 names false and 0 as the other two spellings of "off".
+			name:      "AGY_CLI_GRAPHICS=false disables kitty",
+			env:       map[string]string{"AGY_CLI_GRAPHICS": "false", "KITTY_WINDOW_ID": "1"},
+			wantProto: ProtocolNone,
+			wantMux:   false,
+			wantProbe: false,
+		},
+		{
+			name:      "AGY_CLI_GRAPHICS=0 disables ghostty",
+			env:       map[string]string{"AGY_CLI_GRAPHICS": "0", "GHOSTTY_RESOURCES_DIR": "/tmp/ghostty"},
 			wantProto: ProtocolNone,
 			wantMux:   false,
 			wantProbe: false,
@@ -191,6 +217,11 @@ func TestDetect(t *testing.T) {
 			seq := KittyProbeSequenceWithEnv(31, getenv)
 			if tc.wantProbe {
 				wantSeq := "\x1b_Ga=q,i=31,s=1,v=1,f=32,t=d;AAAA\x1b\\"
+				// Inside a multiplexer in forced Kitty mode the probe is wrapped
+				// in tmux's DCS passthrough (agy 1.5.25).
+				if caps.InMultiplexer && caps.Forced && caps.Protocol == ProtocolKitty {
+					wantSeq = WrapTmuxPassthrough(wantSeq)
+				}
 				if seq != wantSeq {
 					t.Fatalf("KittyProbeSequenceWithEnv(31) = %q, want %q", seq, wantSeq)
 				}
@@ -202,7 +233,7 @@ func TestDetect(t *testing.T) {
 }
 
 func TestKittyProbeSequenceEnv(t *testing.T) {
-	t.Setenv("CLI_GRAPHICS", "")
+	t.Setenv("AGY_CLI_GRAPHICS", "")
 	t.Setenv("TMUX", "")
 	t.Setenv("STY", "")
 	t.Setenv("ZELLIJ", "")
@@ -359,16 +390,16 @@ func TestRenderHalfBlockAndQueenBee(t *testing.T) {
 }
 
 func TestRenderQueenBeePixelArtAndDispatch(t *testing.T) {
-	t.Setenv("CLI_GRAPHICS", "none")
+	t.Setenv("AGY_CLI_GRAPHICS", "none")
 	asciiBee := RenderQueenBeePixelArt(16)
 	if !strings.Contains(asciiBee, "▀") || !strings.Contains(asciiBee, "\x1b[38;2;") {
-		t.Fatalf("RenderQueenBeePixelArt with CLI_GRAPHICS=none did not emit half-block ANSI")
+		t.Fatalf("RenderQueenBeePixelArt with AGY_CLI_GRAPHICS=none did not emit half-block ANSI")
 	}
 
-	t.Setenv("CLI_GRAPHICS", "kitty")
+	t.Setenv("AGY_CLI_GRAPHICS", "kitty")
 	kittyBee := RenderQueenBeePixelArt(16)
 	if !strings.HasPrefix(kittyBee, "\x1b_Ga=T,f=100") {
-		t.Fatalf("RenderQueenBeePixelArt with CLI_GRAPHICS=kitty = %q, want Kitty APC", kittyBee[:min(32, len(kittyBee))])
+		t.Fatalf("RenderQueenBeePixelArt with AGY_CLI_GRAPHICS=kitty = %q, want Kitty APC", kittyBee[:min(32, len(kittyBee))])
 	}
 
 	// Verify RenderImage and RenderPNG dispatch across protocols.

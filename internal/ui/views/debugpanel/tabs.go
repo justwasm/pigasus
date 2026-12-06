@@ -38,7 +38,7 @@ const (
 	// called /logs.
 	ViewLogs
 
-	// ViewWire is the request the next turn puts on the wire.
+	// ViewWire is the host-side prompt/history projection, not the HTTP payload.
 	ViewWire
 
 	// ViewTrajectory is the conversation's steps.
@@ -53,7 +53,7 @@ const (
 )
 
 // viewNames are the bar's labels, in bar order.
-var viewNames = []string{"Summary", "Logs", "Wire", "Trajectory", "Requests", "Context"}
+var viewNames = []string{"Summary", "Logs", "Prompt", "Trajectory", "Requests", "Context"}
 
 // ViewCount is how many views the surface has.
 func ViewCount() int { return len(viewNames) }
@@ -84,8 +84,8 @@ func (v View) Name() string {
 // while it was the only view about a request. Once the Requests view
 // existed, that made `/debug request` and `/debug requests` land on different
 // views — a one-letter difference with no way to tell from the command
-// which one you got. So the words are now disjoint: Wire answers to what it
-// *is* (the next turn's payload), Requests to every spelling of "request",
+// which one you got. So the words are now disjoint: Wire answers to its historical
+// aliases (the host-side prompt projection), Requests to every spelling of "request",
 // and Context to what it measures. TestViewWordsAreDisjoint fails if that
 // stops being true.
 func ViewByName(name string) (View, bool) {

@@ -119,7 +119,43 @@ func (c cascadeConfig) GetPlannerConfig() plannerConfig { return c.planner }
 type plannerConfig struct {
 	latex     bool
 	planModel string
+	// mixin is the declarative-mixin config. It is a *pointer* because the
+	// reference's <guidelines> override template tests `{{- if $decl -}}`,
+	// and a nil pointer is that false branch.
+	mixin *DeclarativeMixinConfig
 }
+
+// GetDeclarativeMixinConfig backs `.CascadeConfig.GetPlannerConfig.
+// GetDeclarativeMixinConfig` in the <guidelines> override. A nil pointer is
+// the reference's "no declarative config" state.
+func (p plannerConfig) GetDeclarativeMixinConfig() *DeclarativeMixinConfig { return p.mixin }
+
+// GetToolConfig backs `.CascadeConfig.GetPlannerConfig.GetToolConfig` in the
+// override template's no-declarative-config branch. The clone ships the
+// reference's default tool set, so every tool is enabled and no force-disable
+// flag is set: the branch then yields view_file + code_search, exactly like
+// the reference with no overrides.
+func (p plannerConfig) GetToolConfig() toolConfig { return toolConfig{} }
+
+// toolConfig is the planner's per-tool config, as far as the template reads it.
+type toolConfig struct{}
+
+func (toolConfig) GetViewFile() toolFlag        { return toolFlag{} }
+func (toolConfig) GetCodeSearch() toolFlag      { return toolFlag{} }
+func (toolConfig) GetRunCommand() runCommandCfg { return runCommandCfg{} }
+
+// toolFlag backs `.GetForceDisable()`.
+type toolFlag struct{}
+
+func (toolFlag) GetForceDisable() bool { return false }
+
+// runCommandCfg backs `.GetForbidSearchCommands()` and
+// `.GetSearchFallbackMode()`. The clone does not forbid search commands, so
+// the template's google-CS branch stays off.
+type runCommandCfg struct{}
+
+func (runCommandCfg) GetForbidSearchCommands() bool { return false }
+func (runCommandCfg) GetSearchFallbackMode() int    { return 0 }
 
 func (p plannerConfig) GetSupportsLatexRendering() bool { return p.latex }
 
@@ -159,7 +195,7 @@ func (o Options) templateOptions() templateData {
 	}
 	return templateData{
 		IsAutonomous:            o.Autonomous,
-		CascadeConfig:           cascadeConfig{planner: plannerConfig{latex: o.SupportsLatex, planModel: o.PlanModel}},
+		CascadeConfig:           cascadeConfig{planner: plannerConfig{latex: o.SupportsLatex, planModel: o.PlanModel, mixin: o.DeclarativeMixin}},
 		experiments:             o.Experiments,
 		ArtifactDirectoryPath:   artifactPath,
 		SystemGeneratedLogsPath: logsPath,

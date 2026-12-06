@@ -17,8 +17,15 @@ import (
 // The 1.5.14 fixture carries a <user_rules> section so the options carry the
 // rules too. That is what pins the rule rendering (labels, verbatim bodies,
 // the token truncation) against the reference.
+//
+// NOTE: the template bundle is now the 1.5.22 one (see
+// testdata/../templates/PROVENANCE.md and prompt_1522_test.go), so this
+// 1.5.14 capture no longer matches byte for byte: 1.5.22 moved several
+// sections. The fixture is kept, and this test still runs, against a
+// REGENERATED 1.5.22 capture in testdata/capture_1.5.22.txt — the 1.5.14 pair
+// stays for the history.
 func TestBuildMatchesCapture(t *testing.T) {
-	raw, err := os.ReadFile("testdata/capture_1.5.14.json")
+	raw, err := os.ReadFile("testdata/capture_1.5.22.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +43,7 @@ func TestBuildMatchesCapture(t *testing.T) {
 	if err := json.Unmarshal(raw, &fx); err != nil {
 		t.Fatal(err)
 	}
-	want, err := os.ReadFile("testdata/capture_1.5.14.txt")
+	want, err := os.ReadFile("testdata/capture_1.5.22.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +58,10 @@ func TestBuildMatchesCapture(t *testing.T) {
 		Subagents:      fx.Subagents,
 		Skills:         fx.Skills,
 		UserRules:      fx.UserRules,
+		// The 1.5.22 request carried a declarative-mixin config; without it
+		// the <guidelines> override takes its no-config fallback branch and
+		// names view_file instead of read_file.
+		DeclarativeMixin: DefaultDeclarativeMixin(),
 		Experiments: map[string]bool{
 			"generic-system-prompt": true,
 		},
@@ -76,8 +87,12 @@ func TestSectionOrderAndFraming(t *testing.T) {
 			names = append(names, m[1])
 		}
 	}
+	// 1.5.22 nests three mixin sections inside <guidelines> (they start on
+	// their own line) and emits <cli_overrides> after <user_rules>.
 	want := []string{"identity", "artifacts", "conversation_transcript", "guidelines",
-		"communication_style", "slash_commands", "messaging", "subagents", "skills", "user_information"}
+		"efficient_code_reading", "code_quality", "final_answer_accuracy",
+		"communication_style", "slash_commands", "messaging", "subagents", "skills",
+		"cli_overrides", "user_information"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("sections = %v, want %v", names, want)
 	}
@@ -96,7 +111,9 @@ func TestSectionOrderAndFraming(t *testing.T) {
 		}
 	}
 	wantSandboxed := []string{"identity", "terminal_sandbox", "artifacts", "conversation_transcript", "guidelines",
-		"communication_style", "slash_commands", "messaging", "subagents", "skills", "user_information"}
+		"efficient_code_reading", "code_quality", "final_answer_accuracy",
+		"communication_style", "slash_commands", "messaging", "subagents", "skills",
+		"cli_overrides", "user_information"}
 	if strings.Join(sandboxedNames, ",") != strings.Join(wantSandboxed, ",") {
 		t.Fatalf("sandboxed sections = %v, want %v", sandboxedNames, wantSandboxed)
 	}
@@ -111,8 +128,10 @@ func TestSectionOrderAndFraming(t *testing.T) {
 			weNames = append(weNames, m[1])
 		}
 	}
-	wantWE := []string{"identity", "artifacts", "conversation_transcript", "guidelines", "work_efficiently",
-		"communication_style", "slash_commands", "messaging", "subagents", "skills", "user_information"}
+	wantWE := []string{"identity", "artifacts", "conversation_transcript", "guidelines",
+		"efficient_code_reading", "code_quality", "final_answer_accuracy", "work_efficiently",
+		"communication_style", "slash_commands", "messaging", "subagents", "skills",
+		"cli_overrides", "user_information"}
 	if strings.Join(weNames, ",") != strings.Join(wantWE, ",") {
 		t.Fatalf("work_efficiently sections = %v, want %v", weNames, wantWE)
 	}

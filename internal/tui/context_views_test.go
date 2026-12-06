@@ -306,6 +306,7 @@ func TestLogsViewArgumentRoutes(t *testing.T) {
 		want debugpanel.View
 	}{
 		{"", landing},
+		{"prompt", debugpanel.ViewWire},
 		{"wire", debugpanel.ViewWire},
 		{"payload", debugpanel.ViewWire},
 		{"traj", debugpanel.ViewTrajectory},
@@ -391,7 +392,7 @@ func TestLogsWireArgumentRendersThroughTheViewport(t *testing.T) {
 	view := ansi.Strip(m.View().Content)
 	// The view bar is the frame's first row; a frame clipped from the top
 	// would lose it and the tab names with it.
-	for _, want := range []string{"Logs", "Wire", "Trajectory", "Wire request", "systemInstruction", "tools"} {
+	for _, want := range []string{"Logs", "Prompt", "Trajectory", "current host prompt projection", "systemInstruction", "tools"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("rendered /logs wire is missing %q:\n%s", want, view)
 		}

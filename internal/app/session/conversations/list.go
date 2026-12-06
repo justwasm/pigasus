@@ -383,16 +383,36 @@ func RenderList(w io.Writer, rows []Info, opts ListOptions) {
 		total += r.SizeBytes
 	}
 	fmt.Fprintf(w, "Saved conversations: %d (total %s)\n\n", len(rows), FormatBytes(total))
-	fmt.Fprintf(w, "%-36s  %-8s  %-16s  %-6s  %s\n", "ID", "SIZE", "MODIFIED", "STATUS", "TITLE")
 
 	limit := opts.Limit
 	if limit <= 0 || limit > len(rows) {
 		limit = len(rows)
 	}
+	// BOTH the ID and SIZE columns are as wide as the widest value PRINTED,
+	// with the header word as the floor — neither is a fixed width.
+	//
+	// 【一手】 agy 1.5.20. SIZE: a lone `20.7 MB` row prints a 7-wide cell
+	// (`SIZE     MODIFIED`) while a store whose widest value is `273.3 MB`
+	// prints 8 (`SIZE      MODIFIED`). ID: a store whose only id is `bbb`
+	// prints a 3-wide cell (`ID   SIZE`) while a real 36-character UUID prints
+	// 36 (`ID                                    SIZE`). A fixed width is wrong in
+	// both directions on both columns.
+	idWidth := 2 // len("ID")
+	sizeWidth := 4 // len("SIZE")
 	for _, r := range rows[:limit] {
-		fmt.Fprintf(w, "%-36s  %-8s  %-16s  %-6s  %s\n",
-			r.ID,
-			FormatBytes(r.SizeBytes),
+		if n := len(r.ID); n > idWidth {
+			idWidth = n
+		}
+		if n := len(FormatBytes(r.SizeBytes)); n > sizeWidth {
+			sizeWidth = n
+		}
+	}
+	fmt.Fprintf(w, "%-*s  %-*s  %-16s  %-6s  %s\n", idWidth, "ID", sizeWidth, "SIZE", "MODIFIED", "STATUS", "TITLE")
+
+	for _, r := range rows[:limit] {
+		fmt.Fprintf(w, "%-*s  %-*s  %-16s  %-6s  %s\n",
+			idWidth, r.ID,
+			sizeWidth, FormatBytes(r.SizeBytes),
 			r.ModTime.Format("2006-01-02 15:04"),
 			r.Status,
 			r.DisplayTitle(),
@@ -400,6 +420,20 @@ func RenderList(w io.Writer, rows []Info, opts ListOptions) {
 	}
 	if limit < len(rows) {
 		fmt.Fprintf(w, "\nShowing %d of %d conversations (use --limit 0 to show all).\n", limit, len(rows))
+	}
+	// 【一手】 1.5.20 appends this trailer when pre-compact backups exist, and
+	// ONLY then. It is not folded into the total above: with a 4.8 MB backup
+	// beside a 20.7 MB conversation the header still read `(total 20.7 MB)`.
+	// Shape, measured verbatim:
+	//
+	//	1 pre-compact backup(s) use 4.8 MB in /…/conversations_precompact.
+	//	Undo:           agy conversations compact --undo <id>
+	//	Delete backups: agy conversations compact --delete-backups
+	if ids, err := ListBackups(storeRoot()); err == nil && len(ids) > 0 {
+		fmt.Fprintf(w, "\n%d pre-compact backup(s) use %s in %s.\n",
+			len(ids), FormatBytes(BackupBytes(storeRoot())), BackupDir(storeRoot()))
+		fmt.Fprintln(w, "Undo:           agy conversations compact --undo <id>")
+		fmt.Fprintln(w, "Delete backups: agy conversations compact --delete-backups")
 	}
 }
 

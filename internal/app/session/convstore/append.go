@@ -69,6 +69,12 @@ func AppendConversationSteps(id, workspace string, steps []Step) error {
 			rinfo = s.RawRenderInfo
 			metadata = s.RawMetadata
 		} else {
+			// This is the print-mode writer, and it is a *second* copy of the
+			// INSERT in write.go: a step this clone produces gets its header
+			// metadata in both, or a turn is stored differently depending on
+			// which entry point wrote it. (Measured 2026-12-03: fixing only
+			// write.go left every headless run's rows with an empty blob.)
+			metadata = encodeStepMetadata(s)
 			if s.Type == StepToolCall {
 				rinfo = encodeStepRenderInfo(s)
 				payload = encodeToolCallPayload(s, rinfo)

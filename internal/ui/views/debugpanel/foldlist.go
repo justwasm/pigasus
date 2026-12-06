@@ -112,6 +112,9 @@ type foldList struct {
 	open   map[string]bool
 	cursor int
 	window int
+	// manualScroll keeps wheel-selected detail windows from snapping back
+	// to their owner's heading. Explicit cursor or fold actions clear it.
+	manualScroll bool
 	// lastRows is how many rows the last render had, so a key that arrives
 	// before the first draw still clamps against something.
 	lastRows int
@@ -238,6 +241,7 @@ func (l *foldList) reset(rows []FoldRow) {
 // openAll opens every foldable row: the default for a group-oriented
 // view, and the `o` key.
 func (l *foldList) openAll() {
+	l.manualScroll = false
 	if l.open == nil {
 		l.open = make(map[string]bool)
 	}
@@ -378,6 +382,7 @@ func (l *foldList) buildLines() []listLine {
 // toggle opens or closes the row the cursor is on and answers whether
 // the row was foldable.
 func (l *foldList) toggle() bool {
+	l.manualScroll = false
 	rows := l.flattened()
 	if l.cursor < 0 || l.cursor >= len(rows) {
 		return false
@@ -393,6 +398,7 @@ func (l *foldList) toggle() bool {
 
 // moveCursor steps the cursor by delta over the selectable rows.
 func (l *foldList) moveCursor(delta int) {
+	l.manualScroll = false
 	n := len(l.flattened())
 	if n == 0 {
 		l.cursor = 0
@@ -413,6 +419,7 @@ func (l *foldList) moveCursor(delta int) {
 
 // toCursor puts the cursor on the first or the last selectable row.
 func (l *foldList) toCursor(last bool) {
+	l.manualScroll = false
 	n := len(l.flattened())
 	if n == 0 {
 		l.cursor = 0
@@ -435,6 +442,7 @@ func (l *foldList) toCursor(last bool) {
 func (l *foldList) expandAll() { l.openAll() }
 
 func (l *foldList) collapseAll() {
+	l.manualScroll = false
 	l.open = make(map[string]bool)
 	l.bump()
 }
@@ -447,23 +455,23 @@ func (l *foldList) collapseAll() {
 //	keys    move the cursor; the window follows it (moveCursor)
 //	wheel   moves the window; the cursor is dragged along (scrollWindow)
 //
-// So the window is only adjusted when the cursor has actually left it.
-// The earlier version pulled the window back onto the cursor
-// unconditionally, which undid every wheel scroll on the next frame: the
-// window moved, the cursor did not, and the render snapped back. That is
-// what made the wheel feel sticky compared with the transcript, where the
-// wheel moves the viewport and nothing else.
+// The window follows the cursor for explicit row navigation. A wheel-selected
+// window is independent: a long detail can fill it without its owning row's
+// heading being visible. Pulling that heading back into view during repaint
+// would undo the wheel on every frame.
 func (l *foldList) windowLines(visible int) []string {
 	all := l.lines()
 	if visible < 1 {
 		visible = 1
 	}
-	cursorLine := l.lineOfCursor(all)
-	if cursorLine < l.window {
-		l.window = cursorLine
-	}
-	if cursorLine >= l.window+visible {
-		l.window = cursorLine - visible + 1
+	if !l.manualScroll {
+		cursorLine := l.lineOfCursor(all)
+		if cursorLine < l.window {
+			l.window = cursorLine
+		}
+		if cursorLine >= l.window+visible {
+			l.window = cursorLine - visible + 1
+		}
 	}
 	maxWindow := len(all) - visible
 	if maxWindow < 0 {
@@ -527,6 +535,7 @@ func (l *foldList) scrollWindow(delta, visible int) bool {
 	}
 	old := l.window
 	l.window = clampOffset(l.window+delta, maxWindow)
+	l.manualScroll = true
 	l.pullCursorInto(all, visible)
 	return l.window != old
 }
@@ -557,7 +566,9 @@ func (l *foldList) pullCursorInto(all []listLine, visible int) {
 			return
 		}
 	}
-	// A window of nothing but detail lines: walk back to their owner.
+	// A window of nothing but detail lines: keep their owner selected even
+	// though its heading is above the window. Manual scrolling must not
+	// pull that heading back into view on the next repaint.
 	for i := l.window - 1; i >= 0; i-- {
 		if !all[i].detail {
 			if l.cursor != all[i].row {

@@ -201,9 +201,17 @@ func registerParserBridges() {
 	cli.RegisterForegroundHandler(rchost.RunForeground)
 	cli.RegisterServeHandler(rchost.RunServe)
 	cli.RegisterWebHandler(rchost.RunWeb)
+	cli.RegisterHubHandler(rchost.RunHub)
 	cli.RegisterLogoHandler(tuilib.RunLogoSubcommand)
 	rchost.BackendPicker = func(modelName string) backend.Client {
 		return backendselect.Pick(nil, modelName, modelpicker.ResolveCatalogueID)
+	}
+	// The daemon's own path: a model that cannot be served fails the turn with
+	// the model's name, instead of answering with the mock's "mock reply from
+	// model=…" — which reads like a real answer, and was measured fooling a
+	// remote-connect session for a whole round.
+	rchost.BackendPickerErr = func(modelName string) (backend.Client, error) {
+		return backendselect.PickOrErr(nil, modelName, io.Discard, gateway.GatewayTimeoutUnlimited, modelpicker.ResolveCatalogueID)
 	}
 	printmode.BackendPicker = func(fs *flag.FlagSet, modelName string, w io.Writer) backend.Client {
 		return backendselect.PickWithLog(fs, modelName, w, gateway.GatewayTimeoutUnlimited, modelpicker.ResolveCatalogueID)
@@ -253,6 +261,21 @@ func ValidateRootFlags(fs *flag.FlagSet, printMode bool) error {
 }
 
 // runRoot handles the top-level commands and flags.
+// dispatchHubMode runs the reference's hidden `--hub` mode.
+//
+// The server starts whether or not AGY_ENABLE_HUB is set; the variable only
+// decides whether the web UI page is served (measured against agy 1.5.22).
+func dispatchHubMode(fs *flag.FlagSet, p *cli.Parser) error {
+	run := cli.HubHandler()
+	if run == nil {
+		return cli.ExitCodeError(1, "hub: no handler registered (binary was built without the hub bridge)")
+	}
+	return run(p.Root(), cli.HubArgs{
+		Port:        cliflags.IntValue(fs, "hub-port"),
+		EnableWebUI: rchost.HubEnvEnabled(),
+	})
+}
+
 func runRoot(args []string, p *cli.Parser) error {
 	out := p.Root().Out
 	fs := p.Root().FlagSet()
@@ -267,6 +290,12 @@ func runRoot(args []string, p *cli.Parser) error {
 	}
 	if done, err := checkRootShortCircuits(fs, p, out); done || err != nil {
 		return err
+	}
+	// The reference's hidden hub mode: `--hub` boots a local web server
+	// instead of a session. It is a root flag, not a subcommand, and it is
+	// never listed in --help, so it is checked here before any mode dispatch.
+	if cliflags.BoolValue(fs, "hub") {
+		return dispatchHubMode(fs, p)
 	}
 	if v := cliflags.StringValue(fs, "settings"); v != "" {
 		overlay, err := settings.ParseAndValidateFlag(v)

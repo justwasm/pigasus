@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -102,8 +103,9 @@ func TestAllScenarios_RenderFromTemplates(t *testing.T) {
 				}
 
 			case "compaction_turn":
-				if tDec.Count != 12 {
-					t.Errorf("compaction turn must expose full 12 tools, got %d", tDec.Count)
+				// 15 at 1.5.23 (12 through 1.5.22).
+				if tDec.Count != 15 {
+					t.Errorf("compaction turn must expose the full 15 tools, got %d", tDec.Count)
 				}
 				if !pDec.IsGenericPrompt {
 					t.Errorf("compaction turn must preserve generic system prompt")
@@ -122,8 +124,9 @@ func TestAllScenarios_RenderFromTemplates(t *testing.T) {
 				}
 
 			case "compaction_request":
-				if tDec.Count != 12 {
-					t.Errorf("compaction request must expose full 12 tools, got %d", tDec.Count)
+				// 15 at 1.5.23 (12 through 1.5.22).
+				if tDec.Count != 15 {
+					t.Errorf("compaction request must expose the full 15 tools, got %d", tDec.Count)
 				}
 				if !pDec.IsGenericPrompt {
 					t.Errorf("compaction request must preserve generic system prompt")
@@ -233,11 +236,15 @@ func TestToolsSurfaceDeclarations(t *testing.T) {
 	unsandboxedDecls := surface.ModelDeclarationsFor(false)
 	sandboxedDecls := surface.ModelDeclarationsFor(true)
 
-	if len(unsandboxedDecls) != 12 {
-		t.Errorf("unsandboxed tools count = %d, want 12", len(unsandboxedDecls))
+	// 【一手】 1.5.23: fifteen declarations, not twelve. This count is the one
+	// that made wirealign a self-test before: it compared the clone's list to
+	// itself and called the match a pass. The gate that compares it to the real
+	// capture is TestShippedDeclarationsMatchThe1523Capture below.
+	if len(unsandboxedDecls) != 15 {
+		t.Errorf("unsandboxed tools count = %d, want 15", len(unsandboxedDecls))
 	}
-	if len(sandboxedDecls) != 12 {
-		t.Errorf("sandboxed tools count = %d, want 12", len(sandboxedDecls))
+	if len(sandboxedDecls) != 15 {
+		t.Errorf("sandboxed tools count = %d, want 15", len(sandboxedDecls))
 	}
 
 	uTD := DeconstructTools(toWireTools(unsandboxedDecls))
@@ -249,6 +256,61 @@ func TestToolsSurfaceDeclarations(t *testing.T) {
 	if !sTD.RunCommandHasBypass {
 		t.Errorf("sandboxed run_command must have BypassSandbox")
 	}
+}
+
+// TestShippedDeclarationsMatchThe1523Capture is the gate that replaces the
+// self-comparison.
+//
+// wirealign's whole premise is "generate the wire the reference sends, then
+// compare a request against it". But it generated that wire from
+// surface.ModelDeclarationsFor — the clone's own table — so a clone that
+// declared the wrong tools still passed: it was comparing the clone to the
+// clone. 【一手】 on 2026-12-03 a live 1.5.23 request body showed fifteen
+// declarations where the table had twelve, and wirealign reported
+// "tools: 12 — MATCH" through all of it.
+//
+// This test pins the generated wire to the committed capture, byte for byte, so
+// that drift fails here instead of surviving a release. It reads the capture
+// from the surface package rather than re-reading the file, so the two cannot
+// disagree about which bytes are the fixture.
+func TestShippedDeclarationsMatchThe1523Capture(t *testing.T) {
+	var captured []surface.ModelToolDecl
+	if err := json.Unmarshal(surface.ModelTools1523JSON(), &captured); err != nil {
+		t.Fatalf("parse the 1.5.23 capture: %v", err)
+	}
+
+	// The capture is an UNSANDBOXED session (it has no BypassSandbox), which is
+	// exactly what ModelDeclarationsFor(false) must reproduce.
+	shipped := surface.ModelDeclarationsFor(false)
+	if len(shipped) != len(captured) {
+		t.Fatalf("the clone declares %d tools, the 1.5.23 capture has %d", len(shipped), len(captured))
+	}
+	for i := range captured {
+		if shipped[i].Name != captured[i].Name {
+			t.Errorf("declaration %d is %q, the capture has %q (order is part of the wire)", i, shipped[i].Name, captured[i].Name)
+			continue
+		}
+		if shipped[i].Description != captured[i].Description {
+			t.Errorf("%s description differs from the capture (%d B vs %d B)", shipped[i].Name, len(shipped[i].Description), len(captured[i].Description))
+		}
+		if !jsonEqual(t, shipped[i].Parameters, captured[i].Parameters) {
+			t.Errorf("%s parameters differ from the capture", shipped[i].Name)
+		}
+	}
+}
+
+// jsonEqual compares two raw JSON blobs semantically, so key order inside a
+// schema does not create a false failure while a real difference still does.
+func jsonEqual(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var av, bv any
+	if err := json.Unmarshal(a, &av); err != nil {
+		t.Fatalf("parse a: %v", err)
+	}
+	if err := json.Unmarshal(b, &bv); err != nil {
+		t.Fatalf("parse b: %v", err)
+	}
+	return reflect.DeepEqual(av, bv)
 }
 
 func toWireTools(decls []surface.ModelToolDecl) []FunctionDecl {

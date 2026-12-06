@@ -53,12 +53,7 @@ type lsInteractionHost struct {
 // the tool is parked; the pending interaction is registered next, so
 // the answer that comes back finds the entry to resolve.
 func (h *lsInteractionHost) Ask(ctx context.Context, req interaction.Request) (interaction.Answer, error) {
-	if h == nil || h.traj == nil {
-		return interaction.Answer{}, errors.New("remotecontrol: the interaction has no trajectory")
-	}
-	step := lsInteractionStep(req)
-	index := h.traj.Append(step)
-	intr, err := h.register(req, index)
+	index, intr, err := h.Begin(req)
 	if err != nil {
 		return interaction.Answer{}, err
 	}
@@ -70,18 +65,55 @@ func (h *lsInteractionHost) Ask(ctx context.Context, req interaction.Request) (i
 	return ans, nil
 }
 
+// Begin publishes the waiting step and registers the pending interaction the
+// answer RPC resolves — without waiting for it.
+//
+// Ask is Begin plus a wait. The split exists for the permission approval: the
+// actor reports a parked tool call on the turn's event stream, and the goroutine
+// draining that stream must not block on the user — it is the only reader, so
+// blocking it would stop the very events the answer would produce.
+func (h *lsInteractionHost) Begin(req interaction.Request) (int, *cascades.PendingInteraction, error) {
+	return h.BeginAt(req, "")
+}
+
+// BeginAt is Begin with the trajectory id the answer will name.
+//
+// The per-step trajectory is stamped from the conversation id, and one
+// conversation is one trajectory. Naming it here is what lets the registry
+// match an answer that names the same id.
+func (h *lsInteractionHost) BeginAt(req interaction.Request, trajectoryID string) (int, *cascades.PendingInteraction, error) {
+	if h == nil || h.traj == nil {
+		return -1, nil, errors.New("remotecontrol: the interaction has no trajectory")
+	}
+	index := h.traj.Append(lsInteractionStep(req))
+	intr, err := h.registerAt(req, index, trajectoryID)
+	if err != nil {
+		return index, nil, err
+	}
+	return index, intr, nil
+}
+
 // register mints the pending interaction the answer RPC resolves.
 //
 // The registry is the cascade's: the answer names the trajectory and
 // the step, and the step index is what the pending entry carries.
 func (h *lsInteractionHost) register(req interaction.Request, index int) (*cascades.PendingInteraction, error) {
+	return h.registerAt(req, index, "")
+}
+
+func (h *lsInteractionHost) registerAt(req interaction.Request, index int, trajectoryID string) (*cascades.PendingInteraction, error) {
 	kind, title, prompt, opts := lsInteractionPrompt(req)
 	intr, err := h.cascade.AddInteraction(kind, title, prompt, opts, false, time.Time{}, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
 	intr.StepIndex = index
-	intr.TrajectoryID = h.traj.Snapshot().TrajectoryID
+	if trajectoryID != "" {
+		// The id the step was stamped with. The answer names this one.
+		intr.TrajectoryID = trajectoryID
+	} else {
+		intr.TrajectoryID = h.traj.Snapshot().TrajectoryID
+	}
 	// The legacy dashboard listens for the notification; the Web UI
 	// reads the step. Both get the request.
 	if h.sink != nil {

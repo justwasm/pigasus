@@ -228,9 +228,13 @@ func TestPipeline_PassThroughError(t *testing.T) {
 }
 
 func TestPipeline_PermissionGateMiddleware_AutoModeAssessor(t *testing.T) {
+	// No Strict here. This test is about the Auto-mode assessor: which commands
+	// auto mode approves and which it escalates. It used to set Strict: true,
+	// which after the strict-ordering fix would make every call prompt and the
+	// assessor's decisions unobservable. (Before the fix it was masked: strict
+	// sat below the mode, so it never fired.)
 	policy := &permissions.Policy{
-		Mode:   permissions.ModeAuto,
-		Strict: true,
+		Mode: permissions.ModeAuto,
 	}
 
 	prompted := false

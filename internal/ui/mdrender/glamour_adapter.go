@@ -216,6 +216,7 @@ func renderWithFallthrough(v mdVariant, src string, width int) (string, error) {
 		return "", err
 	}
 	pre := preprocessCJKStrong(src)
+	pre = protectFittingURLHyphens(pre, width)
 	mu := lockRenderer(r)
 	mu.Lock()
 	out, gErr := r.Render(pre)
@@ -224,6 +225,7 @@ func renderWithFallthrough(v mdVariant, src string, width int) (string, error) {
 		return "", fmt.Errorf("mdrender: glamour: %w", gErr)
 	}
 	out = cleanCJKStrongSentinels(out)
+	out = unprotectURLHyphens(out)
 	return transformRenderOutput(v, out), nil
 }
 

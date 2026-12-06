@@ -37,10 +37,11 @@ func TestCatalogueLimits(t *testing.T) {
 		{"gemini-3.8-flash-high", 256_000, 32_768},
 		{"gemini-3.8-flash-medium", 256_000, 32_768},
 		{"gemini-3.8-flash-low", 256_000, 32_768},
-		// MODEL_PLACEHOLDER_M35/M26 — maxTokens 250000, checkpoint limit
-		// 160000, checkpoint output 16384.
-		{"claude-sonnet-4-6", 160_000, 16_384},
-		{"claude-opus-4-6-thinking", 160_000, 16_384},
+		// MODEL_PLACEHOLDER_M400/M420 — maxTokens 250000, checkpoint limit
+		// 256000 / 512000, checkpoint output 32768. (M35 and M26, the 160k
+		// families, retired at 1.5.21.)
+		{"claude-sonnet-4-6", 250_000, 32_768},
+		{"claude-opus-4-6-thinking", 250_000, 32_768},
 		// MODEL_OPENAI_GPT_OSS_120B_MEDIUM — maxTokens 131072, checkpoint
 		// limit 80000, checkpoint output 8192.
 		{"gpt-oss-120b-medium", 80_000, 8_192},

@@ -19,14 +19,11 @@ import (
 
 // SummaryHeaderLines renders the view's pinned header.
 func SummaryHeaderLines(ctxSt ContextState, reqSt RequestState) []string {
-	failed := 0
-	for _, r := range reqSt.Records {
-		if r.Err != "" || r.Status >= 400 {
-			failed++
-		}
-	}
+	failed := requestFailureCount(reqSt.Records)
 	head := "\x1b[1m" + palette.SubtleOpen + "└ Summary" + "\x1b[0m"
-	if failed > 0 {
+	if len(reqSt.Records) == 0 {
+		head += palette.DimGrayOpen + "  ·  Health: no retained exchanges"
+	} else if failed > 0 {
 		head += palette.DimGrayOpen + "  ·  " + logErrorOpen + fmt.Sprintf("Health: %d failed exchange(s)", failed) + logColourClose
 	} else {
 		head += palette.DimGrayOpen + "  ·  " + logSuccessOpen + "Health: OK" + logColourClose
@@ -97,51 +94,46 @@ func SummaryRows(ctxSt ContextState, reqSt RequestState, width int) []FoldRow {
 		addRow("jump/context", "context window", contextTokens(ctxSt.WindowTokens), "")
 	}
 
+	if ctxSt.Activity != nil {
+		addSection("Client Observed Activity")
+		activityState := ctxSt
+		activityState.Requests = reqSt.Records
+		for _, fact := range clientActivityFacts(activityState) {
+			target := "jump/context"
+			if fact.Key == "http-counts" {
+				target = "jump/requests"
+			}
+			addRow(target, fact.Label, fact.Value, string(fact.Source))
+		}
+	}
+
 	// 2. Context Window Occupancy
 	addSection("Context Occupancy & Tokens")
-	if ctxSt.WindowTokens > 0 && ctxSt.LastPromptTokens > 0 {
-		pct := float64(ctxSt.LastPromptTokens) / float64(ctxSt.WindowTokens) * 100
-		barWidth := 20
-		filled := int(pct / 100 * float64(barWidth))
-		if filled > barWidth {
-			filled = barWidth
-		}
-		if filled < 0 {
-			filled = 0
-		}
-		bar := strings.Repeat("█", filled) + strings.Repeat("░", barWidth-filled)
-		barColor := palette.SubtleOpen
-		if pct >= 80 {
-			barColor = logErrorOpen
-		} else if pct >= 60 {
-			barColor = logRetryOpen
-		}
-		occVal := fmt.Sprintf("%s%s%s  %s / %s (%.1f%%)",
-			barColor, bar, logColourClose,
-			contextTokens(ctxSt.LastPromptTokens), contextTokens(ctxSt.WindowTokens), pct)
-		addRow("jump/context", "occupancy", occVal, "")
-	} else if ctxSt.LastPromptTokens > 0 {
-		addRow("jump/context", "prompt tokens", contextTokens(ctxSt.LastPromptTokens), "")
+	used, known := contextOccupancy(ctxSt)
+	if pct, ok := contextPercent(ctxSt); ok {
+		occVal := fmt.Sprintf("%s%s  %s / %s (%.1f%%)",
+			contextBar(ctxSt, 20), logColourClose,
+			contextTokenCount(used), contextTokens(ctxSt.WindowTokens), pct)
+		addRow("jump/context", "occupancy", occVal, string(contextOccupancySource(ctxSt))+" / configured window")
+	} else if known {
+		addRow("jump/context", "active tokens", contextTokenCount(used), string(contextOccupancySource(ctxSt)))
 	} else {
-		addRow("jump/context", "occupancy", "— (no turns recorded yet)", "")
+		addRow("jump/context", "occupancy", "— (no active accounting or report)", "")
 	}
 
 	if ctxSt.LastPromptTokens > 0 || ctxSt.LastCompletionTokens > 0 {
 		lastTurn := fmt.Sprintf("%s in · %s out",
 			contextTokens(ctxSt.LastPromptTokens), contextTokens(ctxSt.LastCompletionTokens))
-		addRow("jump/context", "last turn", lastTurn, "")
+		addRow("jump/context", "last turn", lastTurn, "provider-reported · turn total, not occupancy")
 	}
 
 	// 3. Network & HTTP Exchanges
 	addSection("Network & HTTP Exchanges")
 	recs := reqSt.Records
-	failedCount, slowCount := 0, 0
+	failedCount, slowCount := requestFailureCount(recs), 0
 	var totalDur time.Duration
 	var totalSent, totalRecv int64
 	for _, r := range recs {
-		if r.Err != "" || r.Status >= 400 {
-			failedCount++
-		}
 		if r.TTFB > slowThreshold {
 			slowCount++
 		}
@@ -157,7 +149,7 @@ func SummaryRows(ctxSt ContextState, reqSt RequestState, width int) []FoldRow {
 	// reader opens it precisely when they suspect something is wrong.
 	exVal := fmt.Sprintf("%d total", len(recs))
 	if len(recs) == 0 {
-		exVal = "— none sent yet"
+		exVal = "— none retained"
 	} else if failedCount > 0 {
 		exVal += fmt.Sprintf(" · %s%d failed%s", logErrorOpen, failedCount, logColourClose)
 	} else {
@@ -166,13 +158,13 @@ func SummaryRows(ctxSt ContextState, reqSt RequestState, width int) []FoldRow {
 	if slowCount > 0 {
 		exVal += fmt.Sprintf(" · %s%d slow%s", logRetryOpen, slowCount, logColourClose)
 	}
-	addRow("jump/requests", "exchanges", exVal, "enter opens Requests")
+	addRow("jump/requests", "exchanges", exVal, "client observed · wirelog current-process ring")
 
 	if len(recs) > 0 {
 		avgDur := totalDur / time.Duration(len(recs))
 		addRow("jump/requests", "avg latency", formatDuration(avgDur), "")
 		bytesStr := fmt.Sprintf("%s sent · %s received", HumanBytes64(totalSent), HumanBytes64(totalRecv))
-		addRow("jump/requests", "wire traffic", bytesStr, "summed over every exchange")
+		addRow("jump/requests", "wire traffic", bytesStr, "client observed · retained ring only")
 	}
 
 	// 4. Compactions
@@ -211,12 +203,12 @@ func SummaryRows(ctxSt ContextState, reqSt RequestState, width int) []FoldRow {
 		if lastErr.Err != "" {
 			errDetail = fmt.Sprintf("%sERR: %s%s", logErrorOpen, lastErr.Err, logColourClose)
 		}
-		addRow("jump/requests", "last error", errDetail, "enter inspects request")
+		addRow("jump/requests", "last error", errDetail, fmt.Sprintf("client observed · exchange #%d · process ring", lastErr.Seq))
 	} else if len(recs) == 0 {
 		// Nothing has been sent, so nothing is known about the network.
-		addRow("jump/logs", "status", "no exchanges yet — nothing to judge", "enter opens Logs")
+		addRow("jump/logs", "status", "no retained exchanges — nothing to judge", "enter opens Logs")
 	} else {
-		addRow("jump/logs", "status", logSuccessOpen+"no failed exchange in this session"+logColourClose, "enter opens Logs")
+		addRow("jump/logs", "status", logSuccessOpen+"no failed exchange in the retained process ring"+logColourClose, "enter opens Logs")
 	}
 
 	return rows

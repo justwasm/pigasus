@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import os
 import pathlib
+import re
 import sys
 import tempfile
 
@@ -70,10 +71,24 @@ def compare_trees(label: str, golden_dir: pathlib.Path, test_dir: pathlib.Path, 
     return mismatches == 0
 
 
+def newest_extraction() -> pathlib.Path:
+    """Return the highest out/extracted-<version> directory.
+
+    Only the newest extraction is kept (older versions are pruned when a new
+    baseline lands), so the golden follows the tree instead of a hard-coded
+    version that a pin bump would strand.
+    """
+    candidates = sorted(
+        (p for p in (REPO / "out").glob("extracted-*") if p.is_dir()),
+        key=lambda p: [int(n) for n in re.findall(r"\d+", p.name)],
+    )
+    return candidates[-1] if candidates else REPO / "out" / "extracted"
+
+
 def verify_agy(tmp_root: pathlib.Path) -> bool:
-    golden = REPO / "out" / "extracted-1.5.19"
+    golden = newest_extraction()
     if not golden.is_dir():
-        print("Golden out/extracted-1.5.19 not found, skipping.")
+        print("Golden out/extracted-<version> not found, skipping.")
         return False
 
     from extract_agy import extract_agy, find_agy_binary, get_agy_version
@@ -87,9 +102,9 @@ def verify_agy(tmp_root: pathlib.Path) -> bool:
 
 
 def verify_ls(tmp_root: pathlib.Path) -> bool:
-    golden = REPO / "out" / "ide-language-server-2.34.0"
+    golden = REPO / "out" / "ide-language-server-2.36.0"
     if not golden.is_dir():
-        print("Golden out/ide-language-server-2.34.0 not found, skipping.")
+        print("Golden out/ide-language-server-2.36.0 not found, skipping.")
         return False
 
     from extract_ls import extract_language_server, find_app_bundle, get_app_version

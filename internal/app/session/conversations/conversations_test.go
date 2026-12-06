@@ -47,17 +47,32 @@ func writeDB(t *testing.T, root, id string, size int64, mod time.Time) {
 	}
 }
 
-// TestFormatBytes pins the unit and divisor against the reference's own
-// output on files whose byte counts are unambiguous.
+// TestFormatBytes pins the unit, the divisor and the per-tier precision
+// against the reference's own output on files whose byte counts are
+// unambiguous.
 //
-// 【一手】 2026-11-28, agy 1.5.19, against a copy of a real store:
+// 【一手】 2026-11-29, agy 1.5.20, against copies of a real store:
 //
-//	491,520 B -> "480.0 KB"   (exactly 480 KiB; a 1000 divisor would say 491.5 KB)
-//	5,447,680 B -> "5.2 MB"   (5.20 MiB; a 1000 divisor would say 5.4 MB)
+//	491,520 B   -> "480.0 KB"  (exactly 480 KiB; a 1000 divisor would say 491.5 KB)
+//	5,447,680 B -> "5.2 MB"    (5.20 MiB; a 1000 divisor would say 5.4 MB)
+//	5,259,264 B -> "5.0 MB"    (5.02 MiB, and still ONE decimal)
 //
-// This is the test that keeps the divisor from silently drifting to 1000,
-// which is the mistake that would make every number in both commands wrong
-// at once.
+// The last line is what makes this more than a divisor test. On the full
+// store the reference prints `total 1.01 GB`, i.e. TWO decimals at GB, while
+// the same binary prints one decimal at MB. 5.0 is as small a mantissa as
+// 1.01, so "use two decimals whenever the number is small" is ruled out: the
+// TIER decides the precision.
+//
+// The exact total is deliberately not pinned to a byte count measured by
+// summing the store. The reference hides conversations that are open in
+// another process (1,203 rows out of 1,209 `.db` files on the store this was
+// measured against), so its footprint is smaller than the naive file sum and
+// a test built on that sum would pin the wrong number. What is pinned is the
+// rendering rule; the GB rows below are inputs chosen to exercise it.
+//
+// This is the test that keeps the divisor from silently drifting to 1000 —
+// the mistake that would make every number in both commands wrong at once —
+// and the precision from being "tidied" back to a uniform %.1f.
 func TestFormatBytes(t *testing.T) {
 	cases := []struct {
 		in   int64
@@ -71,7 +86,10 @@ func TestFormatBytes(t *testing.T) {
 		{524288, "512.0 KB"}, // the measured 512 KiB conversation
 		{49152, "48.0 KB"},   // the measured 48 KiB conversation
 		{1048576, "1.0 MB"},
-		{1024 * 1024 * 1024, "1.0 GB"},
+		{5259264, "5.0 MB"},             // 5.02 MiB: MB stays at one decimal
+		{1024 * 1024 * 1024, "1.00 GB"}, // GB takes two
+		{1073741824 + 10*1024*1024, "1.01 GB"},
+		{1073741824 + 20*1024*1024, "1.02 GB"},
 	}
 	for _, c := range cases {
 		if got := FormatBytes(c.in); got != c.want {

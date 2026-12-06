@@ -6,35 +6,34 @@ package palette
 // The stored-empty mode draws nothing: it is the absence of a saved choice
 // rather than a word the user cycled to, so there is nothing to draw.
 //
-// The three real modes all draw.
+// The three real modes all draw, each in one of the scheme's slots:
 //
-// A prefix was removed once on the strength of a tuialign capture in which
-// agy's composer showed a bare ">". That capture could not settle the
-// question: the binary declines auto entirely when the terminal sandbox is
-// unavailable ("Auto mode is not available: it needs the OS terminal sandbox
-// and may not be rolled out to you yet") and falls back to default, whose row
-// is the one that was photographed. Two older captures agree that auto does
-// name itself: cycle-283 records the 1.4.x row as "auto · MiniMax M3", and
-// cycle-383 quotes the 1.4.7 seasonal prompt as
-// "? for shortcuts … auto · Gemini 3.8 Flash · high".
+//	auto          the warning foreground  (#CB4B16 solarized light, #F9AB00 dark)
+//	plan          the accent              (#268BD2 solarized light, #8AB4F8 dark)
+//	accept-edits  the agent foreground    (#859900 solarized light, #81C995 dark)
 //
-// A grep of the binary cannot arbitrate either way. The row is assembled from
-// a mode name and a separator at run time, so "auto · " never exists as a
-// literal — and neither does " · " (nor even "·"), which is why an absence in
-// `strings` proves nothing about what the binary draws.
+// 【一手】 auto's amber is the warning slot, not a hard-coded brand colour.
+// Two truecolour captures of the reference's status row under two schemes
+// agree on the slot and differ on the value: cycle-283 records
+// "\x1b[38;2;203;75;22mauto\x1b[38;2;101;123;131m · MiniMax M3" under solarized
+// light (#CB4B16), and the 1.5.12 measurement behind 8926c16e records #F9AB00,
+// the value the dark scheme gives that same slot. A literal cannot produce
+// both, which is why the value is a slot.
 //
-// The decisive reason to draw it is usability: a shift+tab stop that renders
+// 【一手】 The reference does not set bold on the word. Both captures close it
+// with a colour-only escape and then draw the separator and the model in the
+// dim foreground, so a bold open would have run on into both.
+//
+// auto draws at all for a reason the reference does not need: agy 1.5.18 was
+// measured drawing no prefix for it, and a shift+tab stop that renders
 // identically to a dropped row leaves the user unable to tell which mode they
-// landed on.
-// auto takes the dim foreground in bold rather than the accent or the agent
-// colour: it is the default mode, so it should read as the baseline the other
-// two are deviations from rather than compete with them for attention. The
-// bold keeps the word separable from the dim separator that follows it, which
-// plain dim would blend into.
+// landed on. That is a deliberate divergence, and the word takes the warning
+// slot rather than the dim foreground so the prefix reads as a mode instead of
+// blending into the separator behind it.
 func StatusModeColor(mode string) string {
 	switch mode {
 	case "auto":
-		return DimGrayBoldOpen
+		return WarningOpen
 	case "plan":
 		return BlueOpen
 	case "accept-edits":
@@ -58,22 +57,18 @@ func StatusModePrefix(mode string) string {
 // StatusModeClose ends the mode word and returns the row to its baseline — the
 // dim foreground with no intensity — or "" when the mode draws nothing.
 //
-// It is the pair of StatusModeColor, and it is not DimGrayOpen alone. auto's
-// word is opened with the dim foreground *and* bold, and DimGrayOpen sets a
-// colour without touching the intensity: closing with it left the bold on, so
-// the " · " and the model after it rendered bold in auto mode and in no other
-// mode. Switching mode therefore appeared to change the model's own weight,
-// and the row ended with the terminal still bold.
+// No mode currently opens an intensity, so today this is a colour restore. The
+// intensity reset (SGR 22 clears both bold and faint) is kept ahead of it
+// because the row must not depend on that staying true: a mode that later adds
+// bold would otherwise leave it set on the separator and on the model, and the
+// bug would show as the model changing weight with the mode rather than as a
+// missing close. TestStatusModeCloseRestoresTheBaseline is what turns that from
+// a comment into an enforced rule — it applies open + close across every scheme
+// and fails if any attribute the open set survives.
 //
-// The close switches off the intensity (SGR 22 clears both bold and faint)
-// before restoring the dim foreground. It deliberately does not emit a full
-// reset (SGR 0): a reset would also clear a background the caller had set
-// around the row, and the row is a view — it may only undo what it did.
-//
-// A mode that later adds a third attribute owes an entry here, which is what
-// TestStatusModeCloseRestoresTheBaseline checks: it applies open + close and
-// compares the resulting SGR state against the row's baseline, so a mode that
-// opens something this close does not undo fails rather than silently leaking.
+// It deliberately does not emit a full reset (SGR 0): a reset would also clear
+// a background the caller had set around the row, and the row is a view — it
+// may only undo what it did.
 func StatusModeClose(mode string) string {
 	if StatusModeColor(mode) == "" {
 		return ""

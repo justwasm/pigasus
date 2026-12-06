@@ -7,25 +7,24 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/justwasm/pigasus/internal/infra/referencedrift"
 )
 
 // baselineBinary returns the reference binary the tracked baseline was
 // extracted from, so the script compares the baseline against ITSELF.
 //
-// Without this the analyzer picks `~/.openagy/bin/agy` — a symlink that on a
-// long-lived machine still points at an older release — and the run reports
-// that release's drift against the newer baseline. That is a real drift
-// report, but it is not what these two tests assert: they assert that the
-// tracked baseline is internally clean.
+// It delegates to referencedrift.FindBinary rather than naming
+// ~/.local/bin/agy: on this machine that path stayed at 1.5.22 while the only
+// 1.5.23 binary was ~/.openagy/bin/agy-1.5.17 (the auto-updater rewrites a
+// pinned file in place, so the filename lies). Pinning the vendor path made
+// this test compare a 1.5.23 baseline against 1.5.22 and demand [CLEAN] from a
+// genuinely dirty run.
 func baselineBinary(t *testing.T) string {
 	t.Helper()
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Skipf("no home directory: %v", err)
-	}
-	p := filepath.Join(home, ".local", "bin", "agy")
-	if _, err := os.Stat(p); err != nil {
-		t.Skipf("no installed reference binary at %s: %v", p, err)
+	p := referencedrift.FindBinary()
+	if p == "" {
+		t.Skip("no installed reference binary")
 	}
 	return p
 }

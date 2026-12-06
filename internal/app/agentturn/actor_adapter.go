@@ -273,11 +273,36 @@ func (s *backendStreamAdapter) Close() error {
 }
 
 // GatedTool gates an actor.Tool through the toolrunner middleware pipeline.
+// GatedTool is the permission gate around one tool.
+//
+// The gate is consulted twice, and the two answers live in different types:
+//
+//   - RequiresApproval is the actor's own gate. A true there makes the actor
+//     park the turn and emit EventApprovalRequired, which is what turns an
+//     "ask" into a prompt somebody can answer.
+//   - Execute runs the toolrunner pipeline, which decides for itself. That
+//     decision has nobody to ask — the pipeline is synchronous — so an Ask
+//     there means *denied* (permissions.DeniedToolResult).
+//
+// So the two must agree, and only the first can see the second's reasoning.
+// approveOnce exists to carry exactly that: the user approved this call by
+// name, and the pipeline must not re-ask a question that was already answered.
+//
+// Measured 2026-12-02: without it, a permission card answered "allow" still
+// produced "Permission prompt … was denied". The actor asked, the user said
+// yes, the actor released the call — and the pipeline inside Execute decided
+// Ask again, found no prompt, and refused. The turn looked like a denial the
+// user never made.
 type GatedTool struct {
 	inner    actor.Tool
 	policy   *permissions.Policy
 	denials  *[]string
 	pipeline *toolrunner.Pipeline
+
+	mu sync.Mutex
+	// approveOnce names the calls the user has approved and whose pipeline
+	// decision must therefore be treated as Allow.
+	approveOnce map[string]bool
 }
 
 // NewGatedTool wraps an actor.Tool with permissions.Policy enforcement.
@@ -292,11 +317,39 @@ func NewGatedTool(inner actor.Tool, policy *permissions.Policy, denials *[]strin
 		toolrunner.PermissionGateMiddleware(policy, nil, onDenial),
 	)
 	return &GatedTool{
-		inner:    inner,
-		policy:   policy,
-		denials:  denials,
-		pipeline: pipeline,
+		inner:       inner,
+		policy:      policy,
+		denials:     denials,
+		pipeline:    pipeline,
+		approveOnce: map[string]bool{},
 	}
+}
+
+// AllowOnce records that the user approved one call, so the pipeline does not
+// ask again. It is consumed by the next Execute for that input.
+//
+// The key is the call's own input: the actor's approval names a tool call id,
+// and the pipeline only ever sees the arguments. Two identical commands in one
+// turn are two calls the actor asked about separately, and the first approval
+// is consumed by the first.
+func (g *GatedTool) AllowOnce(input string) {
+	if g == nil || g.policy == nil {
+		return
+	}
+	g.mu.Lock()
+	g.approveOnce[input] = true
+	g.mu.Unlock()
+}
+
+// takeApproval consumes a recorded approval for input.
+func (g *GatedTool) takeApproval(input string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.approveOnce[input] {
+		return false
+	}
+	delete(g.approveOnce, input)
+	return true
 }
 
 func (g *GatedTool) Name() string                     { return g.inner.Name() }
@@ -317,6 +370,15 @@ func (g *GatedTool) RequiresApproval(input string) bool {
 }
 
 func (g *GatedTool) Execute(ctx context.Context, input string) (actor.ToolResult, error) {
+	// The user approved this call at the actor's gate, so the pipeline's own
+	// Ask is the same question already answered. Saying so is what keeps the
+	// two decisions from disagreeing.
+	if g.takeApproval(input) {
+		approved := *g.policy
+		approved.SkipPermissions = true
+		approvedTool := NewGatedTool(g.inner, &approved, g.denials)
+		return approvedTool.Execute(ctx, input)
+	}
 	call := backend.ToolCall{Name: g.inner.Name(), Arguments: json.RawMessage(input)}
 	var result actor.ToolResult
 	handler := g.pipeline.Wrap(func(ctx context.Context, c backend.ToolCall) (string, error) {
@@ -336,6 +398,24 @@ func (g *GatedTool) Execute(ctx context.Context, input string) (actor.ToolResult
 	}
 	result.Output = out
 	return result, nil
+}
+
+// GateTools wraps every tool in p, so a host that runs turns through the raw
+// actor gets the same permission enforcement a local turn does.
+//
+// The local path wraps its tools at the Env boundary (`actorTools` →
+// `NewGatedTool`). A caller that spawns its own actor — `remote-control serve`'s
+// session does — has no Env, so it needs this: without a policy the gate falls
+// back to the raw tool's own answer, and a shell tool never asks.
+func GateTools(tools []actor.Tool, p *permissions.Policy) []actor.Tool {
+	if p == nil || len(tools) == 0 {
+		return tools
+	}
+	out := make([]actor.Tool, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, NewGatedTool(t, p, nil))
+	}
+	return out
 }
 
 // buildActorTools creates actor.Tool implementations bridging backend.ToolDecl and ToolRunner.
@@ -402,6 +482,10 @@ type EventSink interface {
 type FrameSink struct {
 	emit        func(agentlink.Frame) bool
 	permHandler PermissionHandler
+	// tools is the turn's tool set, so an approval can reach the gate that
+	// will run the call (`GatedTool.AllowOnce`). Nil means the sink cannot
+	// tell it, and the pipeline re-asks — which then denies.
+	tools []actor.Tool
 
 	mu        sync.Mutex
 	fullReply strings.Builder
@@ -417,6 +501,15 @@ func NewFrameSink(emit func(agentlink.Frame) bool, permHandler PermissionHandler
 		emit:        emit,
 		permHandler: permHandler,
 	}
+}
+
+// SetTools gives the sink the turn's tool set, so an approval reaches the gate
+// that will run the call. Called once, before the turn starts.
+func (s *FrameSink) SetTools(tools []actor.Tool) {
+	if s == nil {
+		return
+	}
+	s.tools = tools
 }
 
 func (s *FrameSink) safeEmit(f agentlink.Frame) bool {
@@ -475,6 +568,13 @@ func (s *FrameSink) OnToolFinished(call actor.ToolCall, res actor.ToolResult) {
 			Args:   call.Input,
 			Result: result,
 			Err:    res.Error != "",
+			// The bracket and the batch travel with the end frame: they are
+			// the only trace that this call overlapped its siblings, and the
+			// trajectory store writes them so a stored turn can be measured.
+			StartedAt:  res.StartedAt,
+			FinishedAt: res.FinishedAt,
+			BatchSize:  res.BatchSize,
+			BatchIndex: res.BatchIndex,
 		},
 	})
 	s.mu.Lock()
@@ -488,22 +588,57 @@ func (s *FrameSink) OnToolFinished(call actor.ToolCall, res actor.ToolResult) {
 }
 
 func (s *FrameSink) OnApprovalRequired(ctx context.Context, act *actor.Actor, call actor.ToolCall) {
-	if s.permHandler != nil {
-		go func() {
-			dec, err := s.permHandler(ctx, PermissionRequest{
-				ToolCallID: call.ID,
-				Title:      call.Name,
-				RawInput:   call.Input,
-			})
-			if err == nil && dec.Approved {
-				_ = act.Approve(call.ID, true, dec.Feedback)
-				return
-			}
-			_ = act.Approve(call.ID, false, dec.Feedback)
-		}()
+	// The approval is the actor's question; the pipeline inside the tool asks
+	// it again. Record the answer against the tool that will run, so the two
+	// agree. This covers the TUI's own handler — the remote host's session
+	// does the same from its own approval closure.
+	noteApproval := func() {
+		if g := s.gatedTool(call.Name); g != nil {
+			g.AllowOnce(call.Input)
+		}
+	}
+	if s.permHandler == nil {
+		_ = act.Approve(call.ID, false, "execution denied: no interactive permission handler")
 		return
 	}
-	_ = act.Approve(call.ID, false, "execution denied: no interactive permission handler")
+	go func() {
+		dec, err := s.permHandler(ctx, PermissionRequest{
+			ToolCallID: call.ID,
+			Title:      call.Name,
+			RawInput:   call.Input,
+		})
+		if err == nil && dec.Approved {
+			noteApproval()
+			_ = act.Approve(call.ID, true, dec.Feedback)
+			return
+		}
+		_ = act.Approve(call.ID, false, dec.Feedback)
+	}()
+}
+
+// OnApprovalGranted tells the sink that act released call with an approval, so
+// the tool's own pipeline must not ask about it again.
+//
+// The remote host answers approvals from its session loop rather than through
+// FrameSink.OnApprovalRequired; both end at Act.Approve, and both have to tell
+// the tool.
+func (s *FrameSink) OnApprovalGranted(call actor.ToolCall) {
+	if g := s.gatedTool(call.Name); g != nil {
+		g.AllowOnce(call.Input)
+	}
+}
+
+// gatedTool finds the gate that will run a tool by name.
+func (s *FrameSink) gatedTool(name string) *GatedTool {
+	if s == nil || s.tools == nil {
+		return nil
+	}
+	for _, t := range s.tools {
+		if g, ok := t.(*GatedTool); ok && g.Name() == name {
+			return g
+		}
+	}
+	return nil
 }
 
 func (s *FrameSink) OnError(err error) {
@@ -849,6 +984,7 @@ func RunActorTurnOnActorWithPermHandler(
 	}
 
 	sink := NewFrameSink(emit, permHandler)
+	sink.SetTools(actorTools)
 	provider.onFailover = func(ev failover.Event) {
 		nextModel := strings.TrimSpace(ev.LogicalModel)
 		if nextModel == "" {

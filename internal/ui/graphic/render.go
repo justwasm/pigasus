@@ -44,7 +44,7 @@ func RenderPNG(pngBytes []byte, opts ImageOptions, caps Capabilities) (string, e
 
 	switch caps.Protocol {
 	case ProtocolKitty:
-		return EncodeKittyPNG(pngBytes, opts), nil
+		return wrapKittyForTerminal(EncodeKittyPNG(pngBytes, opts), caps), nil
 	case ProtocolITerm2:
 		return EncodeITerm2(pngBytes, opts), nil
 	default:
@@ -199,10 +199,10 @@ func RenderQueenBee(cols int, caps Capabilities) string {
 	if caps.Protocol == ProtocolKitty {
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, bee); err == nil {
-			return EncodeKittyPNG(buf.Bytes(), ImageOptions{
+			return wrapKittyForTerminal(EncodeKittyPNG(buf.Bytes(), ImageOptions{
 				Cols:  cols,
 				Quiet: true,
-			})
+			}), caps)
 		}
 	}
 	return RenderHalfBlock(bee, cols, 0)

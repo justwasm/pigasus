@@ -1,4 +1,4 @@
-.PHONY: build test quick arch align wirealign race canary parity-fuzz hygiene scenarios verify help \
+.PHONY: build test quick arch align wirealign race canary parity-fuzz hygiene scenarios verify tla help \
         fetch-upstream fetch-changelog extract-agy extract-ls extract-localharness extract-all check-reproducibility \
         drift-check sync-official-docs sync-docs official-docs
 
@@ -33,6 +33,9 @@ align:
 
 wirealign:
 	./scripts/wire-align.sh test
+
+tla:
+	./tla/check.sh
 
 race:
 	./scripts/verify.sh race
@@ -92,6 +95,7 @@ help:
 	@echo "  make arch                 - Run architecture layering compliance guard"
 	@echo "  make align                - Run tuialign scenarios (skips the live half without agy/tmux)"
 	@echo "  make wirealign            - Run wirealign protocol test suite"
+	@echo "  make tla                  - Model-check the TLA+ specs (tla/README.md)"
 	@echo "  make race                 - Run Go race detector on goroutine-owning packages"
 	@echo "  make hygiene              - Run repo-wide go vet, oversized file check, and AST hygiene analyzer"
 	@echo "  make scenarios            - Run isolated module and Storybook interaction scenarios"

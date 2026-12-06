@@ -445,7 +445,13 @@ func (c *GeminiClient) readBody(ctx context.Context, resp *http.Response, out ch
 			if code == 0 {
 				code = 500
 			}
-			return true, &apierror.HTTPError{StatusCode: code, Body: []byte(sErr.Error()), URL: c.endpointURL()}
+			// Keep the frame itself as the body: apierror.Message() and
+			// the appeal-link scan read `error.message` and the
+			// google.rpc.ErrorInfo details, which sErr.Error() flattens
+			// away into a prefixed sentence (agy 1.5.25: a GEMINI_API_KEY
+			// 403 must show the server's sentence and the appeal link,
+			// not the payload it arrived in).
+			return true, &apierror.HTTPError{StatusCode: code, Body: []byte(payload), URL: c.endpointURL()}
 		}
 		var chunk geminiResponse
 		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {

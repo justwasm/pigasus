@@ -9,12 +9,110 @@
 //   - base: the global settings, including the "checkpoint-variant" the
 //     CLI inherits.
 //
-// The current baseline is agy 1.5.19's document, committed verbatim at
-// testdata/model_profiles_1.5.19.json (98 668 bytes, 13 families, 56
-// aliases). profiles_test.go re-derives every number below from it, so a
-// table edit that drifts from the binary fails there, and a binary that
-// drifts from the document fails the same way. The 1.5.3, 1.5.4, 1.4.8 and
-// 1.4.7 documents stay on disk as earlier evidence.
+// The current baseline is agy 1.5.25's document, committed verbatim at
+// testdata/model_profiles_1.5.25.json (96 942 bytes, 10 families with a
+// checkpointer payload, 50 aliases). profiles_test.go re-derives every number
+// below from it, so a table edit that drifts from the binary fails there, and
+// a binary that drifts from the document fails the same way. The 1.5.24,
+// 1.5.23, 1.5.22, 1.5.21, 1.5.20, 1.5.19, 1.5.3, 1.5.4, 1.4.8 and 1.4.7
+// documents stay on disk as earlier evidence.
+//
+// # What 1.5.25 changed
+//
+// 【一手】 The catalogue moved back. 1.5.24 had split MODEL_PLACEHOLDER_M427,
+// M668 and M737 into families of their own; 1.5.25 removes all three, so the
+// family count goes 14 → 11 and the aliases that pointed at them fold onto
+// the families that carried the same payload all along:
+//
+//   - M427, M437, M438, M670 and M736 → M420
+//   - M668 and M681 → M667
+//   - M737 → M465
+//
+// Every id therefore resolves to the payload it resolved to before 1.5.24's
+// split, and no checkpoint number moves: the 512 000 limit, the 32 768
+// output reserve and the 50 000 threshold are unchanged. The alias count is
+// unchanged too (50 → 50); what changed is only which family an id names.
+//
+// The flag layer gained eleven entries and moved one value: five
+// conversation-forking switches (`enable-conversation-forking`, `-fork-at-
+// historical-step`, `-fork-in-new-worktree`, `-fork-provenance`,
+// `-fork-with-subagents`), four remote-conversation switches (live browser,
+// sidecars, terminal, skill upload), `enable-send-message-top-level-wake`, and
+// `remote-agents-brand-label` "Cloud" → "Remote". Nothing was removed.
+//
+// # What 1.5.24 changed
+//
+// 【一手】 The catalogue moved, and unlike every previous release since 1.5.21
+// it moved by *re-folding* rather than by purely adding:
+//
+//   - MODEL_PLACEHOLDER_M427 arrived as a family of its own, carrying the
+//     512 000-token SAME_MODEL payload M420 already had. Four aliases that
+//     used to fold onto M420 — M427, M437, M438, M670 — plus M736 now fold
+//     onto M427 instead. M736's own family entry is gone (it survives only
+//     as an alias), so the family count changes by +2 −1.
+//   - MODEL_PLACEHOLDER_M668 arrived with the same payload; M668 and M681
+//     moved off M667 onto it. M668 additionally carries a
+//     `plan-execute-config` pointing at M669.
+//   - every checkpoint number is unchanged: both new families ship
+//     `max_token_limit` 512 000, `max_output_tokens` 32 768, threshold 50 000.
+//     So every *window* the clone derives is unchanged; what moved is which
+//     family a handful of ids resolve to, and the per-family flags: on M429,
+//     M432 and M667 `allow-experimental-monitors` went true → false and
+//     `disable-command-assessor` arrived; the two new families carry the same
+//     pair (`true` on M668), and M736's family entry is gone entirely.
+//
+// The flag layer moved too: seven base flags arrived for the desktop/Hub CUA
+// surface, two `freeze-customization-prompt-*` TTLs, and
+// `remote-agents-brand-label` ("Cloud").
+//
+// # What 1.5.23 changed
+//
+// 【一手】 The catalogue moved for the first time since 1.5.21: two families
+// arrived, MODEL_PLACEHOLDER_M736 and MODEL_PLACEHOLDER_M737, each with its own
+// 512 000-token SAME_MODEL payload, and each an identity alias (M736 → M736,
+// M737 → M737). Families 11 → 13, aliases 48 → 50. Nothing was retired and no
+// existing alias re-folded, so every checkpoint number the clone already
+// derived is unchanged; only M736/M737 are new. The flag layer moved too:
+// three `hats-survey-*` settings arrived (cooldown days, min delay minutes,
+// sample percent), `agy-plugin-shelves` gained the 605-entry plugin shelf
+// catalogue, and subclients.CLI gained `enable-remote-conversation-terminal`.
+// ProfilesDeltaFromThe1522 pins the two new families; the flag deltas are
+// pinned alongside.
+//
+// # What 1.5.22 changed
+//
+// 【一手】 The catalogue did NOT move: `model_profiles`, `models`, `os` and
+// `enterprise` are byte-identical to 1.5.21's. Only the flag layer moved:
+// base.enable-command-assessor was removed, base.enable-file-viewer-keyboard-navigation
+// and base.enable-remote-agent-model-fallback arrived, and
+// subclients.CLI.cli-seasonal-theme-periods rolled from the halloween window
+// to the winter one (winter=2026-12-05..2027-01-01). ProfilesDeltaFromThe1521
+// pins the unchanged catalogue; ProfilesFlagDeltaFromThe1521 pins the flags.
+//
+// # What 1.5.21 changed
+//
+// 【一手】 The catalogue moved. M318 retired and M322 arrived with its
+// payload (the 3.8 Flash tiers fold onto it; M319/M320 lost their aliases);
+// M417 retired and M420 arrived (M418/M419/M421 retired, and
+// M427/M437/M438/M670 re-fold onto M420); M26 and
+// MODEL_OPENAI_GPT_OSS_120B_MEDIUM retired outright; M538/M539 arrived
+// folding onto M400. Aliases 56 → 48, payload families 13 → 10. Two base
+// flags arrived: enable-holiday-frost and enable-settings-search.
+//
+// # What 1.5.20 changed
+//
+// 【一手】 The catalogue itself did not move: `model_profiles`, `models`,
+// `os` and `enterprise` are byte-identical to 1.5.19's. Two FLAG entries
+// changed, and both are named by 1.5.20's own release notes:
+//
+//   - base: `enable-work-efficiently-reminder` became
+//     `disable-prompt_section-work_efficiently`, i.e. the work-efficiency
+//     prompt section is now opt-OUT rather than opt-in;
+//   - subclients.CLI: `cli-enable-transcript-mode` appeared, which is the
+//     gate the 1.5.19 transcript mode was missing from the served config.
+//
+// So every checkpoint number in this file is unchanged from 1.5.19; only
+// the flag layer moved.
 //
 // # What 1.5.19 changed
 //
@@ -191,29 +289,6 @@ var profiles = map[string]Profile{
 		UseModelReportedTokenCount: true,
 		SessionSummaryPrompt:       false,
 	},
-	"MODEL_OPENAI_GPT_OSS_120B_MEDIUM": {
-		Strategy:                   StrategyUnspecified,
-		MaxTokenLimit:              80000,
-		MaxOutputTokens:            8192,
-		TokenThreshold:             50000,
-		MovingWindowSize:           1,
-		MaxOverheadRatio:           0.15,
-		Enabled:                    true,
-		CheckpointModel:            "MODEL_PLACEHOLDER_M50",
-		UseLastPlannerModel:        false,
-		IsSync:                     false,
-		MaxUserRequests:            10,
-		IncludeLastUserMessage:     false,
-		IncludeConversationLog:     true,
-		IncludeRunningTaskSnaps:    true,
-		IncludeSubagentSnapshots:   true,
-		IncludeArtifactSnapshots:   true,
-		RetryMaxRetries:            0,
-		RetryInitialSleepMS:        1000,
-		RetryMultiplier:            2,
-		UseModelReportedTokenCount: true,
-		SessionSummaryPrompt:       false,
-	},
 	"MODEL_PLACEHOLDER_M18": {
 		Strategy:                   StrategySinglePrompt,
 		MaxTokenLimit:              128000,
@@ -237,30 +312,7 @@ var profiles = map[string]Profile{
 		UseModelReportedTokenCount: true,
 		SessionSummaryPrompt:       false,
 	},
-	"MODEL_PLACEHOLDER_M26": {
-		Strategy:                   StrategyUnspecified,
-		MaxTokenLimit:              160000,
-		MaxOutputTokens:            16384,
-		TokenThreshold:             50000,
-		MovingWindowSize:           1,
-		MaxOverheadRatio:           0.15,
-		Enabled:                    true,
-		CheckpointModel:            "MODEL_PLACEHOLDER_M50",
-		UseLastPlannerModel:        false,
-		IsSync:                     false,
-		MaxUserRequests:            10,
-		IncludeLastUserMessage:     false,
-		IncludeConversationLog:     true,
-		IncludeRunningTaskSnaps:    true,
-		IncludeSubagentSnapshots:   true,
-		IncludeArtifactSnapshots:   true,
-		RetryMaxRetries:            0,
-		RetryInitialSleepMS:        1000,
-		RetryMultiplier:            2,
-		UseModelReportedTokenCount: true,
-		SessionSummaryPrompt:       false,
-	},
-	"MODEL_PLACEHOLDER_M318": {
+	"MODEL_PLACEHOLDER_M322": {
 		Strategy:                   StrategySameModel,
 		MaxTokenLimit:              256000,
 		MaxOutputTokens:            32768,
@@ -306,7 +358,7 @@ var profiles = map[string]Profile{
 		UseModelReportedTokenCount: true,
 		SessionSummaryPrompt:       false,
 	},
-	"MODEL_PLACEHOLDER_M417": {
+	"MODEL_PLACEHOLDER_M420": {
 		Strategy:                   StrategySameModel,
 		MaxTokenLimit:              512000,
 		MaxOutputTokens:            32768,
@@ -444,6 +496,12 @@ var profiles = map[string]Profile{
 		UseModelReportedTokenCount: true,
 		SessionSummaryPrompt:       true,
 	},
+	// 1.5.24 split M427, M668 and M737 into families of their own. 1.5.25
+	// folded them back: those three entries are gone, and the aliases that
+	// pointed at them point at M420, M667 and M465 again. The payload each
+	// id resolves to is unchanged — all three originals carry the same
+	// 512 000-token SAME_MODEL checkpoint with the 32 768 output reserve —
+	// so no window moves.
 }
 
 // profileVariants is the document's per-profile variant payloads.
@@ -478,35 +536,25 @@ var profileAliases = map[string]string{
 	"MODEL_GOOGLE_GEMINI_2_5_FLASH":          "MODEL_GOOGLE_GEMINI_2_5_FLASH",
 	"MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE":     "MODEL_GOOGLE_GEMINI_2_5_FLASH",
 	"MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING": "MODEL_GOOGLE_GEMINI_2_5_FLASH",
-	"MODEL_OPENAI_GPT_OSS_120B_MEDIUM":       "MODEL_OPENAI_GPT_OSS_120B_MEDIUM",
 	"MODEL_PLACEHOLDER_M18":                  "MODEL_PLACEHOLDER_M18",
 	"MODEL_PLACEHOLDER_M198":                 "MODEL_GOOGLE_GEMINI_2_5_FLASH",
-	"MODEL_PLACEHOLDER_M26":                  "MODEL_PLACEHOLDER_M26",
-	"MODEL_PLACEHOLDER_M318":                 "MODEL_PLACEHOLDER_M318",
-	"MODEL_PLACEHOLDER_M319":                 "MODEL_PLACEHOLDER_M318",
-	"MODEL_PLACEHOLDER_M320":                 "MODEL_PLACEHOLDER_M318",
-	"MODEL_PLACEHOLDER_M322":                 "MODEL_PLACEHOLDER_M318",
-	"MODEL_PLACEHOLDER_M35":                  "MODEL_PLACEHOLDER_M26",
+	"MODEL_PLACEHOLDER_M322":                 "MODEL_PLACEHOLDER_M322",
 	"MODEL_PLACEHOLDER_M400":                 "MODEL_PLACEHOLDER_M400",
 	"MODEL_PLACEHOLDER_M401":                 "MODEL_PLACEHOLDER_M400",
 	"MODEL_PLACEHOLDER_M402":                 "MODEL_PLACEHOLDER_M400",
 	"MODEL_PLACEHOLDER_M403":                 "MODEL_PLACEHOLDER_M400",
 	"MODEL_PLACEHOLDER_M404":                 "MODEL_PLACEHOLDER_M400",
 	"MODEL_PLACEHOLDER_M405":                 "MODEL_PLACEHOLDER_M400",
-	"MODEL_PLACEHOLDER_M417":                 "MODEL_PLACEHOLDER_M417",
-	"MODEL_PLACEHOLDER_M418":                 "MODEL_PLACEHOLDER_M417",
-	"MODEL_PLACEHOLDER_M419":                 "MODEL_PLACEHOLDER_M417",
-	"MODEL_PLACEHOLDER_M420":                 "MODEL_PLACEHOLDER_M417",
-	"MODEL_PLACEHOLDER_M421":                 "MODEL_PLACEHOLDER_M417",
-	"MODEL_PLACEHOLDER_M427":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M420":                 "MODEL_PLACEHOLDER_M420",
+	"MODEL_PLACEHOLDER_M427":                 "MODEL_PLACEHOLDER_M420",
 	"MODEL_PLACEHOLDER_M429":                 "MODEL_PLACEHOLDER_M429",
 	"MODEL_PLACEHOLDER_M430":                 "MODEL_PLACEHOLDER_M429",
 	"MODEL_PLACEHOLDER_M431":                 "MODEL_PLACEHOLDER_M429",
 	"MODEL_PLACEHOLDER_M432":                 "MODEL_PLACEHOLDER_M432",
 	"MODEL_PLACEHOLDER_M433":                 "MODEL_PLACEHOLDER_M432",
 	"MODEL_PLACEHOLDER_M434":                 "MODEL_PLACEHOLDER_M432",
-	"MODEL_PLACEHOLDER_M437":                 "MODEL_PLACEHOLDER_M417",
-	"MODEL_PLACEHOLDER_M438":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M437":                 "MODEL_PLACEHOLDER_M420",
+	"MODEL_PLACEHOLDER_M438":                 "MODEL_PLACEHOLDER_M420",
 	"MODEL_PLACEHOLDER_M465":                 "MODEL_PLACEHOLDER_M465",
 	"MODEL_PLACEHOLDER_M466":                 "MODEL_PLACEHOLDER_M465",
 	"MODEL_PLACEHOLDER_M467":                 "MODEL_PLACEHOLDER_M465",
@@ -525,12 +573,16 @@ var profileAliases = map[string]string{
 	"MODEL_PLACEHOLDER_M535":                 "MODEL_PLACEHOLDER_M465",
 	"MODEL_PLACEHOLDER_M536":                 "MODEL_PLACEHOLDER_M465",
 	"MODEL_PLACEHOLDER_M537":                 "MODEL_PLACEHOLDER_M537",
+	"MODEL_PLACEHOLDER_M538":                 "MODEL_PLACEHOLDER_M400",
+	"MODEL_PLACEHOLDER_M539":                 "MODEL_PLACEHOLDER_M400",
 	"MODEL_PLACEHOLDER_M578":                 "MODEL_PLACEHOLDER_M578",
 	"MODEL_PLACEHOLDER_M667":                 "MODEL_PLACEHOLDER_M667",
 	"MODEL_PLACEHOLDER_M668":                 "MODEL_PLACEHOLDER_M667",
 	"MODEL_PLACEHOLDER_M669":                 "MODEL_PLACEHOLDER_M432",
-	"MODEL_PLACEHOLDER_M670":                 "MODEL_PLACEHOLDER_M417",
+	"MODEL_PLACEHOLDER_M670":                 "MODEL_PLACEHOLDER_M420",
 	"MODEL_PLACEHOLDER_M681":                 "MODEL_PLACEHOLDER_M667",
+	"MODEL_PLACEHOLDER_M736":                 "MODEL_PLACEHOLDER_M420",
+	"MODEL_PLACEHOLDER_M737":                 "MODEL_PLACEHOLDER_M465",
 }
 
 // ProfileFor returns the cascade profile of a catalogue model id.

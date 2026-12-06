@@ -147,7 +147,7 @@ func (m *StandardBudgetManager) materializeHistory(
 	}
 
 	for ti, turn := range t.turns[:limit] {
-		keepTurnInput := boundary < 0 || ti > cpTurn || (ti == cpTurn && cpKeepInput)
+		keepTurnInput := keepCheckpointTurnInput(turn, ti, boundary, cpTurn, cpKeepInput)
 		shouldPruneTools := toolPruningTurns > 0 && (currentTurnIndex-ti) > toolPruningTurns
 		if turn.ColdStored && len(turn.Steps) == 0 && (boundary < 0 || turn.StartStep > boundary) && t.coldDir != "" {
 			turn = t.hydrateColdTurn(ti, turn)

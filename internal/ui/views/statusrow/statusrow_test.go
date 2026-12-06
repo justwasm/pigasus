@@ -464,13 +464,15 @@ func TestRightSegment_Mode(t *testing.T) {
 	}
 }
 
-// TestRightSegment_AutoHasPrefix — auto names itself on the status row.
+// TestRightSegment_AutoHasPrefix — auto names itself on the status row, in the
+// scheme's warning slot.
 //
-// This diverges from agy 1.5.18, which paints nothing for auto. A cycle stop
-// that renders identically to a dropped row is unusable: plan -> auto ->
-// accept-edits has no way to tell the middle stop landed. auto takes the dim
-// foreground so it reads as the baseline rather than competing with plan's
-// accent and accept-edits' green.
+// Drawing it at all diverges from agy 1.5.18, which paints nothing for auto: a
+// cycle stop that renders identically to a dropped row is unusable, because
+// plan -> auto -> accept-edits has no way to tell the middle stop landed. The
+// colour is not a divergence — two truecolour captures of the reference under
+// two schemes put auto on the warning slot (#CB4B16 solarized light, #F9AB00
+// dark), which is what WarningOpen resolves to.
 func TestRightSegment_AutoHasPrefix(t *testing.T) {
 	s := base()
 	s.Mode = "auto"
@@ -481,8 +483,8 @@ func TestRightSegment_AutoHasPrefix(t *testing.T) {
 	if plain(right.styled) != "auto · Gemini 3.8 Flash" {
 		t.Errorf("right = %q, want the mode in front of the model", plain(right.styled))
 	}
-	if !strings.HasPrefix(right.styled, palette.DimGrayBoldOpen) {
-		t.Errorf("right = %q, want auto painted with the dim foreground", right.styled)
+	if !strings.HasPrefix(right.styled, palette.WarningOpen) {
+		t.Errorf("right = %q, want auto painted with the warning slot", right.styled)
 	}
 }
 

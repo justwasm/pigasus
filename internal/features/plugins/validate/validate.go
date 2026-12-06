@@ -130,6 +130,7 @@ func Check(source Source) Result {
 		scanValidateRules(source.Files, &result.Report)
 		scanValidateHooks(source.Files, &result.Report)
 		scanValidateMCPServers(source.Files, &result.Report)
+		scanValidateMCPToolPrefixes(source.Files, &result.Report)
 		checkRootMisplacedFiles(source.Files, &result.Report)
 	}
 	finaliseReport(&result.Report)

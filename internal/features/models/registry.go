@@ -96,6 +96,9 @@ type Model struct {
 	// CompactThreshold is the model's soft auto-compaction trigger in tokens.
 	// 0 means use the default threshold.
 	CompactThreshold int `json:"compact_threshold,omitempty"`
+	// CompactAssistantMessageThreshold synchronously compacts at this many active
+	// assistant history messages (including tool-only messages). 0 disables it.
+	CompactAssistantMessageThreshold int `json:"compact_assistant_message_threshold,omitempty"`
 	// ReasoningEffort is the OpenAI o-series hint: "low"/"medium"/"high"/
 	// "default". Empty means "don't send the hint".
 	//

@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/justwasm/pigasus/internal/core/netproxy"
 	"io"
 	"net/http"
 	"strings"
@@ -111,7 +112,7 @@ func NewAICodeClient(endpoint string) *AICodeClient {
 	}
 	return &AICodeClient{
 		endpoint:   endpoint,
-		httpClient: &http.Client{Timeout: 30 * time.Second},
+		httpClient: netproxy.Client(30 * time.Second),
 	}
 }
 

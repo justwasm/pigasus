@@ -109,3 +109,8 @@ func (diskStore) Root() string { return storeRoot() }
 func (diskStore) SubagentParents() (map[string]string, error) {
 	return readSubagentParents(filepath.Join(storeRoot(), "subagents"))
 }
+
+// StoreRoot is the reference's config directory, exported for the compact
+// command's backup paths, which live beside conversations/ rather than under
+// the Store interface.
+func StoreRoot() string { return storeRoot() }

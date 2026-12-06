@@ -15,7 +15,10 @@
 // implementing the client side imports it directly.
 package agentlink
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Kind names one frame on the wire.
 type Kind string
@@ -213,6 +216,21 @@ type Tool struct {
 	Result string `json:"result,omitempty"`
 	// Err marks a failed call. It is set on an end frame.
 	Err bool `json:"err,omitempty"`
+
+	// StartedAt and FinishedAt bracket the call's own execution.
+	//
+	// The executor overlaps a step's tool calls, so N rows is the same shape
+	// whether they ran together or one after another. The bracket is what lets
+	// a client draw a timeline, and what lets the trajectory store answer
+	// "how long did this take" at all. FinishedAt is set on an end frame.
+	StartedAt  time.Time `json:"started_at,omitempty"`
+	FinishedAt time.Time `json:"finished_at,omitempty"`
+
+	// BatchSize and BatchIndex say how many calls shared this one's execution
+	// batch. BatchSize > 1 is the only thing that distinguishes a concurrent
+	// batch from a sequential run.
+	BatchSize  int `json:"batch_size,omitempty"`
+	BatchIndex int `json:"batch_index,omitempty"`
 }
 
 // Compact is a compaction on a compact frame.

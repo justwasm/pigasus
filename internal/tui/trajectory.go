@@ -86,6 +86,14 @@ func (m *RootModel) recordTrajectoryCalls(steps []toolsteps.Step) {
 			ToolPrefix:  convstore.RenderPrefix(s.Name),
 			ToolSummary: convstore.TitleFromSummary(s.Summary, s.Name, s.Args),
 			ToolResult:  s.Result,
+			// The bracket and the batch, so a stored turn can answer "how long
+			// did this take, and did it overlap its siblings". Without them the
+			// trajectory store has no timestamp at all and the question is
+			// unanswerable from what the clone itself wrote.
+			StartedAt:  s.StartedAt,
+			FinishedAt: s.FinishedAt,
+			BatchSize:  s.BatchSize,
+			BatchIndex: s.BatchIndex,
 		})
 	}
 	if sup := m.session.sup(); sup != nil {

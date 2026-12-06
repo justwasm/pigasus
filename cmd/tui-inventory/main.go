@@ -51,13 +51,13 @@ type InventoryReport struct {
 
 func main() {
 	jsonOut := flag.String("json", "docs/guide/tui_component_inventory.json", "Path to output JSON inventory")
-	funcsFile := flag.String("funcs", "out/extracted-1.5.19/seeds/funcs.txt", "Path to decompiled 1.5.19 funcs.txt")
+	funcsFile := flag.String("funcs", "out/extracted-1.5.25/seeds/funcs.txt", "Path to decompiled 1.5.25 funcs.txt")
 	flag.Parse()
 
-	fmt.Println("❖ Extracting AST & Reverse-Engineered TUI Symbol Inventory (jetski/cortex 1.5.19)...")
+	fmt.Println("❖ Extracting AST & Reverse-Engineered TUI Symbol Inventory (jetski/cortex 1.5.23)...")
 
 	upstreamModels := extractUpstreamModels(*funcsFile)
-	fmt.Printf("✔ Loaded %d upstream Model symbols from 1.5.19 seeds (%s)\n", len(upstreamModels), *funcsFile)
+	fmt.Printf("✔ Loaded %d upstream Model symbols from 1.5.23 seeds (%s)\n", len(upstreamModels), *funcsFile)
 
 	localTypes := scanLocalAST("internal/ui")
 	fmt.Printf("✔ Parsed AST across internal/ui: found %d view-bearing types\n", len(localTypes))

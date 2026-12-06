@@ -66,7 +66,7 @@ func parseStreamInputContent(raw any) (string, error) {
 // executes a turn per prompt against a single continuous session,
 // and emits step_update and result events to w (stdout).
 func RunStreamJSON(w io.Writer, r io.Reader, fs *flag.FlagSet) error {
-	cfg, err := initPrintRunConfig(fs, "")
+	cfg, err := initPrintRunConfig(w, fs, "")
 	if err != nil {
 		return err
 	}

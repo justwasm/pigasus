@@ -33,6 +33,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/justwasm/pigasus/geminicode"
+	"github.com/justwasm/pigasus/internal/core/netproxy"
 	"io"
 	"net/http"
 	"time"
@@ -72,7 +74,7 @@ func NewCloudCodeAPIClient(tok *AntigravityToken) *CloudCodeAPIClient {
 	return &CloudCodeAPIClient{
 		Endpoint: endpoints.Current().CloudCode,
 		Token:    tok,
-		HTTP:     &http.Client{Timeout: 30 * time.Second},
+		HTTP:     netproxy.Client(30 * time.Second),
 	}
 }
 
@@ -85,12 +87,16 @@ type IdeMetadata struct {
 	PluginVersion string `json:"pluginVersion,omitempty"`
 }
 
-// DefaultIdeMetadata returns the metadata v4 binary uses for CLI invocations.
+// DefaultIdeMetadata returns the metadata the reference sends for CLI
+// invocations.
+//
+// 【一手】 2026-12-06, agy 1.5.25's loadCodeAssist body was exactly
+// `{"metadata":{"ideType":"ANTIGRAVITY"}}` — no platform and no
+// pluginType. This used to send IDE_UNSPECIFIED/PLATFORM_UNSPECIFIED/GEMINI,
+// which is a different document on the wire.
 func DefaultIdeMetadata() IdeMetadata {
 	return IdeMetadata{
-		IDEType:    "IDE_UNSPECIFIED",
-		Platform:   "PLATFORM_UNSPECIFIED",
-		PluginType: "GEMINI",
+		IDEType: "ANTIGRAVITY",
 	}
 }
 
@@ -131,12 +137,10 @@ func (c *CloudCodeAPIClient) LoadCodeAssist(ctx context.Context) (*LoadCodeAssis
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token.Token.AccessToken)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	// v4 binary also sends these (visible in REA capture):
-	req.Header.Set("User-Agent", "antigravity/1.3.5 (linux; x86_64) openagy-recovered")
-	req.Header.Set("X-Goog-Api-Client", "gl-go/1.27.2 gccl/1.3.5")
+	// 【一手】 2026-12-06: the reference sends only User-Agent,
+	// Content-Type and Authorization on this RPC. No Accept, no
+	// X-Goog-Api-Client.
+	geminicode.SetRequestHeaders(req, c.Token.Token.AccessToken)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("daily-cloudcode-pa: loadCodeAssist: %w", err)

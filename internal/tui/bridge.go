@@ -316,6 +316,14 @@ func (b *EngineBridge) CancelTurn() bool {
 	if b == nil {
 		return false
 	}
+	// The engine gets first refusal. A remote engine's turn runs on another
+	// machine: cancelling only the local context stops this side's watcher and
+	// leaves the host burning the model and running tools whose side effects
+	// the user asked to stop. CancelTurn is how such an engine tells the host.
+	if c, ok := b.engine.(interface{ CancelTurn() bool }); ok {
+		b.turns.Cancel()
+		return c.CancelTurn()
+	}
 	return b.turns.Cancel()
 }
 

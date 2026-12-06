@@ -56,6 +56,13 @@ type Entry struct {
 	PluginRoot string
 	// PluginData is the directory for plugin-specific persistent data (if any).
 	PluginData string
+	// Required marks a hook the organization requires, loaded from the managed
+	// admin_settings.json rather than a user or workspace hooks.json.
+	//
+	// agy 1.5.25: user and workspace hooks fail open on execution errors, but
+	// "organization-required PreToolUse hooks ... remain fail-closed". A
+	// required hook therefore denies on any failure instead of delegating.
+	Required bool
 }
 
 // Problem is one thing a document got wrong.

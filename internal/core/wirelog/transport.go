@@ -98,6 +98,10 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		URL:            RedactURL(stripUserinfo(req.URL)),
 		RequestHeaders: redactHeaders(req.Header),
 	}
+	// Redirects can inherit the original context after dropping its body.
+	if reqBody.Total > 0 {
+		rec.PayloadStats = payloadStatsFromContext(req.Context())
+	}
 	rec.Host, rec.Path = splitURL(req.URL)
 
 	if err != nil {

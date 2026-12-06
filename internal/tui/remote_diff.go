@@ -9,7 +9,6 @@ package tui
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,11 +40,28 @@ type remoteDiffCache struct {
 	err       error
 }
 
-// prepareRemoteDiff fetches the latest turn's diff from the proxy.
+// prepareRemoteDiff fetches the latest turn's diff from whoever owns the
+// conversation.
+//
+// Two transports can own it, and they expose different things:
+//
+//   - `--remote-agent` (the proxy protocol) answers `getTurnDiff` with both full
+//     versions of every changed file, which is the richest form;
+//   - `--remote-host` / `/remote-control connect` (the WebRTC mesh) has no such
+//     RPC, but its trajectory carries each edit as a `fileChange` step with a
+//     typed unified diff. See remote_diff_mesh.go.
+//
+// Before this, a mesh session fell straight through to "remote agent: no
+// engine", which told the user the panel was broken rather than that it was
+// reading a different transport.
 func (m *RootModel) prepareRemoteDiff() error {
 	engine, ok := m.turn.engine.(*agentturn.RemoteAgentEngine)
 	if !ok {
-		return errors.New("remote agent: no engine")
+		if m.session.remoteHost != "" {
+			return m.prepareRemoteDiffMesh()
+		}
+		m.diff.remote = &remoteDiffCache{loaded: true, err: errNoMeshSession}
+		return errNoMeshSession
 	}
 	// Before the first turn there is no conversation to ask about; the
 	// panel should show its empty state, not an error.

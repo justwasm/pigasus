@@ -149,20 +149,20 @@ func TestPlaceholderShape(t *testing.T) {
 	}
 }
 
-func TestMatchModel(t *testing.T) {
-	m := miniMax()
-	ph := Placeholder(m)
+func TestMatchCustomAcceptsEveryAdvertisedID(t *testing.T) {
+	srv := &Server{cfg: Config{Models: []models.Model{miniMax()}}}
+	ph := Placeholder(miniMax())
 	for _, want := range []string{
 		ph, "models/" + ph, strings.ToLower(ph),
 		"custom-minimax-m3", "minimax-m3", "MiniMax-M3", "MiniMax M3",
 	} {
-		if !MatchModel(want, m) {
-			t.Errorf("MatchModel(%q) = false, want true", want)
+		if _, ok := srv.matchCustom(want); !ok {
+			t.Errorf("matchCustom(%q) found nothing", want)
 		}
 	}
 	for _, want := range []string{"", "gemini-2.5-pro", "MODEL_PLACEHOLDER_M100", "claude-sonnet-4"} {
-		if MatchModel(want, m) {
-			t.Errorf("MatchModel(%q) = true, want false", want)
+		if _, ok := srv.matchCustom(want); ok {
+			t.Errorf("matchCustom(%q) matched", want)
 		}
 	}
 }

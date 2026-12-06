@@ -467,12 +467,12 @@ func Test_CursorTracksTypedText(t *testing.T) {
 // has no way to drop its gates. See docs/guide/permissions.md.
 func Test_PickerCatalogMatchesRef(t *testing.T) {
 	got := len(slashcommands.Default)
-	if got != 118 {
-		t.Fatalf("expected 118 slash commands in catalog (106 ref incl. /projects + superset commands), got %d", got)
+	if got != 119 {
+		t.Fatalf("expected 119 slash commands in catalog (106 ref incl. /projects + superset commands), got %d", got)
 	}
 	filtered := len(slashcommands.Filter("/"))
-	if filtered != 118 {
-		t.Fatalf("expected 118 slash commands in picker (no chrome-devtools-plugin filter since 1.4.8), got %d", filtered)
+	if filtered != 119 {
+		t.Fatalf("expected 119 slash commands in picker (no chrome-devtools-plugin filter since 1.4.8), got %d", filtered)
 	}
 }
 
@@ -5860,7 +5860,7 @@ func TestContextPanel_StreamingLayout(t *testing.T) {
 	}
 	m.conversation.liveReplyBuf = "The lighthouse stood at the edge of the harbor, its white tower weathered by salt and wind.  The lighthouse stood"
 	joined = strings.Join(contextpanel.Lines(m.contextState()), "\n")
-	wantAgent := contextpanel.TokenLabel(len(m.conversation.liveReplyBuf) / 4)
+	wantAgent := contextpanel.TokenLabel(backend.UserContentTokenCount(m.conversation.liveReplyBuf))
 	if !strings.Contains(joined, "Agent responses: "+wantAgent+" tokens") {
 		t.Errorf("streaming /context agent tokens = want %s:\n%s", wantAgent, joined)
 	}

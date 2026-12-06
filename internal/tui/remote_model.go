@@ -65,6 +65,9 @@ type RemoteModel struct {
 	// turnLock arbitrates turn execution between the local TUI and an
 	// in-process Remote Control turn.
 	turnLock *rchost.SimpleTurnLock
+	// mesh is the single connection a --remote-host session shares between its
+	// turn engine and its terminal service.
+	mesh *meshRemote
 }
 
 // Attached reports whether the engine is an attached/external engine.

@@ -139,6 +139,9 @@ func newReader(id string, body Body) *reader {
 			break
 		}
 	}
+	if r.structured && (strings.HasPrefix(id, "req/") || strings.HasPrefix(id, "wire/tools/")) {
+		r.format = FormatJSON
+	}
 	return r
 }
 
@@ -146,10 +149,15 @@ func newReader(id string, body Body) *reader {
 // reformat: a plain-text result offered "json" would print the same bytes
 // under a different name.
 func (r *reader) cycleFormat() bool {
+	return r.setFormat(r.format.Next())
+}
+
+// setFormat changes the presentation without changing the stored body.
+func (r *reader) setFormat(format ReaderFormat) bool {
 	if !r.structured {
 		return false
 	}
-	r.format = r.format.Next()
+	r.format = format
 	// The reformatted text has a different line count — indented JSON has
 	// many more lines than the compact source — so the cursor's index no
 	// longer points at the same content, or at any content. The next draw
@@ -556,14 +564,15 @@ func ReaderLegendFor(structured bool, isRequest bool) string {
 	// narrow terminal loses "y copy" rather than the only key that
 	// returns to the list. It used to be last, which meant the 60-column
 	// frame advertised four keys and omitted the exit.
-	entries := []string{"↑/↓ line", "esc close", "g/G top/end"}
+	entries := []string{"↑/↓ line", "esc close"}
 	if structured {
-		entries = append(entries, "t format")
+		entries = append(entries, "p pretty", "t format")
 	}
+	entries = append(entries, "g/G top/end")
 	if isRequest {
 		entries = append(entries, "c curl", "C md")
 	}
-	entries = append(entries, "y copy")
+	entries = append(entries, "y copy view")
 	return strings.Join(entries, "  ·  ")
 }
 
@@ -576,6 +585,13 @@ func ReaderLegendFor(structured bool, isRequest bool) string {
 func (p *Panel) readerKey(key tea.Key) (bool, tea.Cmd) {
 	if key.Mod == 0 {
 		switch key.Text {
+		case "p", "P":
+			format := FormatJSON
+			if p.reader.format == FormatJSON {
+				format = FormatRaw
+			}
+			p.reader.setFormat(format)
+			return true, nil
 		case "t", "T":
 			p.reader.cycleFormat()
 			return true, nil
@@ -660,7 +676,9 @@ func (p *Panel) readerKey(key tea.Key) (bool, tea.Cmd) {
 		p.reader = nil
 		return true, nil
 	}
-	return false, nil
+	// This is a modal reader: an unbound key must not reach the composer
+	// or the panel list underneath it (including a repeated Enter).
+	return true, nil
 }
 
 // read asks the host for a row's full body.

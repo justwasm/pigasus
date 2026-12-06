@@ -79,6 +79,8 @@
 package modelctx
 
 import (
+	"os"
+	"strconv"
 	"strings"
 
 	"github.com/justwasm/pigasus/internal/features/models"
@@ -156,23 +158,21 @@ func (e catalogueEntry) limit() Limit {
 var catalogue = map[string]catalogueEntry{
 	// --- the models the reference lets the CLI select ---
 
-	// MODEL_PLACEHOLDER_M318 — maxTokens 1048576, max_output 65536,
-	// checkpoint limit 256000 / output 16384.
-	"gemini-3.8-flash-high": {enum: "MODEL_PLACEHOLDER_M318", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 16_384},
-	// MODEL_PLACEHOLDER_M319 — maxTokens 1048576, max_output 65536,
-	// checkpoint limit 256000 / output 16384.
-	"gemini-3.8-flash-medium": {enum: "MODEL_PLACEHOLDER_M319", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 16_384},
-	// MODEL_PLACEHOLDER_M320 — maxTokens 1048576, max_output 65536,
-	// checkpoint limit 256000 / output 16384.
-	"gemini-3.8-flash-low": {enum: "MODEL_PLACEHOLDER_M320", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 16_384},
-	// MODEL_PLACEHOLDER_M35 — maxTokens 250000, max_output 64000,
-	// checkpoint limit 160000 / output 16384.
-	"claude-sonnet-4-6": {enum: "MODEL_PLACEHOLDER_M35", inputLimit: 250_000, outputCap: 64_000, ckptLimit: 160_000, ckptOutput: 16_384},
-	// MODEL_PLACEHOLDER_M26 — maxTokens 250000, max_output 64000,
-	// checkpoint limit 160000 / output 16384.
-	"claude-opus-4-6-thinking": {enum: "MODEL_PLACEHOLDER_M26", inputLimit: 250_000, outputCap: 64_000, ckptLimit: 160_000, ckptOutput: 16_384},
-	// MODEL_OPENAI_GPT_OSS_120B_MEDIUM — maxTokens 131072, max_output
-	// 32768, checkpoint limit 80000 / output 8192.
+	// MODEL_PLACEHOLDER_M322 — maxTokens 1048576, max_output 65536,
+	// checkpoint limit 256000 / output 32768. All three 3.8 Flash tiers fold
+	// onto it in the 1.5.21 document; M318/M319/M320 are gone.
+	"gemini-3.8-flash-high":   {enum: "MODEL_PLACEHOLDER_M322", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 32_768},
+	"gemini-3.8-flash-medium": {enum: "MODEL_PLACEHOLDER_M322", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 32_768},
+	"gemini-3.8-flash-low":    {enum: "MODEL_PLACEHOLDER_M322", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 32_768},
+	// MODEL_PLACEHOLDER_M400 — the family M35's ids fold onto now: checkpoint
+	// limit 256000 / output 32768. (The 840 000-token claude-1m_840k variant
+	// is a separate payload the document carries; it is not what these ids
+	// resolve to.) M35 and M26 retired at 1.5.21.
+	"claude-sonnet-4-6": {enum: "MODEL_PLACEHOLDER_M400", inputLimit: 250_000, outputCap: 64_000, ckptLimit: 256_000, ckptOutput: 32_768},
+	// MODEL_PLACEHOLDER_M420 — the family M417's aliases moved onto:
+	// checkpoint limit 512000 / output 32768.
+	"claude-opus-4-6-thinking": {enum: "MODEL_PLACEHOLDER_M420", inputLimit: 250_000, outputCap: 64_000, ckptLimit: 512_000, ckptOutput: 32_768},
+	// The GPT-OSS 120B medium alias is gone from 1.5.21's alias map.
 	"gpt-oss-120b":        {enum: "MODEL_OPENAI_GPT_OSS_120B_MEDIUM", inputLimit: 131_072, outputCap: 32_768, ckptLimit: 80_000, ckptOutput: 8_192},
 	"gpt-oss-120b-medium": {enum: "MODEL_OPENAI_GPT_OSS_120B_MEDIUM", inputLimit: 131_072, outputCap: 32_768, ckptLimit: 80_000, ckptOutput: 8_192},
 
@@ -201,8 +201,9 @@ var catalogue = map[string]catalogueEntry{
 	"gemini-3.5-flash-low": {enum: "MODEL_PLACEHOLDER_M20", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 16_384},
 	// MODEL_PLACEHOLDER_M322 — checkpoint limit 256000.
 	"gemini-3.8-flash-tiered": {enum: "MODEL_PLACEHOLDER_M322", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 16_384},
-	// MODEL_PLACEHOLDER_M421 — checkpoint limit 256000.
-	"gemini-4-argon-disabled": {enum: "MODEL_PLACEHOLDER_M421", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 16_384},
+	// MODEL_PLACEHOLDER_M420 — M421 lost its alias in 1.5.21 and its
+	// siblings fold onto M420 now: checkpoint limit 512000 / output 32768.
+	"gemini-4-argon-disabled": {enum: "MODEL_PLACEHOLDER_M420", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 512_000, ckptOutput: 32_768},
 	// MODEL_PLACEHOLDER_M4_HYDROGEN_SONAR — inputLimit 1048576, outputCap 65536.
 	"gemini-4-hydrogen-sonar":        {enum: "MODEL_PLACEHOLDER_M4_HYDROGEN_SONAR", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 16_384},
 	"gemini-4-hydrogen-sonar-low":    {enum: "MODEL_PLACEHOLDER_M4_HYDROGEN_SONAR", inputLimit: 1_048_576, outputCap: 65_536, ckptLimit: 256_000, ckptOutput: 16_384},
@@ -323,6 +324,31 @@ func configuredLimit(modelID string) (Limit, bool) {
 func ConfiguredCompactThreshold(modelID string) (int, bool) {
 	if m, ok := configuredModel(modelID); ok && m.CompactThreshold > 0 {
 		return m.CompactThreshold, true
+	}
+	return 0, false
+}
+
+// ConfiguredCompactAssistantMessageThreshold returns an opt-in active-history limit.
+// It is a local message-count trigger, not a provider-side request allowance.
+//
+// Two sources, in this order:
+//
+//  1. OPENAGY_COMPACT_ASSISTANT_MESSAGE_THRESHOLD, which is the only way to
+//     enable it for a catalogue model: providers.json only holds models the
+//     user configured, and a session on a catalogue model has no entry there.
+//     The token trigger has the same escape hatch
+//     (OPENAGY_COMPACT_TOKEN_THRESHOLD, read by the checkpoint policy).
+//  2. the model's own `compact_assistant_message_threshold`.
+//
+// Zero or an unparsable value means off.
+func ConfiguredCompactAssistantMessageThreshold(modelID string) (int, bool) {
+	if raw := strings.TrimSpace(os.Getenv("OPENAGY_COMPACT_ASSISTANT_MESSAGE_THRESHOLD")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n, true
+		}
+	}
+	if m, ok := configuredModel(modelID); ok && m.CompactAssistantMessageThreshold > 0 {
+		return m.CompactAssistantMessageThreshold, true
 	}
 	return 0, false
 }

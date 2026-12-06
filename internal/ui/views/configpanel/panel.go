@@ -81,6 +81,14 @@ type Panel struct {
 	// (Enable Telemetry toggles without touching settings.json), keyed
 	// by settings key.
 	memory map[string]string
+	// previewFrom is the scheme that was in effect when the Color Scheme
+	// submenu opened. Walking the options repaints the whole interface in
+	// each one; Esc puts this one back, because a preview is not a
+	// choice and must not survive the picker.
+	previewFrom string
+	// previewingTheme reports whether the open submenu is the one that
+	// previews the theme.
+	previewingTheme bool
 }
 
 // New builds the /config panel.
@@ -114,6 +122,22 @@ func (p *Panel) SetCursor(idx int) {
 		idx = 0
 	}
 	p.cursor = idx
+}
+
+// OpenColorScheme opens the scheme options and live preview directly.
+func (p *Panel) OpenColorScheme() {
+	if p == nil {
+		return
+	}
+	p.clearQuery()
+	rows := p.Rows()
+	for i, row := range rows {
+		if row.SettingsKey == "colorScheme" {
+			p.cursor = i
+			p.openSubmenu(rows)
+			return
+		}
+	}
 }
 
 // Query is the search box's text.

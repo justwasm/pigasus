@@ -34,8 +34,8 @@ import (
 	"github.com/justwasm/pigasus/internal/ui/mdrender"
 	"github.com/justwasm/pigasus/internal/ui/rows"
 	"github.com/justwasm/pigasus/internal/ui/tuilib"
-	"github.com/justwasm/pigasus/internal/ui/views/hostactions"
 	"github.com/justwasm/pigasus/internal/ui/views/debugpanel"
+	"github.com/justwasm/pigasus/internal/ui/views/hostactions"
 	"github.com/justwasm/pigasus/internal/ui/views/sidequestion"
 	"github.com/justwasm/pigasus/internal/ui/views/skillsui"
 	"github.com/justwasm/pigasus/internal/ui/views/slashquote"
@@ -182,6 +182,7 @@ func init() {
 		"upload":           (*RootModel).slashUpload,
 		"triggers":         (*RootModel).slashTriggers,
 		"tasks":            (*RootModel).slashTasks,
+		"theme":            (*RootModel).slashTheme,
 		"thinking":         (*RootModel).slashThinking,
 		"title":            (*RootModel).slashTitle,
 		"usage":            (*RootModel).slashUsage,

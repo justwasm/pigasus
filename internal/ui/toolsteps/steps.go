@@ -98,6 +98,18 @@ type Step struct {
 	Tokens int
 	// Dur is how long the model spent inside the think block.
 	Dur time.Duration
+
+	// StartedAt and FinishedAt bracket the tool call's own execution, and
+	// BatchSize/BatchIndex say how many calls shared its batch.
+	//
+	// A concurrent batch and a sequential run produce the same N rows, so
+	// these are the only fields that tell them apart. Zero on a step whose
+	// caller did not report them (a local turn before this was wired, a
+	// resumed conversation read back from an older store).
+	StartedAt  time.Time
+	FinishedAt time.Time
+	BatchSize  int
+	BatchIndex int
 }
 
 // TurnDoneMsg terminates one agent turn. It replaces the cycle-50
@@ -300,4 +312,18 @@ func isTimedOutCommandResult(result string) bool {
 	lower := strings.ToLower(result)
 	return strings.Contains(lower, "timed out") ||
 		strings.Contains(lower, "deadline exceeded")
+}
+
+// WithTiming records the call's bracket and its batch.
+//
+// It is a method rather than more constructor arguments because the two
+// constructors (NewToolStep, NewRunningStep) are called from several places
+// that have no timing to give; a variadic would leave the zero case looking
+// deliberate.
+func (s Step) WithTiming(started, finished time.Time, batchSize, batchIndex int) Step {
+	s.StartedAt = started
+	s.FinishedAt = finished
+	s.BatchSize = batchSize
+	s.BatchIndex = batchIndex
+	return s
 }

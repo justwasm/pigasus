@@ -182,6 +182,20 @@ func TestAgentTokens(t *testing.T) {
 	}
 }
 
+// TestAgentMessageTokensCountsOnlyRetainedAssistantText excludes user envelopes and billing.
+func TestAgentMessageTokensCountsOnlyRetainedAssistantText(t *testing.T) {
+	messages := []backend.Message{
+		{Role: "user", Content: strings.Repeat("u", 300)},
+		{Role: "assistant", Content: "actual reply"},
+		{Role: "assistant", Content: "display", WireContent: "wire reply"},
+		{Role: "assistant"},
+	}
+	want := backend.UserContentTokenCount("actual reply") + backend.UserContentTokenCount("wire reply")
+	if got := AgentMessageTokens(messages); got != want {
+		t.Fatalf("agent tokens = %d, want retained text estimate %d", got, want)
+	}
+}
+
 func TestToolTokens(t *testing.T) {
 	decls := []backend.ToolDecl{
 		{Name: "test_tool", Description: "a test tool"},

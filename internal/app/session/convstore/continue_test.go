@@ -1,6 +1,7 @@
 package convstore
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -71,5 +72,36 @@ func TestGenerateConversationTitle_Tokens(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.check(t, GenerateConversationTitle(tc.input))
 		})
+	}
+}
+
+// TestContinueNoConversationMessageIsUnverified pins the status of the
+// `--continue` recovery line: it is the clone's own wording, not the
+// reference's.
+//
+// 【一手】 Measured on agy 1.5.20 with an empty $HOME:
+//
+//	$ agy -p "hi" -c
+//	Authentication required. Please visit the URL to log in: …
+//
+// i.e. the auth check runs BEFORE any conversation lookup, so the "nothing to
+// continue" branch is unreachable without an account. And the string the clone
+// prints is not in the reference binary at all — searching 1.5.20 for
+// `No previous conversation to continue`, `no previous conversation to
+// continue`, `--continue: ` and `no conversation to continue` all MISS.
+//
+// So this test asserts the clone's current behaviour rather than a parity
+// claim, and says so. If a signed-in session ever shows what the reference
+// prints here, replace this with the reference's line and delete the note.
+func TestContinueNoConversationMessageIsUnverified(t *testing.T) {
+	var buf bytes.Buffer
+	ContinueNoConversationMessage(&buf)
+	got := buf.String()
+	const want = "No previous conversation to continue.\n"
+	if got != want {
+		t.Fatalf("message = %q, want %q", got, want)
+	}
+	if !strings.Contains(got, "previous conversation") {
+		t.Errorf("the recovery line no longer mentions a previous conversation: %q", got)
 	}
 }

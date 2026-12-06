@@ -155,10 +155,11 @@ func BuildReferenceWire(sc ScenarioSpec) *WirePayload {
 		promptText = agyprompt.Build(sc.Options)
 	}
 
+	// 【一手】 1.5.23: the captured declaration list already carries `swarm`
+	// (14th of 15). Appending SwarmDeclaration() here would send it twice, and
+	// — because the append lands at the END — in the wrong position too. The
+	// old `sc.Swarm` branch did exactly that against a twelve-entry list.
 	modelDecls := surface.ModelDeclarationsFor(sc.Sandboxed)
-	if sc.Swarm {
-		modelDecls = append(modelDecls, surface.SwarmDeclaration())
-	}
 	var tools []FunctionDecl
 	for _, md := range modelDecls {
 		fd := FunctionDecl{

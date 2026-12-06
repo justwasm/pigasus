@@ -55,14 +55,36 @@ There are **two** tool lists, and they are not the same list (cycle 293):
 
 | Surface | Built from | Contents |
 |---|---|---|
-| Model declarations | `internal/app/tools/surface/model_tools_1.4.6.json` via `ModelDeclarations()` | **12** function declarations, capture order |
+| Model declarations | `internal/app/tools/surface/model_tools_1.5.23.json` via `ModelDeclarations()` | **15** function declarations, capture order |
 | `init.tools` / available | `internal/app/tools/surface/catalog.go` (`referenceSpecs`, `Catalog`) | **60** names |
 
 The reference's `-p --output-format stream-json` init event lists 60 names, but
-the CloudCode request body carries twelve declarations:
-`read_file, run_command, manage_task, send_message, schedule, invoke_subagent,
-define_subagent, manage_subagents, write_file, edit_file, search_web,
-ask_question` — identical in 1.4.3, 1.4.4 and 1.4.6. The clone used to send the 60 as
+the CloudCode request body carries fifteen declarations at 1.5.23:
+
+```
+read_file, run_command, manage_task, update_steps, send_message, schedule,
+invoke_subagent, define_subagent, manage_subagents, write_file, edit_file,
+search_web, run_workflow, swarm, ask_question
+```
+
+It was twelve through 1.5.22, and the three additions are the ones the clone
+already had *implemented* but never *declared*: `update_steps` (4th),
+`run_workflow` (13th) and `swarm` (14th). The clone used to append `swarm`
+itself, from `SwarmDeclaration()`, which placed it 13th of 13 — wrong position,
+and at 1.5.23 a duplicate of the captured entry.
+
+**【一手】 how this was found, because the gate had been passing.** The fixture
+was a 1.5.14 capture and nothing compared it to the binary's live wire. A
+`pigasus agy` turn with `OPENAGY_CAPTURE_DIR` set produced a real 1.5.23
+`streamGenerateContent` body, and its `functionDeclarations` array had fifteen
+entries — with five common tools carrying *new* descriptions (see the variant
+table under "model-facing text" below). `devutils/wirealign` reported
+`tools: 12 — MATCH` throughout, because it built the "reference" wire from
+`surface.ModelDeclarationsFor` — the clone's own table. It was comparing the
+clone to the clone. `TestShippedDeclarationsMatchThe1523Capture` now pins the
+generated wire to the committed capture, so drift fails there.
+
+The clone used to send the 60 as
 declarations under 1.3.6 names, so reference-shaped calls failed twice
 (`Tool read_file not found`, then a required-field mismatch). `Catalog` remains
 the 60-name list for `init.tools` and is unchanged; `RuntimeCatalog` adds
@@ -76,6 +98,46 @@ pass it to `sandbox.CheckCommandWithBypass`, so a call that asks to run
 outside the sandbox is not blocked by the clone's path sandbox. The prompt
 half of the same feature is the new `<terminal_sandbox>` section. Report:
 `docs/cycles/reference-drift-146/`.
+
+### What 1.5.23 changed: five descriptions, and a new `edit_file` form
+
+【一手】 measured against the same live capture. The declaration *count* grew by
+three (above); five of the tools that were already declared also moved:
+
+| Tool | 1.5.14 (was shipped) | 1.5.23 (now shipped) |
+|---|---|---|
+| `run_command` | 397 B | **499 B** — this is the text the 1.4.7 fixture recorded as its *alternate* variant, so the "default vs alternate" split collapsed; it also now carries `NotificationTimeoutSeconds` |
+| `send_message` | 89 B | **87 B** — a third text, not the fixture's alternate (164 B) |
+| `manage_subagents` | 261 B | **232 B** — a third text |
+| `invoke_subagent` | 551 B | **365 B** — a third text; the clone had been *overwriting* the capture with its own 551 B prose |
+| `edit_file` | 393 B | **823 B** — a third text, and a new `Edits` array |
+
+`run_command`'s `NotificationTimeoutSeconds` is the one wire change that
+contradicted a recorded conclusion rather than just extending it. The old
+`TestTheWireDeclarationDoesNotCarryTheNotificationTimeout` asserted the
+opposite — that the reference's default declaration omits the field — and was
+right for 1.4.x. At 1.5.23 the field is present with the same 386-byte
+description the executor's schema had carried since 1.4.8, so the declaration
+and the schema have converged.
+
+**`edit_file` gained atomic multi-edit.** Its description and schema now state
+the contract the model is held to:
+
+- set `Target` + `Replacement` for one change, or `Edits` (a list of
+  `{Target, Replacement}`) for several in one call;
+- every `Target` is located in the file *as it is before the call*, so edits
+  must not overlap or build on each other;
+- if any edit fails, **none** are applied and **every** failing edit is
+  reported;
+- a `Target` that appears several times has every occurrence replaced.
+
+The clone accepts both forms (`internal/app/tools/filesystem/filesystem_edit.go`,
+`applyEdits`). The "before the call" rule is why the implementation resolves
+each Target against the original text and splices by position instead of
+applying the pairs in sequence — sequential application would let edit 2 match
+text edit 1 created, which the reference rejects. Overlapping spans are
+rejected, and a call that sets both forms is a caller error rather than a merge
+order.
 
 **1.4.8 changed nothing on the main surface** — the twelve declarations are
 byte-identical to the 1.4.6 capture (【一手】, live 1.4.8 request). Without

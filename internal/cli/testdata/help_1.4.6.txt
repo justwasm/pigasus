@@ -37,7 +37,7 @@ Available subcommands:
   agent           List available agents
   agents          List available agents
   changelog       Show changelog and release notes
-  conversations   Manage saved conversations (list, clean)
+  conversations   Manage saved conversations (list, clean, compact)
   halloween       Print the seasonal banner art
   help            Show help for subcommands
   install         Configure environment paths and shell settings
@@ -48,8 +48,9 @@ Available subcommands:
   plugin          Manage plugins (install, uninstall, list, enable, disable)
   plugins         Alias for plugin
   provider        Manage the configured model providers
-  remote-control  Manage the remote-control background daemon (start, status, stop)
+  remote-control  Connect this machine to web/mobile Remote Control (start, status, stop)
   update          Update CLI
+  usage           Show account quota usage
 ===END===
 ===BEGIN agy agent --help stdout===
 ===END===
@@ -190,6 +191,19 @@ Run "agy remote-control <subcommand> --help" for flags.
 ===END===
 ===BEGIN agy update --help stderr===
 Usage of update:
+===END===
+===BEGIN agy usage --help stdout===
+===END===
+===BEGIN agy usage --help stderr===
+Usage: agy usage [flags]
+
+Show account quota usage
+
+Flags:
+  -h               Show help
+  --help           Show help
+  --json           Shorthand for --output-format json
+  --output-format  Output format (text, json, stream-json)
 ===END===
 ===BEGIN agy mcp add --help stdout===
 ===END===

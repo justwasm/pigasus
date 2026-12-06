@@ -65,7 +65,7 @@ To point the clone at a local service, either set the environment variable
 ```
 Authorization: Bearer ya29.a0AX07…
 Content-Type: application/json
-User-Agent: antigravity/cli/1.4.4 (aidev_client; os_type=darwin; arch=arm64; cl=1003595037; auth_method=consumer)
+User-Agent: antigravity/cli/1.5.25 (aidev_client; os_type=darwin; arch=arm64; cl=1036773067; auth_method=consumer)
 ```
 
 | header | value | notes |
@@ -73,6 +73,14 @@ User-Agent: antigravity/cli/1.4.4 (aidev_client; os_type=darwin; arch=arm64; cl=
 | `Authorization` | `Bearer <oauth access token>` | the same token `loadCodeAssist` and the quota call use |
 | `Content-Type` | `application/json` | |
 | `User-Agent` | the reference's own string | `os_type` is `runtime.GOOS`, `arch` is `runtime.GOARCH`; the `cl=` build number moves with the reference version |
+| `Accept-Encoding` | `gzip` | added by the HTTP transport, not by the CLI code |
+| `Content-Length` | body size | added by the HTTP transport |
+
+That is the **whole** set. 【一手】 2026-12-06, agy 1.5.25 against wirealign's
+mock: all eight RPCs it calls carried the same five names — no `Accept`, no
+`X-Goog-Api-Client`. Every CloudCode call site in the clone goes through
+`geminicode.SetRequestHeaders`, which writes exactly the three the code owns and
+deletes the two that used to be added by hand.
 
 The `User-Agent` is **not** load-bearing for the server, but it is how the
 proxy tells the clone's traffic apart from a browser's, and it is what the
@@ -462,8 +470,12 @@ the HTTP error keeps the application's type).
 - **`cascade_id` / `model_enum` are not sent.** Their semantics are unknown
   【推测】; a service that needs them must ask the reference again.
 - **The `User-Agent` build number is a constant.** It must move with the
-  reference version — it is `cl=1003595037` today, and the 1.4.3 capture
-  showed `cl=1002753436`.
+  reference version. 【一手】 2026-12-06, agy 1.5.25 pointed at a local header
+  logger through `CLOUD_CODE_URL` sent
+  `antigravity/cli/1.5.25 (aidev_client; os_type=darwin; arch=arm64; cl=1036773067; auth_method=consumer)`
+  on every RPC (loadCodeAssist, fetchAdminControls, fetchAvailableModels,
+  retrieveUserQuotaSummary, fetchUserInfo). Earlier pins: 1.4.4
+  `cl=1003595037`, 1.4.3 `cl=1002753436`, 1.5.3 `cl=1016078699`.
 
 ### B.7 硬约束 / 存疑 / limitations
 

@@ -22,18 +22,34 @@ func (s *managerSignaler) Poll(context.Context, PollRequest) (PollResponse, erro
 	return s.response, nil
 }
 func (s *managerSignaler) Send(context.Context, SendRequest) error { s.sends++; return nil }
+// TestManagerRejectsUntrustedAndMisdirectedOffers pins that neither kind of
+// offer reaches the answerer *and* that neither ends the manager.
+//
+// It used to end the loop: `Run` returned an error and the test asserted on it.
+// That is the behaviour that was measured killing a daemon's mesh answering for
+// good — the tunnel stayed up, the instance stayed CONNECTED, and every later
+// dial timed out — so the loop now survives and the assertion is on what
+// matters: the offerer is never called, nothing is sent, and the manager is
+// still polling.
 func TestManagerRejectsUntrustedAndMisdirectedOffers(t *testing.T) {
 	for _, recipient := range []string{"host", "other"} {
 		payload, _ := json.Marshal(SignalingEnvelope{MessageID: "m", SenderID: "browser", RecipientID: recipient, PayloadType: "offer", Payload: json.RawMessage(`{"type":"offer","sdp":"x"}`)})
 		signaler := &managerSignaler{response: PollResponse{Messages: []SignalingMessageDetails{{SessionID: "s", Payload: string(payload), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}}}}
 		called := false
-		mgr := &Manager{InstanceID: "host", Signaler: signaler, Answer: func(context.Context, string, PeerConfig) (Session, error) {
+		mgr := &Manager{InstanceID: "host", Signaler: signaler, PollInterval: 5 * time.Millisecond, IdlePollInterval: 5 * time.Millisecond, Answer: func(context.Context, string, PeerConfig) (Session, error) {
 			called = true
 			return nil, errors.New("unexpected")
 		}}
-		err := mgr.Run(context.Background())
-		if err == nil || called || signaler.sends != 0 {
-			t.Fatal("untrusted offer reached answerer")
+		// The manager does not return on its own any more; run it and stop it.
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		done := make(chan error, 1)
+		go func() { done <- mgr.Run(ctx) }()
+		<-ctx.Done()
+		cancel()
+		<-done
+
+		if called || signaler.sends != 0 {
+			t.Fatalf("recipient %q: untrusted offer reached answerer (called=%v sends=%d)", recipient, called, signaler.sends)
 		}
 	}
 }
@@ -65,6 +81,7 @@ func (s *mockSession) Authenticated() bool   { return s.authed }
 func (s *mockSession) Done() <-chan struct{} { return s.done }
 func (s *mockSession) Err() error            { return s.err }
 func (s *mockSession) Close() error          { return nil }
+func (s *mockSession) Send([]byte) error     { return nil }
 func (s *mockSession) SetSessionPin(keys []string) error {
 	s.pinned = append([]string(nil), keys...)
 	return nil

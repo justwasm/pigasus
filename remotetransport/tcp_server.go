@@ -147,6 +147,12 @@ func newTCPServer(disp Dispatcher, cfg TCPConfig, ln net.Listener) *TCPServer {
 	if cfg.HealthzHandler != nil {
 		s.mux.Handle("/healthz", cfg.HealthzHandler)
 	}
+	// Extra routes (the hub's /auth bootstrap) are exact-path handlers
+	// registered ahead of the "/" fallback, so they answer before the Web UI
+	// and before the Connect-RPC gate.
+	for path, h := range cfg.ExtraRoutes {
+		s.mux.Handle(path, h)
+	}
 	if cfg.VoiceHandler != nil {
 		s.mux.Handle("/voice/", cfg.VoiceHandler)
 	}

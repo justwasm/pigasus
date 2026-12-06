@@ -3247,13 +3247,12 @@ func seedContextSession(m *RootModel, payloads []string) {
 // precise numbers the panel will see without reaching into its rendering.
 func sessionContextTokens(m *RootModel) (user, agent, tool int) {
 	for _, msg := range m.SessionMessages() {
-		if msg.Role == "user" {
+		switch msg.Role {
+		case "user":
 			user += backend.UserContentTokenCount(msg.WireText())
+		case "assistant":
+			agent += backend.UserContentTokenCount(msg.WireText())
 		}
-	}
-	agent = int(m.session.store.SessionCompletionTokens - m.session.store.LastTurnCompletionTokens)
-	if agent < 0 {
-		agent = 0
 	}
 	for _, b := range m.conversation.blocks {
 		for _, st := range b.Steps {
@@ -3275,7 +3274,7 @@ func sessionContextTokens(m *RootModel) (user, agent, tool int) {
 //
 //   - user:  len(wire)/3 + 6, where wire is the stored <USER_REQUEST>
 //     envelope (a Wire-less message is wrapped on the fly).
-//   - agent: sessionCompletionTokens - lastTurnCompletionTokens, floored at 0.
+//   - agent: len(retained assistant text)/3 + 6 per nonempty message.
 //   - tool:  (len(raw result)+1)/3 + 6 per stepKindTool, over blocks and
 //     liveSteps; thought steps do not count.
 func TestSessionTokenCounts(t *testing.T) {
@@ -3287,17 +3286,18 @@ func TestSessionTokenCounts(t *testing.T) {
 		{Role: "assistant", Content: strings.Repeat("b", 200)},
 	})
 	wantUser := len(wire)/3 + 6
+	wantAgent := 200/3 + 6
 	u, a, tool := m.sessionTokenCounts()
-	if u != wantUser || a != 0 || tool != 0 {
-		t.Errorf("session-only: got (%d, %d, %d), want (%d, 0, 0)", u, a, tool, wantUser)
+	if u != wantUser || a != wantAgent || tool != 0 {
+		t.Errorf("session-only: got (%d, %d, %d), want (%d, %d, 0)", u, a, tool, wantUser, wantAgent)
 	}
 
-	// Usage counters decide the agent row: the last step is excluded.
+	// Billing counters must not change retained assistant occupancy.
 	m.session.store.SessionCompletionTokens = 100
 	m.session.store.LastTurnCompletionTokens = 40
 	_, a, _ = m.sessionTokenCounts()
-	if a != 60 {
-		t.Errorf("agent row = %d, want 60 (100 completed - 40 in flight)", a)
+	if a != wantAgent {
+		t.Errorf("agent row = %d, want retained assistant estimate %d", a, wantAgent)
 	}
 
 	// One tool step in a historical block, one live: results are what count.
@@ -3318,8 +3318,8 @@ func TestSessionTokenCounts(t *testing.T) {
 		backend.Message{Role: "system", Content: strings.Repeat("z", 400)},
 	))
 	u2, a2, tool2 := m.sessionTokenCounts()
-	if u2 != wantUser || a2 != 60 || tool2 != 101 {
-		t.Errorf("after system msg: got (%d, %d, %d), want (%d, 60, 101)", u2, a2, tool2, wantUser)
+	if u2 != wantUser || a2 != wantAgent || tool2 != 101 {
+		t.Errorf("after system msg: got (%d, %d, %d), want (%d, %d, 101)", u2, a2, tool2, wantUser, wantAgent)
 	}
 
 	// A running step has no result yet, so it contributes nothing.
@@ -3330,11 +3330,8 @@ func TestSessionTokenCounts(t *testing.T) {
 	}
 }
 
-// TestContextStateAgentTokensComeFromUsage — cycle 292: the agent row
-// counts the provider's completion tokens, not the length of the
-// assistant text. A 20-message session with 15875 completion tokens
-// gathers 15875 agent tokens.
-func TestContextStateAgentTokensComeFromUsage(t *testing.T) {
+// TestContextStateAgentTokensComeFromRetainedText keeps cumulative billing out of occupancy.
+func TestContextStateAgentTokensComeFromRetainedText(t *testing.T) {
 	m := mkPanel(panelregistry.Context, "/context", 0)
 	m.session.model = "Gemini 3.8 Flash (High)"
 	payloads := make([]string, 0, 20)
@@ -3346,8 +3343,12 @@ func TestContextStateAgentTokensComeFromUsage(t *testing.T) {
 	m.session.store.SessionCompletionTokens = 15875
 
 	st := m.contextState()
-	if st.Agent != 15875 {
-		t.Errorf("agent = %d, want 15875 (the provider's completion tokens)", st.Agent)
+	wantAgent := 0
+	for i := 1; i < len(payloads); i += 2 {
+		wantAgent += len(payloads[i])/3 + 6
+	}
+	if st.Agent != wantAgent {
+		t.Errorf("agent = %d, want retained assistant estimate %d", st.Agent, wantAgent)
 	}
 	if st.User == 0 {
 		t.Error("user tokens = 0, want the wire envelope's count")
@@ -3421,7 +3422,7 @@ func TestContextStateStreaming(t *testing.T) {
 	if st.User != wantUser {
 		t.Errorf("user = %d, want %d", st.User, wantUser)
 	}
-	wantAgent := len(m.conversation.liveReplyBuf) / 4
+	wantAgent := backend.UserContentTokenCount(m.conversation.liveReplyBuf)
 	if st.Agent != wantAgent {
 		t.Errorf("agent = %d, want %d", st.Agent, wantAgent)
 	}
@@ -3703,9 +3704,14 @@ func TestConfigSearchKeyHandling(t *testing.T) {
 	}
 }
 
-// TestColorSchemeLiveThemeUpdate pins the host's seam on a commit: ←/→
-// cycles the row, the host repaints and the theme persists. A move inside
-// the submenu is not a commit and must not repaint anything.
+// TestColorSchemeLiveThemeUpdate pins the host's seam on a preview and on a
+// commit: walking the submenu repaints the whole interface in each hovered
+// scheme, Esc puts the entry scheme back, and ←/→ cycles the row live and
+// persists it.
+//
+// 【一手】 agy 1.5.25 changelog: "navigating options live-previews the
+// hovered color scheme across the entire CLI without saving to disk and
+// restores the previous scheme when you press `Esc`".
 func TestColorSchemeLiveThemeUpdate(t *testing.T) {
 	origScheme, _ := palette.CurrentScheme()
 	cycle196TestHome(t, map[string]any{"colorScheme": "terminal"})
@@ -3727,20 +3733,20 @@ func TestColorSchemeLiveThemeUpdate(t *testing.T) {
 		t.Fatal("expected the submenu to be open")
 	}
 
-	// 2. Walking the values previews the card and nothing else.
+	// 2. Walking the values previews the hovered scheme across the CLI.
 	m.handlePanelKey(tea.Key{Code: tea.KeyDown})
 	m.handlePanelKey(tea.Key{Code: tea.KeyDown})
-	if mdrender.CurrentColorScheme() != "terminal" {
-		t.Fatalf("a move inside the submenu repainted globally: %q", mdrender.CurrentColorScheme())
+	if got := mdrender.CurrentColorScheme(); got != "solarized light" {
+		t.Fatalf("the hovered scheme did not reach the markdown renderer: %q", got)
 	}
 
-	// 3. Cancel with Esc.
+	// 3. Cancel with Esc: the entry scheme comes back.
 	m.handlePanelKey(tea.Key{Code: tea.KeyEsc})
 	if m.overlays.panel.cfg.SubmenuOpen() {
 		t.Fatal("expected the submenu to be closed")
 	}
-	if mdrender.CurrentColorScheme() != "terminal" {
-		t.Fatalf("expected the mdrender live theme still 'terminal', got %q", mdrender.CurrentColorScheme())
+	if got := mdrender.CurrentColorScheme(); got != "terminal" {
+		t.Fatalf("Esc did not restore the entry scheme, got %q", got)
 	}
 
 	// 4. ←/→ on the main list cycles live and persists.

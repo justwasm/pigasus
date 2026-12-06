@@ -169,7 +169,7 @@ func TestRequestsBodyCarriesBothHalves(t *testing.T) {
 	for i, p := range body.Parts {
 		labels[i] = p.Label
 	}
-	wantLabels := []string{"exchange", "request headers", "request body", "response headers", "response body · sse"}
+	wantLabels := []string{"exchange", "request headers", "request body", "response headers", "response body · sse · provider-reported"}
 	for i, want := range wantLabels {
 		if labels[i] != want {
 			t.Fatalf("part %d is %q, want %q (all: %v)", i, labels[i], want, labels)
@@ -369,7 +369,9 @@ func TestRequestsViewRendersInTheFrame(t *testing.T) {
 	if !strings.Contains(plain, "Requests") {
 		t.Error("the frame has no Requests header")
 	}
-	if !strings.Contains(plain, "/v1internal:streamGenerateContent") {
+	// The endpoint column truncates rather than pushing the metric columns
+	// past the terminal edge; at 140 cells the shared host consumes the tail.
+	if !strings.Contains(plain, "streamGenerate") {
 		t.Error("the frame has no exchange rows")
 	}
 	if !strings.Contains(plain, "exchange(s)") {

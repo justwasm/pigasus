@@ -125,6 +125,28 @@ func RenderAgentWarning(body string) string {
 	return b.String()
 }
 
+// RenderRemoteHostWarning reports that a --remote-host session fell back to this
+// machine.
+//
+// It is its own card rather than the agent card: the failure is "the host you
+// named could not be reached", and showing it under "⚠ Agent Not Found" told the
+// user their agent name was wrong when the problem was the connection.
+func RenderRemoteHostWarning(body string) string {
+	var b strings.Builder
+	b.WriteString(palette.WarningOpen)
+	b.WriteString("⚠ Remote host unreachable")
+	b.WriteString(palette.WarningClose)
+	b.WriteString("\n")
+	b.WriteString(palette.WarningBlueOpen)
+	b.WriteString("  ⎿  ")
+	b.WriteString(palette.WarningBlueClose)
+	b.WriteString(palette.WarningBodyOpen)
+	b.WriteString(body)
+	b.WriteString(palette.WarningBodyClose)
+	b.WriteString("\n")
+	return b.String()
+}
+
 // RenderModelWarning is the reference-style ⚠ Model Not Configured card.
 func RenderModelWarning(body string) string {
 	var b strings.Builder

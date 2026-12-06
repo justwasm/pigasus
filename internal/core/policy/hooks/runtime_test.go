@@ -80,16 +80,18 @@ func TestFireTakesTheStrongestDecision(t *testing.T) {
 	}
 }
 
-// TestFireTreatsAnUnknownDecisionAsAPrompt pins the conservative
-// reading: an answer the documentation does not name is a prompt.
-func TestFireTreatsAnUnknownDecisionAsAPrompt(t *testing.T) {
+// TestFireFailsOpenOnAnUnknownDecision pins the 1.5.25 contract: an
+// answer the documentation does not name is logged and ignored, so a
+// broken hook cannot block a tool call. Blocking requires an explicit
+// {"decision":"deny"} with exit 0.
+func TestFireFailsOpenOnAnUnknownDecision(t *testing.T) {
 	rt := testRuntime(entry(`echo '{"decision":"maybe"}'`))
 	out := rt.Fire(context.Background(), EventPreToolUse, Input{})
-	if out.Decision != DecisionAsk {
-		t.Fatalf("decision = %q, want ask", out.Decision)
+	if out.Decision != DecisionAllow {
+		t.Fatalf("decision = %q, want allow (fail open)", out.Decision)
 	}
 	if len(out.Problems) != 1 || !strings.Contains(out.Problems[0], "unknown decision") {
-		t.Errorf("problems = %v, want the unknown decision", out.Problems)
+		t.Errorf("problems = %v, want the unknown decision logged", out.Problems)
 	}
 }
 

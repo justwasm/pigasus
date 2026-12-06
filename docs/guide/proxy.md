@@ -111,7 +111,11 @@ Six things that bite:
 - **The registry is the user's, not the proxy's.** Configure the provider
   first (`pigasus provider add …`), then the models
   (`pigasus model add … --provider …`). The proxy creates no file and
-  no entry on first run.
+  no entry on first run. Models sharing an upstream id across providers get
+  distinct provider-qualified catalogue ids; unambiguous ids are unchanged.
+  Placeholder hash collisions are allocated separate slots, and selection
+  routes through that same allocation. See the proxy's
+  [catalogue identity contract](../../internal/infra/agyproxy/README.md).
 - The self-exec guard in `internal/infra/proxy/agybin` (resolved path **and** inode) is
   what stops the launcher from exec'ing itself through a symlink.
 - `internal/features/models` is shared with the clone; the cycle-274 additions are

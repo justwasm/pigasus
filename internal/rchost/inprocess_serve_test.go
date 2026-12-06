@@ -9,6 +9,12 @@ import (
 )
 
 func TestStartInProcessServe(t *testing.T) {
+	// The in-process server takes the machine's instance lock, so the
+	// test needs its own configuration home: without one it would race a
+	// real `remote-control serve` on the developer's machine and be
+	// refused (correctly).
+	t.Setenv("OPENAGY_CONFIG_HOME", t.TempDir())
+
 	engine := &mockEngine{
 		frames: []agentlink.Frame{
 			{Kind: agentlink.KindText, Text: "in-process ok"},

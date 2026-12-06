@@ -131,3 +131,8 @@ __pycache__/
 # `go run ./devutils/nilguard` writes its binary next to the module root when
 # invoked without -o; keep that out of the index.
 /nilguard
+
+# TLA+ model checker (4.4 MB jar; tla/check.sh fetches it)
+tla/bin/
+tla/*/states/
+tla/states/

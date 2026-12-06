@@ -1394,42 +1394,119 @@ one screen — which is the screen someone opening a diagnostic surface wants
 first, rather than paging through five views to find the one that broke.
 
 `/debug <word>` opens the surface on that view, and the words are disjoint:
-`summary`/`overview`/`dashboard` the index, `wire`/`payload` the next turn's
-payload, `requests`/`request`/`req` the recorded exchanges, `traj`/`steps` the
-conversation, `context`/`ctx` the measured occupancy, and anything else leaves
-the landing view up rather than swallowing the command.
+`summary`/`overview`/`dashboard` the index, `prompt` (with legacy
+`wire`/`payload` aliases) the current host prompt projection,
+`requests`/`request`/`req` the recorded exchanges, `traj`/`steps` the
+conversation, `context`/`ctx` active accounting plus recorded diagnostics, and
+anything else leaves the landing view up rather than swallowing the command.
+
+### Request performance history
+
+Requests shows per-exchange **TTFT** and approximate output **tok/s** at widths
+of 80 columns or more. At 100 columns it also shows provider-reported **in tok**
+and **out tok**; request size returns at 110 columns. Narrow terminals keep the
+compact table; Enter opens all measurements and exact input/output/total usage
+in the exchange reader. Usage columns use abbreviated counts, never local
+estimates. Missing or nonpositive stored counts display `—`; the recorder does
+not distinguish unreported counts from explicitly reported zero usage.
+The pinned header reports mean TTFT, nearest-rank P50/P95, and a weighted output
+rate, each with its own valid sample count. On a terminal too short for the
+full heading, that three-row summary is dropped before the column row so the
+frame never clips its view bar.
+
+- TTFT starts at HTTP dispatch and ends when the recorder first observes a
+  non-empty model output event, including reasoning or tool-call deltas. This
+  is distinct from the existing TTFB, which is stamped when response headers
+  arrive; it is not a measurement of when the UI paints its first character.
+- Approximate output tok/s is provider-reported completion tokens divided by
+  `(exchange duration - TTFT)`. The weighted history rate divides total output
+  tokens by total eligible post-first-output duration, not the mean of rates.
+  This includes stream tail/usage latency and depends on the provider's output
+  token definition; it is not an isolated server decode-speed measurement.
+- Only successful completed exchanges with valid observed output timing count.
+  Usage is additionally required for speed. Missing data, unsupported response
+  formats, old records, and failed exchanges show `—`, not fabricated zeroes or
+  HTTP-header timing. Timing is collected on reads without draining the stream.
+- History is the **retained current-process wirelog ring**, including retries,
+  subagents and other conversations. It is not persisted across restarts or
+  filtered to the active conversation; eviction and clearing change the sample.
+
+### Payload counts and client activity
+
+Prompt is a **current host-side prompt/history projection**, not a reconstruction
+of a recorded HTTP request. Backend envelopes and provider-specific role
+mapping can differ; Requests is the source for captured HTTP bodies. Legacy
+`/debug wire` and `/logs wire` remain aliases for `/debug prompt` and `/logs prompt`.
+
+Prompt separates **host/history message count** (the current transcript) from
+**Responses input[]** (the latest completed exchange retained by wirelog).
+The latter is counted by the Responses request builder from the exact input
+slice being serialized: total items, `message`, `function_call`, and
+`function_call_output`. It is carried as immutable request-context metadata
+through HTTP retries and recording, never reconstructed from the bounded
+request-body copy. A capped body therefore does not truncate these counts.
+The latest record is completion order, not request-start order; its process
+ring is not conversation-filtered. A missing or non-Responses record says
+unavailable instead of borrowing an older Responses count.
+
+Summary and Context show **client observed** activity with separate windows:
+
+- User input records and stored model reply records come from the current
+  `convstore.BuildSteps` trajectory (loaded records plus in-memory additions).
+  Reply records are not all model generations: tool-only generations without
+  a stored model-response record are excluded. Loaded/summarized records can
+  remain present after compaction; these are not an active-window budget.
+- HTTP request and failure counts cover completed exchanges **retained in the
+  current-process wirelog ring**, including recorded retries and other
+  conversations/subagents. Older records can be evicted or cleared; in-flight
+  exchanges are not yet recorded. Failures mean an HTTP status >= 400 or a
+  transport/read error; an error payload inside HTTP 200 is not relabeled an
+  HTTP failure.
+- Usage metadata and response-body diagnostics are **provider-reported**,
+  distinct from serializer counts and client observations. Requests' reader
+  preserves the upstream diagnostic rather than deriving a server-turn count
+  from its text.
+
+No client metric is a provider's "100 turns" progress bar or remaining quota.
+These diagnostics do not trigger compaction, switch models, change retries,
+or mutate conversation history.
 
 ```
-Pigasus CLI   Summary    Logs    Wire    Trajectory    Requests    Context   (←/→ or tab to cycle)
+Pigasus CLI   Summary    Logs    Prompt    Trajectory    Requests    Context   (←/→ or tab to cycle)
 
-└ Wire request  ·  pigasus  ·  Gemini 3.8 Flash (High)  ·  3 msgs
+└ Prompt  ·  pigasus  ·  Gemini 3.8 Flash (High)
+   current host prompt projection · not the actual HTTP request; Requests: captured HTTP
+   host/history message count: 3 (client observed)
+   Responses input[]: unavailable (no completed exchange retained)
    total    17.2 KB   5.9 K tok
    host-side sizes
 
 > ▾ systemInstruction        3     5 KB   1.7 K tok
+    <identity>                    900 B     300 tok
     <guidelines>                 2.9 KB     1 K tok
     <skills>                     1.2 KB     400 tok
-    <identity>                    900 B     300 tok
   ▾ tools                    3   3.8 KB   1.3 K tok
     run_command                  2.1 KB     700 tok
     grep_search                  1.2 KB     400 tok
     read_file                     600 B     200 tok
   ▾ contents                 3   8.4 KB   2.9 K tok
+  ▾ #1   user   envelope          400 B     139 tok
+    #2   model  tool_call          200 B      69 tok
   ▾ #3   tool   response         7.8 KB   2.7 K tok
        line of output
-  ▾ #1   user   envelope          400 B     139 tok
   (1–12 of 14 lines)   L1/12
   enter open/read  ·  v read full  ·  esc close  ·  s size/order  ·  o expand  ·  p collapse  ·  tab next view
 ```
 
-The members are ordered by size (the `s` key flips to request order), which
-is why `#3` sits above `#1` above the non-foldable `#2`.
+Members default to request order, so messages stay in conversation sequence
+(`#1`, `#2`, `#3`) regardless of their sizes. The `s` key switches all three
+groups to size order (largest first); pressing it again restores request order.
 
 | view | answers | source of the numbers |
 |---|---|---|
 | **Summary** | is anything wrong, at a glance | every other view's facts, brought onto one screen; nothing of its own |
 | **Logs** | what the session's log file says | `clilog.ResolveReadablePath` + `clilog.Tail` (reference's own `/logs`) |
-| **Wire** | why this turn costs more than the last one | `agyprompt.SectionTokenCount`, `cloudcode.WireToolsJSON`, `backend.UserContentTokenCount` |
+| **Prompt** | why this turn costs more than the last one | `agyprompt.SectionTokenCount`, `cloudcode.WireToolsJSON`, `backend.UserContentTokenCount` |
 | **Trajectory** | what the session actually did, folded by turn | `convstore.BuildSteps` |
 | **Requests** | what this session put on the wire, and what came back | `wirelog.Shared()` — the recorder installed into every backend client |
 | **Context** | how big the context really is, and how full the window really is | the provider's usage metadata + `wirelog.Shared()` + `modelctx` |
@@ -1440,8 +1517,8 @@ is why `#3` sits above `#1` above the non-foldable `#2`.
 | `internal/ui/views/debugpanel/summaryview.go` | the landing index: the six sections, and the jump rows that name another view |
 | `internal/core/compaction/history.go` | the compaction history: one event per compaction, recorded where the frame is consumed |
 | `internal/ui/views/debugpanel/inspect.go` | the frame: `layoutFor`, the one window arithmetic, the keys, the clicks, the wheel, and each view's per-frame seam read |
-| `internal/ui/views/debugpanel/foldlist.go` | the fold tree the Wire and Trajectory views share: fold state, cursor, window, copy |
-| `internal/ui/views/debugpanel/wireview.go` | the Wire view's rows: three groups, a shared name column, the caveat |
+| `internal/ui/views/debugpanel/foldlist.go` | the fold tree the Prompt and Trajectory views share: fold state, cursor, window, copy |
+| `internal/ui/views/debugpanel/wireview.go` | the Prompt view's rows: three groups, a shared name column, the caveat |
 | `internal/ui/views/debugpanel/trajectoryview.go` | the Trajectory view's rows: turns, steps, the cold-body note |
 | `internal/ui/views/debugpanel/panel.go` | the Logs view itself: `LoadState`, `Document`, `HeaderLines` (shared with the inline frame) |
 | `internal/ui/views/debugpanel/requestsview.go` | the Requests view: the table, the session summary, and the reader's body |
@@ -1449,7 +1526,7 @@ is why `#3` sits above `#1` above the non-foldable `#2`.
 | `internal/core/wirelog/streambody.go` | the response-body tee: records a stream while the caller reads it, and stamps the duration at its end |
 | `internal/ui/views/debugpanel/reader.go` | the second level: a row's full body, its format, and the scroll that stays in the frame |
 | `internal/ui/views/debugpanel/pretty.go` | the two structured renderings (indented JSON, YAML) and their order-preserving walk |
-| `internal/tui/panel_seams_context_views.go` | the host's facts for Wire and Trajectory: the sizes and the steps |
+| `internal/tui/panel_seams_context_views.go` | the host's facts for Prompt and Trajectory: the sizes and the steps |
 | `internal/tui/panel_seams_reader.go` | the host's half of the reader: row ID → `Body`, and the group table |
 | `internal/tui/panel_seams_context.go` | `debugPanel()` — the seams, `debugPanelHeight()`, and `debugContextState()` |
 
@@ -1550,7 +1627,7 @@ note is the one number in the record a reader trusts most, so it now prints
 `TestTheTruncationNoteNamesTheRealSize` fails if it goes back to the kept
 length.
 
-A Requests row is a **leaf**, unlike a Wire or Trajectory row: it carries no
+A Requests row is a **leaf**, unlike a Prompt or Trajectory row: it carries no
 inline detail, so Enter opens the reader on the first press. The other two
 views need two keys (`enter` folds, `v` reads past the fold) because their
 folded body is already on screen; here it is not, and a second key between the
@@ -1610,14 +1687,14 @@ escaped braces, so a real CloudCode exchange reads around 1.3, while a bare
 Gemini REST call is near the ~3.5 a tokeniser averages. A "normal" band
 narrower than the dialects would flag every healthy request.
 
-### The two panels measure different things, and the cache split is why they looked wrong
+### Active accounting and historical cache diagnostics
 
-`/context` is a *model* of the prompt: it walks the host's own categories and
-sums them. The `/debug` Context view is a *measurement*: the prompt count the
-provider reported, the bytes the recorder saw. For a session using prompt
-caching the two disagreed by a factor of six — 40.7k against 4.4k — and
-neither panel could say why, because the transports were dropping the cache
-counters.
+`/context` walks the host's active categories and sums them. `/logs` Context
+now shares that total for its headline, while its `last turn`, cache and wire
+rows retain the provider report and recorded bytes. Before those counts were
+separated, prompt caching could make the panels appear to disagree by a factor
+of six — 40.7k against 4.4k — with no explanation, because the transports were
+dropping the cache counters.
 
 The reconciliation is one field. `backend.ChunkMeta.CachedTokens` carries the
 part of the prompt the provider served from its own cache, and it is parsed
@@ -1681,7 +1758,12 @@ divisor of 3 with no record of how far off it was. It is wired now, and the
 cache work is what made it correct: it calibrates from `charCount /
 reportedInput`, and calibrating against the *billed* prompt for a cache-heavy
 session would have taught the estimator to run at ~19 bytes per token.
-`tokenfmt.Observe` takes occupancy, not billing.
+`tokenfmt.Observe` takes occupancy, not billing. Its bytes and token count
+must come from the **same recorded exchange**. A tool-using turn can sum many
+model calls: pairing its cumulative prompt tokens with just the last request's
+bytes corrupts calibration. Exchanges without parsed usage do not supply a
+sample. Anthropic input includes cache-read and cache-creation tokens; OpenAI
+prompt counts already include cache reads and must not add them twice.
 
 The Context view's `estimate` row prints the divisor actually in use rather
 than the constant, because a row that says `÷ 3` while the arithmetic used 2.4
@@ -1739,22 +1821,25 @@ lies. A remote backend has no local policy to fire, so the engine was also the
 `TestOneCompactionIsOneHistoryEntry` records a frame, then renders the same
 compaction through the handler, and fails if the count reaches two.
 
-### The Context view — measured occupancy, and where each number came from
+### The Context view — active usage and historical measurements
 
-`/context` and this view answer different questions, and the difference is
-the reason both exist. `/context` answers "what is in the prompt" — a
-breakdown by category, built from the host's own accounting, with a built-in
-figure standing in wherever the host cannot measure. It is a *model* of the
-context.
+`/context` supplies the category breakdown; `/logs` → Context shares its
+current active token total and published window. Both use the same compaction
+boundary, excluding historical checkpoint buffers and compacted tool steps.
+The Context view additionally shows the provider's completed-turn totals and
+measured bytes from the latest retained exchange. These historical diagnostics need not describe the
+current active conversation after compaction.
 
-This view answers "how big is it, measured":
+The active headline is explicitly marked `local estimate` (or `estimated after
+compaction` in the header). The separate `last turn` row retains the original
+provider report rather than relabelling an estimate as reported usage:
 
 ```
-└ Context  ·  Gemini 3.8 Flash (High)  ·  100 K / 256 K tokens  ·  39.1%
+└ Context  ·  Gemini 3.8 Flash (High)  ·  100 K / 256 K tokens  ·  39.1%  ·  local estimate
    █████████████░░░░░░░░░░░░░░░░░░░
 
-> ▸ context       100 K / 256 K  ·  39.1%    reported
-  ▸ last turn     100 K in ·   1.2 K out    reported
+> ▸ context       100 K / 256 K  ·  39.1%    local estimate
+  ▸ last turn     100 K in ·   1.2 K out · turn total    reported
   ▸ wire          32.1 KB sent ·   332 B received    measured
   ▸ estimate      32.1 KB ÷ 3 = 11 K ·   11 K vs 100 K reported  (+811.6%)    derived
   ▸ window        256 K  ·  auto-compact at the server's default    configured
@@ -1763,11 +1848,12 @@ This view answers "how big is it, measured":
   ▸ compactions   none recorded in this session    measured
 ```
 
-The right-hand column is the design, not decoration. Four kinds of number
+The right-hand column is the design, not decoration. Different kinds of number
 meet in this table and they are not interchangeable:
 
 | source | what it means | where it comes from |
 |---|---|---|
+| `local estimate` | active category accounting | the same `contextUsageState` used by `/context` |
 | `reported` | the provider said so | the response's usage metadata, already mapped onto one `backend.ChunkMeta` by the transports |
 | `measured` | this process counted it | `wirelog` (bytes on the socket), `sessionState.messageCount()` |
 | `derived` | arithmetic on the two above | the percentage, the estimator's drift |
@@ -1778,23 +1864,28 @@ percentage as a measurement and an estimate as a fact. So each row ends with
 the word that says which kind it is, and Enter opens a paragraph on the
 mechanism rather than a restatement of the number.
 
+The Summary occupancy row uses the same active count, percentage and bar
+renderer as Context. `last turn` is explicitly a **turn total**, potentially
+summing multiple model requests, and is not divided by the context window.
+Session totals remain billing diagnostics. A turn's 2.4 M input tokens can be
+valid cumulative usage without implying 2.4 M tokens of simultaneous context.
+
 Four decisions carry the view:
 
-- **The occupancy is the last turn's *reported* prompt tokens.** Not the
-  session total, which is billing and grows without bound — after twenty
-  turns of a 12k conversation it reads 240k while the window still holds
-  12k — and not the estimator. The `session` row exists beside it precisely
-  so the two cannot be confused.
-- **No report means no number.** A session that has not completed a turn
-  prints a dash, not a zero and not a percentage. An estimate in the
-  headline cell would make the least trustworthy figure in the table the
-  most prominent one, and `TestNoReportMeansNoNumber` fails on it.
-- **The estimator appears once, to measure its own error.** The tree's
-  three-bytes-per-token divisor is cheap and approximate; its only honest
-  use is the `estimate` row, which prints its result beside the provider's
-  count and the drift between them. Printed alone it would read as a
-  measurement of the prompt. `TestTheEstimateRowMeasuresItsOwnError` pins
-  that it is never printed without the comparison.
+- **Active usage is shared with `/context`.** `contextUsageState` supplies
+  the category sum, window and auto-compaction threshold to both views without
+  collecting `/context`'s file footer on every debug repaint. Provider reports
+  remain unchanged in `last turn`, cache and session rows. The active value is
+  never labelled provider-reported, including after a subsequent turn.
+- **Missing is not zero.** A host that supplies no active accounting falls
+  back to a single recorded exchange's prompt; if neither exists the headline
+  prints a dash and draws no fill. Turn totals are never an occupancy fallback.
+  An explicitly accounted zero is rendered as zero.
+- **The wire-byte estimator measures its own error.** Its `estimate` row
+  compares bytes/divisor to the provider count **from that same exchange**, not
+  to turn totals or the active local estimate.
+  `TestTheEstimateRowMeasuresItsOwnError` pins that it is never printed without
+  the comparison.
 - **The bar is painted from the percentage the row prints**, so a bar that
   disagreed with its own number is impossible. An unknown window draws no
   bar at all rather than a wrong one.
@@ -1821,19 +1912,19 @@ The keys are one set per view, plus the chrome keys that mean the same
 thing everywhere. A hint that names a key the panel ignores is worse than
 no hint, so the legend and the handler are written together.
 
-| key | Logs | Wire / Trajectory | Requests |
+| key | Logs | Prompt / Trajectory | Requests |
 |---|---|---|---|
 | `tab` / `shift+tab` / `←` / `→` | next / previous view | same | same |
-| `1` `2` `3` `4` `5` | jump to Logs / Wire / Trajectory / Requests / Context | same | same |
+| `1`–`6` | jump to Summary / Logs / Prompt / Trajectory / Requests / Context | same | same |
 | `↑`/`↓` (`k`/`j`) | scroll one row | move the cursor one row | move the cursor one row |
-| `pgup`/`pgdn` | page, one row short so the fold stays visible | page the *cursor*, not the window | same as Wire |
+| `pgup`/`pgdn` | page, one row short so the fold stays visible | page the *cursor*, not the window | same as Prompt |
 | `ctrl+u`/`ctrl+d` (`u`/`d`) | half-page | — (the list classifier has no half-page) | — |
 | `g` / `G` | top / end (end re-arms the tail) | first / last row | first / last row |
 | `enter` | — | fold the row; read it when it has nothing to fold; load a cold body (Trajectory) | read the exchange (rows are leaves); in Context, read the row's provenance |
 | `enter` (Context) | — | — | read the row's provenance (rows are leaves) |
 | `v` | — | read the cursor's row in full, whatever its fold state | same as `enter` |
 | `o` / `p` | — | expand all / collapse all | — (nothing folds) |
-| `s` | — | size order ↔ request order (Wire only) | — |
+| `s` | — | size order ↔ request order (Prompt only) | — |
 | `y` | — | copy the row, escapes stripped | same |
 | `f` | toggle auto-tail | — | — |
 | `esc` / `q` | close the panel | same (backs out of the reader first) | same |
@@ -1851,7 +1942,10 @@ pane and cycling to the next view does not.
 
 Mouse: a click on the bar switches view, a click on a row puts the cursor
 there and folds it, the wheel scrolls the visible view. Every other cell
-belongs to the host's drag-selection.
+belongs to the host's drag-selection. A wheel-selected window can contain
+only a step's detail lines: repainting keeps that window instead of snapping
+back to its owner's heading. Cursor navigation and folding resume following
+the selected row; pressing a detail line for a drag preserves the window.
 
 Five things that are easy to get wrong:
 
@@ -1875,8 +1969,11 @@ Five things that are easy to get wrong:
 - **The heading's height is recorded, not recomputed.** It comes from the
   host's facts, and asking again during a click could describe a frame that
   is not on screen.
-- **Every row is clipped to the width, once, in `Lines()`.** The host does
-  not clip horizontally, so a row one column too wide wraps and pushes the
+- **Every row is clipped to the width, once, in `Lines()`.** Embedded line
+  breaks, carriage returns and tabs are flattened before measurement, so one
+  frame entry is one physical terminal row. Full bodies retain their line
+  breaks in the reader's scrollable document. The host does not clip
+  horizontally, so a row one column too wide wraps and pushes the
   frame down by one. `ansi.Truncate` cuts at a cell boundary and closes the
   escapes; a rune count would cut a styled row mid-sequence and leave the
   colour on for everything below.
@@ -1899,7 +1996,7 @@ others. The surface's earlier bar was hand-rolled here and closed the
 active label with a foreground-only reset, which let the bold and the
 underline bleed into the rest of the row.
 
-### The Wire view's one table
+### The Prompt view's one table
 
 The three groups — the system instruction's sections, the tool
 declarations, the conversation's messages — are **one table of
@@ -1959,7 +2056,7 @@ level, not a taller first one: `v` (or `enter` on a row with nothing to
 fold) pulls the body on demand from the host.
 
 ```
-Pigasus CLI   Logs    Wire    Trajectory    Requests    Context   (←/→ or tab to cycle)
+Pigasus CLI   Logs    Prompt    Trajectory    Requests    Context   (←/→ or tab to cycle)
 
 └ traj/3 · tool  ·  raw
    tool run_command · tool call
@@ -2011,6 +2108,12 @@ is also what makes the wheel feel like the transcript's: the transcript
 scrolls its viewport, and a panel that scrolled its *cursor* on the wheel
 was the reason the two surfaces felt different.
 
+**Enter stays in the originating tab.** In Requests it opens the captured
+exchange reader; Esc returns to the Requests list, not Summary. The reader
+keeps that tab highlighted, including while changing JSON presentation.
+While the reader is open, unbound keys (including repeated Enter) are consumed
+rather than reaching the composer or the list below it.
+
 **The body comes from the host, not from the row.** `Seams.Read(id)` is a
 command, so a cold step's database read happens off the update loop; the
 answer is a `ReaderMsg` the host routes back. `ApplyReader` accepts it
@@ -2024,7 +2127,12 @@ intact; a key that closed the whole surface from here would lose the
 position the user had been reading through. The bar stays painted above
 the reader, so a click on a label leaves the body *and* switches view.
 
-**`t` reformats; the content never changes.** A part is reformatted only
+**`p` toggles pretty JSON; `t` cycles raw → JSON → YAML.** The reader
+opens Requests and individual Prompt tool declarations on indented JSON when
+any body part is valid JSON; other readers start on raw text. The `p pretty`
+hint stays ahead of secondary
+navigation keys so it is visible in a narrow terminal. The content never changes.
+A part is reformatted only
 if it parses as a top-level JSON object or array — a bare scalar like
 `1480000` is valid JSON and offering to "pretty" it would put a format key
 on the reader that changes nothing. A part the format cannot take is shown
@@ -2222,6 +2330,16 @@ The mode prefix is drawn for every mode that has a word. `plan`,
 stored-empty `""` — adds nothing, so its row is just the model. The three
 real modes are separate Shift+Tab stops and each names itself, so no stop
 renders identically to another.
+
+Each mode word takes one of the scheme's slots, so all three follow
+`/config`: `auto` the warning foreground, `plan` the accent, `accept-edits`
+the agent foreground. Two truecolour captures of the reference under two
+schemes agree on the slot and disagree on the value (`#CB4B16` under
+solarized light, `#F9AB00` under dark), which is the signature of a slot
+rather than a hard-coded colour; `palette.StatusModeColor` reads them from
+the scheme for that reason. Drawing `auto` at all is a deliberate
+divergence — agy 1.5.18 was measured painting no prefix for it — and
+`TestStatusModePrefixFollowsTheScheme` is what keeps the slot honest.
 
 The cycle is the one `official-docs/cli/modes.md` states:
 

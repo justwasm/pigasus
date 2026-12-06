@@ -61,12 +61,19 @@ func (d *Dispatcher) lsHandleCascadeUserInteraction(params json.RawMessage) (any
 	if err != nil {
 		return nil, &rpc.ErrorBody{Code: -32602, Message: "Invalid params", Data: err.Error()}, true
 	}
-	intr, ok := c.Pending().GetByStep(cue.TrajectoryID, cue.StepIndex)
+	trajID := cue.TrajectoryID
+	if trajID == "" {
+		// One conversation is one trajectory, and the answer arrives on the
+		// conversation it names: a client that sends only the step index is
+		// answering on the window it is looking at.
+		trajID = lsTrajectoryID(cascadeID)
+	}
+	intr, ok := c.Pending().GetByStep(trajID, cue.StepIndex)
 	if !ok {
 		return nil, &rpc.ErrorBody{
 			Code:    rpc.ErrCodeInteractionNotFound,
 			Message: "Interaction not found",
-			Data:    cue.TrajectoryID + ":" + strconv.Itoa(cue.StepIndex),
+			Data:    trajID + ":" + strconv.Itoa(cue.StepIndex),
 		}, true
 	}
 	now := time.Now().UTC()

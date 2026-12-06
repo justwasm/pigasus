@@ -39,15 +39,15 @@ package version
 // behavioural pin the remaining parity surfaces were re-evidenced
 // against.
 //
-// The installed binary now prints 1.5.19, and the recovered artifacts
-// under out/extracted-1.5.19/ were re-extracted from exactly that
-// release (seeds, //go:embed tree, web ZIP, descriptor protos, and the
-// changelog feed).
+// The reference evidence baseline is 1.5.25. The installed vendor binary
+// reports 1.5.25; out/extracted-1.5.25/ records its extracted assets and identity
+// (262,077,584 B, sha256 da2e790b0ee453a3ad5f2325afacc88d9fc1ff3136e377113ab2edaf15c3edb5).
+// The binary is the auto-updater's own download of the vendor's build, named
+// agy-1.5.17 on disk because the updater rewrites that slot; its `--version`
+// and its embedded changelog both say 1.5.25, and its predecessor (1.5.24,
+// 235,497,168 B) is preserved beside it as the .old file. No official tarball
+// checksum is claimed: the distribution download still fails (curl exit 56).
 //
-// The 1.5.18 → 1.5.19 delta is recorded in docs/guide/reference-drift.md
-// ("The 1.5.18 → 1.5.19 delta"). The bump is an evidence update, not a
-// behavioural claim: seeds moved 190,274 → 191,193 names, remote_agent_proxy
-// gained 140 lines of message surface, and the served changelog feed grew
-// 273,878 → 277,620 B. No live parity was performed — the reference account
-// is suspended, so the binary could be extracted but not driven.
-const Reference = "1.5.19"
+// This is an evidence pin, not a claim that every changelog item is implemented.
+// Older live captures keep their original captured_at values in the drift lock.
+const Reference = "1.5.25"

@@ -1,0 +1,30 @@
+NAME "Theme picker direct entry and multiword completion (1.5.24)"
+WINDOW 140 45
+TARGET both
+SETTINGS {"showTips":false,"colorScheme":"light"}
+
+# Exercise user-facing command routing, not just the handler's state.
+BOOT_BOTH
+WAIT_READY 15s
+TYPE "/theme"
+ENTER
+EXPECT_TEXT "Color Scheme" 10s
+EXPECT_TEXT "solarized light" 10s
+EXPECT_TEXT "Cancel" 10s
+SNAPSHOT "01_direct_scheme_picker"
+
+# Leave the option picker, then the config list.
+KEYS "Escape"
+SLEEP 500ms
+KEYS "Escape"
+SLEEP 500ms
+TYPE "/theme tok"
+EXPECT_TEXT "tokyo night" 10s
+KEYS "Tab"
+EXPECT_TEXT "tokyo night" 10s
+SNAPSHOT "02_multiword_completion"
+ENTER
+EXPECT_TEXT "Color scheme set to tokyo night" 10s
+SNAPSHOT "03_immediate_switch"
+DIFF
+CLEANUP

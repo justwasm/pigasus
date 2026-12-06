@@ -577,6 +577,27 @@ func pluginRPCCases() []struct {
 	}
 }
 
+// goneFromReferenceSchema lists the plugin RPCs this clone still answers but
+// the reference no longer declares, so the schema tests skip them instead of
+// failing on a method the descriptor has no entry for.
+//
+// 【一手】 Antigravity IDE 2.36.0 dropped two of the six marketplace RPCs:
+// `SearchMarketplaceCustomizations` and `GetSkillMarketplaceLink` are absent
+// from its LanguageServerService, while `SearchMarketplace`,
+// `GetMarketplaceCustomization`, `GetMarketplaceBundles` and
+// `GetMarketplaceFeatured` remain. Verified by diffing the 2.34.0 and 2.36.0
+// descriptor sets.
+//
+// The clone keeps answering both — the dispatcher code and the marketplace
+// store behind them still exist — so this is a deliberate superset rather
+// than a bug. Whether to DELETE the two handlers is a product decision, not a
+// schema one: a 2.36.0 client will never call them, and an older client
+// still might.
+var goneFromReferenceSchema = map[string]bool{
+	"SearchMarketplaceCustomizations": true,
+	"GetSkillMarketplaceLink":         true,
+}
+
 // TestThePluginAnswersParseWithTheReferenceSchema pins the thing the
 // Web UI actually breaks on: a *known* member with the wrong JSON type
 // fails the decode.
@@ -594,6 +615,9 @@ func TestThePluginAnswersParseWithTheReferenceSchema(t *testing.T) {
 		t.Fatalf("lsproto.Shared: %v", err)
 	}
 	for _, c := range pluginRPCCases() {
+		if goneFromReferenceSchema[c.method] {
+			continue
+		}
 		answer := callPluginRPC(t, d, c.method, c.params)
 		body, err := json.Marshal(answer)
 		if err != nil {
@@ -634,6 +658,9 @@ func TestThePluginAnswersOnlyUseMembersTheSchemaKnows(t *testing.T) {
 		t.Fatalf("lsproto.Shared: %v", err)
 	}
 	for _, c := range pluginRPCCases() {
+		if goneFromReferenceSchema[c.method] {
+			continue
+		}
 		md, ok := codec.OutputMessage(c.method)
 		if !ok {
 			t.Errorf("%s: the schema carries no answer for it", c.method)

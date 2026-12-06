@@ -20,15 +20,28 @@ func newTestCodec(t *testing.T) *Codec {
 	return c
 }
 
-// TestServiceMethodCount pins the size of the surface the web UI
-// speaks. The reference's LanguageServerService declares 378 RPCs
-// (added 5 methods in Antigravity 2.34.0: CloneGitHubRepo,
-// GetHubOAuthAccessToken, GetProjectTrustStatus, IncludeBundleMember,
-// SetWorkspaceTrust).
+// TestServiceMethodCount pins the size of the surface the web UI speaks.
+//
+// 【一手】 The reference's LanguageServerService declares 370 RPCs at
+// Antigravity 2.36.0, down from 378 at 2.34.0. That is a NET figure over a
+// large reshuffle, measured by diffing the two descriptor sets:
+//
+//	added   43 methods, almost all of them agent/remote-agent surface
+//	        (CreateRemoteAgent, ListRemoteAgents, WatchAgentRemoteSession,
+//	        ListAgentSidecars, ManageConversationSidecar, …)
+//	removed 51 methods, of which only 7 moved to ApiServerService
+//	        (GetMcpServerTemplates, GetTeamOrganizationalControls,
+//	        GetTranscription, RecordChatPanelSession, RecordEvent,
+//	        RecordSearchDocOpen, RecordSearchResultsView). The other 44 are
+//	        GONE from the descriptor closure entirely — the onboarding,
+//	        experiment, recording, replay and browser-whitelist families.
+//
+// None of the removed RPCs is called by this clone (checked by name across
+// the tree), so the drop is a contract change to record, not a breakage.
 func TestServiceMethodCount(t *testing.T) {
 	c := newTestCodec(t)
-	if got := c.MethodCount(); got != 378 {
-		t.Fatalf("MethodCount = %d, want 378", got)
+	if got := c.MethodCount(); got != 370 {
+		t.Fatalf("MethodCount = %d, want 370", got)
 	}
 	// Check new methods across releases:
 	for _, m := range []string{
@@ -42,15 +55,45 @@ func TestServiceMethodCount(t *testing.T) {
 		"SearchGcpProjects", "SubmitLoginAuthCode", "SwitchLoginToAuthCode",
 		"CloneGitHubRepo", "GetHubOAuthAccessToken", "GetProjectTrustStatus",
 		"IncludeBundleMember", "SetWorkspaceTrust",
+		// New at Antigravity 2.36.0 (the agent/remote-agent surface):
+		"CreateRemoteAgent", "ListRemoteAgents", "ListRemoteAgentIdentities",
+		"WatchAgentRemoteSession", "CreateAgentRemoteSession",
+		"ListAgentRemoteSessions", "ListAgentSidecars",
+		"ManageConversationSidecar", "ListAvailableModels",
 	} {
 		if !c.HasMethod(m) {
 			t.Errorf("expected method %s to exist", m)
 		}
 	}
 	// Check removed methods:
-	for _, m := range []string{"GetResolvedCascadeConfig", "GetWorkspaceGitHubPullRequests"} {
+	for _, m := range []string{
+		"GetResolvedCascadeConfig", "GetWorkspaceGitHubPullRequests",
+		// Removed at 2.36.0 and NOT relocated anywhere in the closure.
+		"AcceptTermsOfService", "SkipOnboarding", "ResetOnboarding",
+		"GetUserMemories", "GetUserTrajectory", "WellSupportedLanguages",
+		"StartScreenRecording", "SaveScreenRecording", "RecordLints",
+		"ImportFromCursor", "LoginWithBrowser", "MigrateApiKey",
+		"AddToBrowserWhitelist", "GetBrowserWhitelistFilePath",
+		"SetBaseExperiments", "UpdateDevExperiments", "GetUnleashData",
+		"StreamCascadePanelReactiveUpdates", "UpdateCascadeMemory",
+	} {
 		if c.HasMethod(m) {
-			t.Errorf("%s should have been removed", m)
+			t.Errorf("%s should have been removed at 2.36.0", m)
+		}
+	}
+	// The seven that MOVED to ApiServerService rather than vanishing are
+	// reached through a different service, and HasMethod is
+	// LanguageServerService-scoped, so they must now be ABSENT here. The move
+	// itself was verified against the descriptor set (see this test's
+	// comment); what this loop pins is that a future bump re-adding one to
+	// LanguageServerService does not go unnoticed.
+	for _, m := range []string{
+		"GetMcpServerTemplates", "GetTeamOrganizationalControls",
+		"GetTranscription", "RecordChatPanelSession", "RecordEvent",
+		"RecordSearchDocOpen", "RecordSearchResultsView",
+	} {
+		if c.HasMethod(m) {
+			t.Errorf("%s moved to ApiServerService at 2.36.0 and must not be on LanguageServerService", m)
 		}
 	}
 }

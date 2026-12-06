@@ -48,9 +48,19 @@ def descriptor_starts(data, name):
 
 
 def walk_end(buf, start, limit=16_000_000):
-    """End offset of the message starting at `start`, by walking top-level fields."""
+    """End offset of the message starting at `start`, by walking top-level fields.
+
+    A `FileDescriptorProto` carries exactly one field 1 (`name`). Go stores
+    the descriptors back to back in one read-only blob, so a second field 1
+    means the walk has run past this message into the next one — which is
+    what happened at 1.5.24, where `remote_agent_proxy` and
+    `trajectory_steps` walked 793 KB and 22 KB into their neighbours and
+    parsed as the *neighbouring* file (the name check then rejected them and
+    the proto looked unextractable).
+    """
     n = len(buf)
     i = start
+    seen_name = False
     while i < n and i - start < limit:
         try:
             tag, j = read_varint(buf, i)
@@ -59,6 +69,10 @@ def walk_end(buf, start, limit=16_000_000):
         field, wt = tag >> 3, tag & 7
         if field == 0:
             return i
+        if field == 1:
+            if seen_name:
+                return i
+            seen_name = True
         if wt == 0:
             try:
                 _, j = read_varint(buf, j)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -123,12 +124,23 @@ func (s *Status) classify(root string, a Artifact) {
 	}
 }
 
-// FindBinary returns the first reference `agy` path that exists, or "".
+// FindBinary returns the reference `agy` path that answers with the HIGHEST
+// `--version`, or "" when none is installed.
 //
-// Lookup order is $AGY_REF, ~/.local/bin/agy, then the Linux sandbox path
-// /workspace/agy/install/antigravity used by the committed evidence under
-// out/. This is the same order `internal/cli`'s changelog gate uses; both call
-// this function so the two cannot drift apart.
+// # Why "highest" and not "first that exists"
+//
+// The old order — $AGY_REF, ~/.local/bin/agy, the Linux sandbox path — assumed
+// the vendor's install point is the newest binary on the machine. It is not,
+// measured 2026-12-03: ~/.local/bin/agy was still the 1.5.22 install while
+// ~/.openagy/bin/agy-1.5.17 answered `--version` 1.5.23 (the auto-updater
+// rewrites a pinned file in place, so the FILENAME lies). Taking the first
+// existing path therefore reported the installed reference as 1.5.22 while a
+// 1.5.23 tree sat on disk, and
+// TestReferenceLock_ArtifactCaptionsAreCoherent then rejected the 1.5.23
+// evidence as "from a newer binary than we can run".
+//
+// So: collect every candidate, ask each one, keep the highest version. $AGY_REF
+// still wins outright when set — an operator naming a binary means it.
 func FindBinary() string {
 	if p := os.Getenv("AGY_REF"); p != "" {
 		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
@@ -137,15 +149,40 @@ func FindBinary() string {
 	}
 	var cands []string
 	if home, err := os.UserHomeDir(); err == nil {
-		cands = append(cands, filepath.Join(home, ".local", "bin", "agy"))
-	}
-	cands = append(cands, "/workspace/agy/install/antigravity")
-	for _, c := range cands {
-		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
-			return c
+		cands = append(cands,
+			filepath.Join(home, ".local", "bin", "agy"),
+			filepath.Join(home, ".openagy", "bin", "agy"),
+		)
+		versioned, _ := filepath.Glob(filepath.Join(home, ".openagy", "bin", "agy-*"))
+		for _, p := range versioned {
+			if strings.HasSuffix(p, ".old") {
+				continue
+			}
+			cands = append(cands, p)
 		}
 	}
-	return ""
+	cands = append(cands, "/workspace/agy/install/antigravity")
+
+	best := ""
+	bestVersion := ""
+	for _, c := range cands {
+		if fi, err := os.Stat(c); err != nil || fi.IsDir() {
+			continue
+		}
+		v, err := BinaryVersion(c)
+		if err != nil || v == "" {
+			// Unversioned but present: keep it only as a last resort, so a
+			// machine with one unreadable binary still gets a verdict.
+			if best == "" {
+				best = c
+			}
+			continue
+		}
+		if bestVersion == "" || CompareVersions(v, bestVersion) > 0 {
+			best, bestVersion = c, v
+		}
+	}
+	return best
 }
 
 // BinaryVersion runs `<bin> --version` and returns the trimmed output. The

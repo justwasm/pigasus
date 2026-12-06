@@ -36,6 +36,7 @@ import (
 	"github.com/justwasm/pigasus/internal/app/session/convstore"
 	"github.com/justwasm/pigasus/internal/core/backend"
 	"github.com/justwasm/pigasus/internal/core/tokenfmt"
+	"github.com/justwasm/pigasus/internal/core/wirelog"
 	"github.com/justwasm/pigasus/internal/features/tools/clipboard"
 	"github.com/justwasm/pigasus/internal/infra/backend/cloudcode"
 	"github.com/justwasm/pigasus/internal/ui/tuitools"
@@ -75,6 +76,10 @@ func (m *RootModel) contextWireState() debugpanel.WireState {
 	}
 	for _, msg := range msgs {
 		st.Images += len(msg.Images)
+	}
+	records := wirelog.Shared().Records()
+	if n := len(records); n > 0 {
+		st.LatestRequest = &records[n-1]
 	}
 	return st
 }
@@ -280,6 +285,13 @@ func (m *RootModel) contextTrajStep(s convstore.Step, foldedThrough int64) debug
 	case convstore.StepToolCall:
 		ts.Kind = debugpanel.TrajTool
 		ts.Summary = toolStepSummary(s)
+		// The batch the call shared, and how long it took. A concurrent batch
+		// is what makes N tool rows appear at once; without these the view
+		// cannot tell that from N sequential rows.
+		ts.BatchSize = s.BatchSize
+		ts.BatchIndex = s.BatchIndex
+		ts.StartedAt = s.StartedAt
+		ts.FinishedAt = s.FinishedAt
 		ts.Tokens = backend.ToolResultTokenCount(s.ToolResult)
 		switch {
 		case s.ToolResult != "" || len(s.RawPayload) > 0:

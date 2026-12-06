@@ -68,6 +68,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/justwasm/pigasus/geminicode"
 	"io"
 	"net/http"
 	"runtime"
@@ -80,8 +81,10 @@ import (
 // MendelUserAgentCLI is the identity the CLI's own Mendel read carries.
 //
 // It is the CLI's own — the reference's CLI sends the same one, and
-// the backend answers it the CLI's flag set.
-const MendelUserAgentCLI = "antigravity/cli/1.4.4 (aidev_client; os_type=darwin; arch=arm64; auth_method=consumer)"
+// the backend answers it the CLI's flag set. The version and the `cl=`
+// build number come from geminicode's measured 1.5.25 header so the two
+// cannot drift apart again.
+var MendelUserAgentCLI = geminicode.UserAgent()
 
 // MendelHubUserAgent returns the hub identity for a version.
 //
@@ -268,10 +271,7 @@ func fetchMendelFlagsFrom(ctx context.Context, host, accessToken string, body []
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", userAgent)
+	geminicode.SetRequestHeaders(req, accessToken)
 	client := &http.Client{Timeout: mendelTimeout}
 	resp, err := client.Do(req)
 	if err != nil {

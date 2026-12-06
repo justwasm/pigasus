@@ -1,7 +1,7 @@
 package main
 
 // slashprompts_reference.go — the reference's own body text for /plan, /goal
-// and /teamwork, recovered from the agy 1.5.19 binary.
+// and /teamwork, recovered from the agy 1.5.24 binary.
 //
 // These copies exist so checkSlashPrompt compares the clone's function against
 // the *reference*, not against itself. Calling the clone's own accessor would
@@ -9,19 +9,23 @@ package main
 // drifts — the exact false confidence this package was written to prevent. The
 // /learn and /grill-me pins live inline in slashprompts.go for the same reason.
 //
-// Recovery, per literal, re-measured on 1.5.19 (229,574,304 B, sha256
-// 757cf6cc…). The wrapper span is what `strings`-style extraction sees; the
+// Recovery, per literal, re-measured on 1.5.24 (235,497,168 B, SHA-256
+// 2a55687111c4328a8bcc21357c89f830f4af594a7e69925024f2b0fe7538c0f9).
+// The wrapper span is what `strings`-style extraction sees; the
 // body is that span minus the two tags:
 //
-//   - plan:     <PLAN> at 0x3fbf50e, 3,735 B span, 3,722 B of body, no %s.
+//   - plan:     <PLAN> at 0x41cfba5, 3,735 B span, 3,722 B of body, no %s.
 //               Unchanged since 1.5.18 — the transformed literal still equals
 //               the pin byte for byte.
-//   - goal:     bare at 0x3ec221f, 535 B, no wrapper (the one prompt-sending
+//   - goal:     bare at 0x40c2544, 535 B, no wrapper (the one prompt-sending
 //               command shipped bare); confirmed against a live capture.
-//   - teamwork: <TEAMWORK> at 0x3eec81d, 1,093 B span, 1,072 B of body, 1,103 B
+//   - teamwork: <TEAMWORK> at 0x40f1846, 1,093 B span, 1,072 B of body, 1,103 B
 //               once %[1]s -> invoke_subagent (x1) and %[2]s -> sentinel (x7)
 //               are filled; both names settled from a live capture. Unchanged
 //               since 1.5.18.
+//
+// Live-capture claims above and below describe the historical captures, not
+// a 1.5.24 wire revalidation. The binary re-measurement confirms literal text.
 //
 // Offsets are informational: slashprompts_binary_test.go re-derives each pin
 // from the installed binary by locating the tag, so the numbers below cannot
@@ -33,7 +37,7 @@ package main
 // pins drop it; the binary test asserts exactly that relationship rather than
 // hiding it.
 
-// PlanPromptReference is the agy 1.5.19 body (see the file header).
+// PlanPromptReference is the agy 1.5.24 body (see the file header).
 const PlanPromptReference = `The user is requesting that you think and plan carefully before executing the upcoming task.
 Carefully research the task, make sure that you and the user are aligned on the goals and requirements,
 create a detailed implementation plan artifact, and get user approval on the plan before making any code changes (besides artifacts)
@@ -102,10 +106,10 @@ Path: <Artifact Directory>/walkthrough.md
 
 Embed screenshots and recordings to visually demonstrate UI changes and user flows.`
 
-// GoalPromptReference is the agy 1.5.19 body (see the file header).
+// GoalPromptReference is the agy 1.5.24 body (see the file header).
 const GoalPromptReference = `The user has marked this task with /goal, indicating that this task is intended to run for a long time without user input, e.g. overnight. You should be extra thorough and only stop when you are confident the goal has been completely fulfilled. The system will force you to continue execution, prompting you to audit your work until completion. Once complete, include <!-- GOAL_COMPLETE --> in your response. If the user explicitly asked to stop or cancel this goal, include <!-- GOAL_CANCELLED --> in your response to cancel the goal.`
 
-// TeamworkPromptReference is the agy 1.5.19 body (see the file header).
+// TeamworkPromptReference is the agy 1.5.24 body (see the file header).
 const TeamworkPromptReference = `
 The user wants the sentinel multi-agent team to take on their request. Hand it
 over as it is—do not attempt the task yourself. If the request (after any slash
@@ -126,9 +130,9 @@ for the user, follow the instructions in each message. If the user asks how it
 is going, ask the sentinel subagent you started.
 `
 
-// SchedulePromptReference is the agy 1.5.19 /schedule expansion body.
+// SchedulePromptReference is the agy 1.5.24 /schedule expansion body.
 //
-// The literal at file offset 0x3e4297b, 74 B, no wrapper tag. Confirmed on the
+// The literal at file offset 0x4038f28, 74 B, no wrapper tag. Confirmed on the
 // wire: `/schedule run the tests every morning` produces a 437 B turn whose
 // expansion body is exactly this line.
 const SchedulePromptReference = "Please use the schedule tool to create a schedule as specified by the user"

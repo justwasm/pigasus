@@ -18,6 +18,6 @@ func (m *RootModel) statusContextWindow(model string) int {
 	state.contextModel = model
 	state.contextRegistry = reg
 	state.contextGeneration = generation
-	state.contextWindow = modelctx.ContextWindowFor(model)
+	state.contextWindow = modelctx.PublishedContextWindow(model)
 	return state.contextWindow
 }

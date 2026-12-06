@@ -46,11 +46,11 @@ type binaryPrompt struct {
 	// Open and Close are the wrapper tags. Empty Open means the literal is
 	// shipped bare and Want is the exact byte run at Offset.
 	Open, Close string
-	// Offset is the file offset the docs quote, measured at 1.5.19.
+	// Offset is the file offset the docs quote, measured at 1.5.24.
 	Offset int64
 	// Span is the whole literal including both tags (or the bare run).
 	Span int
-	// TrimLead is how many leading bytes of the body the pin drops. 1.5.19
+	// TrimLead is how many leading bytes of the body the pin drops. 1.5.24
 	// ships <LEARN> and <GRILL_ME> with a newline immediately inside the
 	// opening tag; the pins start at "The", so they drop it.
 	TrimLead int
@@ -61,8 +61,11 @@ type binaryPrompt struct {
 }
 
 // binaryPrompts is the measurement table. Every number here was read off the
-// 1.5.19 binary (229,574,304 B, sha256 757cf6cc…); the test re-reads them so
-// they cannot quietly become wrong.
+// 1.5.25 binary (262,077,584 B, SHA-256
+// da2e790b0ee453a3ad5f2325afacc88d9fc1ff3136e377113ab2edaf15c3edb5).
+// The bodies and spans did NOT move from 1.5.24; every offset did, because the
+// 1.5.25 build is 26.6 MB larger and each literal sits later in the file. The
+// test re-reads them so they cannot quietly become wrong.
 func binaryPrompts() []binaryPrompt {
 	filledSentence := "Check the `agy-customizations` skill in the skills section " +
 		"(including its relevant guide) and inspect existing workspace rules/skills " +
@@ -73,7 +76,7 @@ func binaryPrompts() []binaryPrompt {
 			Command:  "learn",
 			Open:     "<LEARN>",
 			Close:    "</LEARN>",
-			Offset:   0x3f2f69d,
+			Offset:   0x4772f2a,
 			Span:     1973,
 			TrimLead: 1,
 			// The template spells step 1 as `1. %s`; the reference fills it
@@ -86,7 +89,7 @@ func binaryPrompts() []binaryPrompt {
 			Command:  "grill-me",
 			Open:     "<GRILL_ME>",
 			Close:    "</GRILL_ME>",
-			Offset:   0x3ebedef,
+			Offset:   0x46f8b22,
 			Span:     491,
 			TrimLead: 1,
 			Want:     GrillMePromptReference,
@@ -95,7 +98,7 @@ func binaryPrompts() []binaryPrompt {
 			Command: "plan",
 			Open:    "<PLAN>",
 			Close:   "</PLAN>",
-			Offset:  0x3fbf50e,
+			Offset:  0x480a38d,
 			Span:    3735,
 			Want:    PlanPromptReference,
 		},
@@ -103,7 +106,7 @@ func binaryPrompts() []binaryPrompt {
 			Command: "teamwork",
 			Open:    "<TEAMWORK>",
 			Close:   "</TEAMWORK>",
-			Offset:  0x3eec81d,
+			Offset:  0x472bbae,
 			Span:    1093,
 			Fill: []string{
 				"%[1]s", "invoke_subagent",
@@ -113,13 +116,13 @@ func binaryPrompts() []binaryPrompt {
 		},
 		{
 			Command: "goal",
-			Offset:  0x3ec221f,
+			Offset:  0x46fc331,
 			Span:    535,
 			Want:    GoalPromptReference,
 		},
 		{
 			Command: "schedule",
-			Offset:  0x3e4297b,
+			Offset:  0x46718c3,
 			Span:    74,
 			Want:    SchedulePromptReference,
 		},

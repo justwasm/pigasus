@@ -484,6 +484,16 @@ func TestExecuteThinkerTask_CalCommand(t *testing.T) {
 	}
 }
 
+// TestExecuteThinkerTask_HistoryURLResolution resolves the changelog URL a
+// previous turn mentioned and fetches it.
+//
+// The fetch is live: the point is that the history's URL becomes the raw
+// URL, and only a real GET proves the whole path. When this machine cannot
+// reach the host at all the test has nothing to measure, so a transport
+// failure skips instead of failing. Measured 2026-12-06: curl against the
+// same URL answered `Recv failure: Connection reset by peer` while this
+// test failed with the same reset, which is how the skip below was
+// widened from DNS/dial to every transport-level failure.
 func TestExecuteThinkerTask_HistoryURLResolution(t *testing.T) {
 	history := []voice.LiveTurnRecord{
 		{
@@ -495,7 +505,7 @@ func TestExecuteThinkerTask_HistoryURLResolution(t *testing.T) {
 	// Task from model does not have URL in it, but refers to changelog
 	out, err := executeThinkerTask("/tmp", "Fetch and summarize the changes in version 1.5.10 from the antigravity-cli CHANGELOG.", history)
 	if err != nil {
-		if strings.Contains(err.Error(), "no such host") || strings.Contains(err.Error(), "dial tcp") {
+		if isUnreachableNetwork(err) {
 			t.Skipf("skipping offline network test: %v", err)
 		}
 		t.Fatalf("executeThinkerTask with history failed: %v", err)
@@ -508,6 +518,36 @@ func TestExecuteThinkerTask_HistoryURLResolution(t *testing.T) {
 	if !strings.Contains(out, "accept-edits") && !strings.Contains(out, "Orchestrator") {
 		t.Fatalf("expected output to contain 1.5.10 features, got:\n%s", out)
 	}
+}
+
+// isUnreachableNetwork reports whether err is this machine failing to reach
+// the host, rather than the request being wrong.
+//
+// A DNS miss, a dial failure and a reset mid-response are the same
+// condition from the test's point of view: nothing about the code under
+// test can be concluded. A non-2xx response is deliberately NOT in this
+// list — that is an answer, and the caller should see it fail.
+func isUnreachableNetwork(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	for _, marker := range []string{
+		"no such host",
+		"dial tcp",
+		"connection reset by peer",
+		"connection refused",
+		"connection timed out",
+		"i/o timeout",
+		"broken pipe",
+		"network is unreachable",
+		"TLS handshake timeout",
+	} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestExtractSearchQuery(t *testing.T) {

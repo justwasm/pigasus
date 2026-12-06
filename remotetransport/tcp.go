@@ -201,6 +201,15 @@ type TCPConfig struct {
 	// `{"instanceId":"<uuid>","status":"ok"}` — and the standalone
 	// language server (internal/lsserver) wires it.
 	HealthzHandler http.Handler
+	// ExtraRoutes are additional path→handler pairs registered on the mux
+	// before the Web UI fallback.
+	//
+	// The reference's hub mode answers `/auth` (the bootstrap-token
+	// exchange) next to `/healthz`, and the route must run before the
+	// Connect-RPC gate: a browser presents the bootstrap token *to get*
+	// the session token it will then present to the gate. Paths are exact
+	// matches.
+	ExtraRoutes map[string]http.Handler
 	// VoiceHandler optionally answers the /voice/ endpoints:
 	// /voice/health, /voice/chats, /voice/recordings, /voice/recordings/delete, /voice/ws.
 	VoiceHandler http.Handler

@@ -1,10 +1,11 @@
 package tui
 
 import (
+	"testing"
+
 	"github.com/justwasm/pigasus/internal/features/models"
 	"github.com/justwasm/pigasus/internal/features/models/configtest"
 	"github.com/justwasm/pigasus/internal/features/models/modelctx"
-	"testing"
 )
 
 func TestStatusContextSnapshotRefreshesOnProviderSave(t *testing.T) {
@@ -21,7 +22,7 @@ func TestStatusContextSnapshotRefreshesOnProviderSave(t *testing.T) {
 			}
 		}
 	}
-	if got := m.statusContextWindow("gemini-3.8-flash-high"); got != modelctx.ContextWindowFor("gemini-3.8-flash-high") {
+	if got := m.statusContextWindow("gemini-3.8-flash-high"); got != modelctx.PublishedContextWindow("gemini-3.8-flash-high") {
 		t.Fatal("switching model reused stale context window")
 	}
 }

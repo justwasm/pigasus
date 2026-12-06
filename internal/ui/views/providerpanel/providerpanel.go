@@ -111,20 +111,21 @@ type Form struct {
 // constants below are the single source of truth for both the form and the
 // write.
 const (
-	FieldID               = "ID"
-	FieldName             = "Name"
-	FieldType             = "Type"
-	FieldBaseURL          = "Base URL"
-	FieldAPIURL           = "API URL"
-	FieldAPIKey           = "API Key"
-	FieldTimeout          = "Timeout (s)"
-	FieldRetries          = "Max retries"
-	FieldUpstream         = "Upstream id"
-	FieldContext          = "Context window"
-	FieldMaxTokens        = "Max output tokens"
-	FieldCompactThreshold = "Compact threshold"
-	FieldEffort           = "Reasoning effort"
-	FieldTiers            = "Reasoning tiers"
+	FieldID                               = "ID"
+	FieldName                             = "Name"
+	FieldType                             = "Type"
+	FieldBaseURL                          = "Base URL"
+	FieldAPIURL                           = "API URL"
+	FieldAPIKey                           = "API Key"
+	FieldTimeout                          = "Timeout (s)"
+	FieldRetries                          = "Max retries"
+	FieldUpstream                         = "Upstream id"
+	FieldContext                          = "Context window"
+	FieldMaxTokens                        = "Max output tokens"
+	FieldCompactThreshold                 = "Compact threshold"
+	FieldCompactAssistantMessageThreshold = "Compact assistant message threshold (0 = off)"
+	FieldEffort                           = "Reasoning effort"
+	FieldTiers                            = "Reasoning tiers"
 )
 
 // FormInputWidth is the width of the form's text input.
@@ -293,6 +294,11 @@ func ModelFields(m models.ProviderModel, isNew bool) []FormField {
 		FormField{Label: FieldMaxTokens, Value: strconv.Itoa(m.DefaultMaxTokens)},
 		FormField{Label: FieldCompactThreshold, Value: strconv.Itoa(m.CompactThreshold), Placeholder: "tokens (0 = default)"},
 		FormField{
+			Label:       FieldCompactAssistantMessageThreshold,
+			Value:       strconv.Itoa(m.CompactAssistantMessageThreshold),
+			Placeholder: "active assistant messages (0 = off)",
+		},
+		FormField{
 			Label:   FieldEffort,
 			Value:   effort,
 			Kind:    FieldChoice,
@@ -380,6 +386,9 @@ func ProviderModel(f *Form, existing models.ProviderModel) (models.ProviderModel
 	}
 	if v := f.IntValue(FieldCompactThreshold); v > 0 {
 		entry.CompactThreshold = v
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(f.Value(FieldCompactAssistantMessageThreshold))); err == nil {
+		entry.CompactAssistantMessageThreshold = v
 	}
 	if v := strings.TrimSpace(f.Value(FieldEffort)); v != "" {
 		entry.ReasoningEffort = v

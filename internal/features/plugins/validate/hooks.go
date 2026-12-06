@@ -178,24 +178,16 @@ func hookErrorText(msg string) string {
 }
 
 // scanValidateMCPServers counts MCP servers from mcp.json (if Agent Plugins spec) or mcp_config.json.
+//
+// 【一手】 agy 1.5.25, measured 2026-12-05: under the spec the count is
+// the loadable servers of mcp.json alone. A spec plugin whose mcp.json held
+// `{"b":{}}` (the loader skips a server with no transport) and whose
+// mcp_config.json held one healthy server reported `mcpServers: 0` — the
+// counter does not fall back to mcp_config.json, and it does not count a
+// server the loader never registers.
 func scanValidateMCPServers(tree fs.FS, rep *Report) {
 	if rep.AgentPluginsSpec {
-		mcpRaw, mcpErr := fs.ReadFile(tree, "mcp.json")
-		if mcpErr == nil {
-			mcpRaw = bytes.TrimPrefix(mcpRaw, utf8BOM)
-			var config struct {
-				MCPServers map[string]json.RawMessage `json:"mcpServers"`
-			}
-			if err := json.Unmarshal(mcpRaw, &config); err == nil && len(config.MCPServers) > 0 {
-				rep.Components.MCPServers = len(config.MCPServers)
-			} else {
-				var flat map[string]json.RawMessage
-				if err2 := json.Unmarshal(mcpRaw, &flat); err2 == nil {
-					delete(flat, "$schema")
-					rep.Components.MCPServers = len(flat)
-				}
-			}
-		}
+		rep.Components.MCPServers = len(loadableMCPServerNames(tree, "mcp.json"))
 		if _, err := fs.Stat(tree, "mcp_config.json"); err == nil {
 			rep.Findings = append(rep.Findings, Finding{
 				Severity: SeverityWarning,
@@ -203,18 +195,15 @@ func scanValidateMCPServers(tree fs.FS, rep *Report) {
 				Message:  "ignored while enable-agent-plugins-spec is on: declare the servers in mcp.json too, and the fields it can't express in mcp_config.json",
 			})
 		}
-		if rep.Components.MCPServers > 0 {
-			return
-		}
-	} else {
-		if _, err := fs.Stat(tree, "mcp.json"); err == nil {
-			schemaVal := agentPluginsSchemaPrefix + agentPluginsVersion + "/plugin.schema.json"
-			rep.Findings = append(rep.Findings, Finding{
-				Severity: SeverityWarning,
-				File:     "mcp.json",
-				Message:  fmt.Sprintf("never loaded: mcp.json is read only for Agent Plugins plugins (plugin.json \"$schema\": %q). Move the servers to mcp_config.json", schemaVal),
-			})
-		}
+		return
+	}
+	if _, err := fs.Stat(tree, "mcp.json"); err == nil {
+		schemaVal := agentPluginsSchemaPrefix + agentPluginsVersion + "/plugin.schema.json"
+		rep.Findings = append(rep.Findings, Finding{
+			Severity: SeverityWarning,
+			File:     "mcp.json",
+			Message:  fmt.Sprintf("never loaded: mcp.json is read only for Agent Plugins plugins (plugin.json \"$schema\": %q). Move the servers to mcp_config.json", schemaVal),
+		})
 	}
 
 	raw, err := fs.ReadFile(tree, "mcp_config.json")

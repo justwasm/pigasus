@@ -8,26 +8,26 @@ import (
 	"github.com/justwasm/pigasus/palette"
 )
 
-// TestColorSchemePreviewMovesTheCardOnly is the regression test for the
-// four elements the user reported as changing when agy's do not.
+// TestColorSchemePreviewReachesTheChrome pins that the preview is not
+// confined to the card beside the options.
 //
-// 【一手】 agy 1.5.18, measured through tuialign (46_scheme_chrome_fixed),
-// arrows in the Color Scheme submenu, light → dark, nothing committed:
+// 【一手】 agy 1.5.25 changelog: "Improved `/theme` so navigating options
+// live-previews the hovered color scheme across the entire CLI without
+// saving to disk and restores the previous scheme when you press `Esc`."
 //
-//	preview card border   #DADCE0 -> #3C4043   (the card previews)
-//	banner body text      #5F6368 -> #5F6368   (the chrome does not)
-//	composer rules        #DADCE0 -> #DADCE0   (the chrome does not)
-//	"Keyboard:" footer    #5F6368 -> #5F6368   (the chrome does not)
-//	option marker         #4285F4 -> #4285F4   (the chrome does not)
+// The chrome is the host's, so the panel's job is to ask for it on every
+// move: the seam must see the hovered scheme. The card is still drawn
+// from the same hovered scheme by BuildPreviewLines, and both must move.
 //
-// The panel draws the card from the hovered scheme on its own, so a move
-// must change the card and leave the process's scheme — and therefore
-// every other row on the screen — exactly where it was.
-func TestColorSchemePreviewMovesTheCardOnly(t *testing.T) {
+// This replaces the 1.5.18 regression test (`46_scheme_chrome_fixed`)
+// that pinned the opposite: the chrome staying on the committed scheme
+// while only the card moved. 1.5.25 changed that behaviour.
+func TestColorSchemePreviewReachesTheChrome(t *testing.T) {
 	testHome(t, map[string]any{"colorScheme": "light"})
 
+	var applied []string
 	p := New(Seams{ApplyTheme: func(scheme string) tea.Cmd {
-		t.Errorf("a move inside the submenu applied %q globally", scheme)
+		applied = append(applied, scheme)
 		return nil
 	}})
 	p.SetCursor(rowIndex(t, p, "Color Scheme"))
@@ -36,25 +36,20 @@ func TestColorSchemePreviewMovesTheCardOnly(t *testing.T) {
 		t.Fatal("expected the submenu to be open")
 	}
 
-	before, _ := palette.CurrentScheme()
-	footerBefore := p.footerBytes(t)
-
 	// Walk from "light" (index 1) to "dark" (index 4).
 	for i := 0; i < 3; i++ {
 		p.HandleKey(tea.Key{Code: tea.KeyDown})
 	}
 
-	after, _ := palette.CurrentScheme()
-	if after != before {
-		t.Errorf("the process's scheme moved on a preview: %q -> %q", before, after)
+	if len(applied) != 3 {
+		t.Fatalf("each move must ask the host to repaint, got %v", applied)
 	}
-	if got := p.footerBytes(t); got != footerBefore {
-		t.Errorf("the \"Keyboard:\" footer changed on a preview:\n got %q\nwant %q", got, footerBefore)
+	if applied[len(applied)-1] != "dark" {
+		t.Fatalf("the last preview = %q, want %q", applied[len(applied)-1], "dark")
 	}
 
-	// The card itself must have moved, or the test above proves nothing:
-	// a panel that previewed nothing at all would pass every assertion so
-	// far.
+	// The card itself must still take the hovered scheme, or the preview
+	// would be invisible inside the panel that owns it.
 	if !strings.Contains(p.cardBytes(t), palette.Schemes["dark"].Border.Seq(false)) {
 		t.Error("the preview card did not take the hovered scheme's border colour")
 	}
@@ -65,15 +60,4 @@ func (p *Panel) cardBytes(t *testing.T) string {
 	t.Helper()
 	row := p.Rows()[rowIndex(t, p, "Color Scheme")]
 	return strings.Join(p.colorSchemePreviewLines(row, p.rawDisplayValue(row)), "\n")
-}
-
-// footerBytes is the panel's "Keyboard:" legend row as it renders now.
-func (p *Panel) footerBytes(t *testing.T) string {
-	t.Helper()
-	row := p.Rows()[rowIndex(t, p, "Color Scheme")]
-	lines := p.colorSchemePreviewLines(row, p.rawDisplayValue(row))
-	if len(lines) == 0 {
-		t.Fatal("the preview rendered no lines")
-	}
-	return lines[len(lines)-1]
 }

@@ -25,13 +25,10 @@
 //
 // # What it deliberately does not do
 //
-// It does not parse the body. The model wire has three dialects (CloudCode's
-// protobuf-shaped JSON, the Gemini REST shape, and whatever an OpenAI- or
-// Anthropic-compatible gateway speaks), and a package in tier 1 must not
-// grow a parser per dialect to answer a question the reader can answer by
-// looking. The body is kept as text; the analysis the /logs view shows
-// (host, path, status, timing, size) comes from the request line and the
-// response status, which every dialect shares.
+// It does not decode complete model responses or depend on provider packages.
+// The body is kept as text. A bounded stream observer recognizes only generated
+// output fields needed for first-output timing; unsupported or oversized frames
+// leave that timing unknown rather than substituting HTTP-header latency.
 package wirelog
 
 import (
@@ -86,14 +83,19 @@ type Record struct {
 	// Started is when the request was sent; Duration is how long the
 	// exchange took end to end, including the response body.
 	//
-	// TTFB is how long the first response byte took. For a streamed turn
-	// the two answer different questions: a large Duration with a small
-	// TTFB is a long answer arriving steadily, while both large is an
-	// endpoint that took its time to start. It is zero for a request that
-	// got no response.
+	// TTFB measures arrival of HTTP response headers, not generated output.
+	// It is zero for a request that got no response or yielded no body bytes.
 	Started  time.Time
 	Duration time.Duration
 	TTFB     time.Duration
+
+	// FirstToken is the elapsed time to the Read yielding the first recognized
+	// complete stream frame with generated text, thinking or tool-call output.
+	// Unrecognized frames are ignored; earlier output in those cannot be timed.
+	// It is not HTTP-header TTFB or a provider-side token timestamp. Zero means
+	// unknown (including nonstream JSON, unsupported formats and oversized frames).
+	// Only live captures populate it; existing records are not backfilled.
+	FirstToken time.Duration
 
 	// Method and URL are the request line as sent. URL keeps the query
 	// string (an endpoint puts its key in it, and the key is redacted —
@@ -135,8 +137,15 @@ type Record struct {
 	RequestBytes  int64
 	ResponseBytes int64
 
+	// PayloadStats is counted at request construction, not from the capped body.
+	// An empty Protocol means no builder-supplied metrics are available.
+	PayloadStats PayloadStats
+
 	// PromptTokens and CompletionTokens are the token counts reported by
 	// the provider for this exchange, or 0 if unparsed or not reported.
+	// Gemini completion uses candidatesTokenCount, not thoughtsTokenCount.
+	// FirstToken may begin with thinking, so completion/(Duration-FirstToken)
+	// is approximate output throughput, not an all-generated-token rate.
 	// TotalTokens is prompt + completion (or provider total).
 	PromptTokens     int
 	CompletionTokens int

@@ -31,6 +31,10 @@ type Board struct {
 	isDone  bool
 	monitor *MonitorStatus
 
+	// mentionIssues are the mentions in the current posts that reach no one:
+	// an unknown name, a killed member, or an inactive one (agy 1.5.25).
+	mentionIssues []MentionIssue
+
 	focusPane    int  // PaneCoordinator (0), PanePosts (1), PaneMessage (2), PaneWorkers (3), PaneMonitor (4)
 	zoomed       bool // zoomed to full screen
 	showMessage  bool // whether message pane is shown
@@ -206,10 +210,34 @@ func (b *Board) ApplySnapshot(snap *SwarmSnapshot) {
 	prevPostCount := len(b.posts)
 	b.posts = snap.Posts
 
+	// Report mentions that reach no one, so a stalled post is visible instead
+	// of silent (agy 1.5.25). Issues are advisory: an unknown or killed
+	// mention is a warning, and MentionIssues exposes them for the host.
+	b.mentionIssues = nil
+	rosterByName := make(map[string]Member, len(snap.Members))
+	for _, mem := range snap.Members {
+		rosterByName[mem.Name] = mem
+	}
+	for _, post := range snap.Posts {
+		b.mentionIssues = append(b.mentionIssues, CheckMentions(post.Body, rosterByName)...)
+	}
+
 	if b.follow && len(b.posts) > prevPostCount {
 		b.postsCursor = len(b.posts) - 1
 	}
 	b.normalizeCursors()
+}
+
+// MentionIssues returns the mention problems found in the current posts, so a
+// host can surface a warning beside the board instead of letting a post sit
+// unread (agy 1.5.25).
+func (b *Board) MentionIssues() []MentionIssue {
+	if b == nil {
+		return nil
+	}
+	out := make([]MentionIssue, len(b.mentionIssues))
+	copy(out, b.mentionIssues)
+	return out
 }
 
 // Title returns the swarm title.

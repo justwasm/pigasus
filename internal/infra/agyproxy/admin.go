@@ -277,14 +277,22 @@ func doctorPrintRegistry(opts AdminOptions, reg *models.Registry, regErr error) 
 		fmt.Fprintf(opts.Out, "registry    %s: %v\n", models.ProvidersPath(), regErr)
 		return
 	}
-	fmt.Fprintf(opts.Out, "registry    %s (%d model%s)\n", models.ProvidersPath(), reg.Len(), plural(reg.Len()))
-	for _, m := range reg.List() {
+	// The count comes from the same bindings as the rows: Registry.Len counts
+	// only models written in the file, while List also expands provider presets.
+	bindings, err := bindModels(reg.List())
+	if err != nil {
+		fmt.Fprintf(opts.Out, "registry    %s: invalid model catalogue: %v\n", models.ProvidersPath(), err)
+		return
+	}
+	fmt.Fprintf(opts.Out, "registry    %s (%d model%s)\n", models.ProvidersPath(), len(bindings), plural(len(bindings)))
+	for _, binding := range bindings {
+		m := binding.model
 		display := m.DisplayName
 		if display == "" {
 			display = m.Name
 		}
 		fmt.Fprintf(opts.Out, "            %-16s %-20s %-10s → %-20s %s\n",
-			m.Name, display, m.Provider, m.ExternalModelName, Placeholder(m))
+			binding.slug, display, m.Provider, m.ExternalModelName, binding.placeholder)
 	}
 }
 

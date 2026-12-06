@@ -289,7 +289,7 @@ func (a *ACPV1Agent) Initialize(ctx context.Context, params *acp1.InitializeRequ
 	}
 	caps.SessionCapabilities.AdditionalDirectories = &acp1.SessionAdditionalDirectoriesCapabilities{}
 	caps.Meta = map[string]jsontext.Value{
-		"antigravity": jsontext.Value(`{"tier":true,"systemPrompt":{"append":true}}`),
+		"antigravity": jsontext.Value(autoReviewCapabilityMeta),
 	}
 
 	authMethods := []acp1.AuthMethod{

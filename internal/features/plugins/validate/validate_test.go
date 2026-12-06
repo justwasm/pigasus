@@ -235,7 +235,7 @@ func TestCheck_SchemaManifestFindings(t *testing.T) {
 	t.Run("supported Agent Plugins schema is noted", func(t *testing.T) {
 		got := check(t, fstest.MapFS{
 			"plugin.json": file(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"spec-plugin"}`),
-			"mcp.json":    file(`{"mcpServers":{"one":{},"two":{}}}`),
+			"mcp.json":    file(`{"mcpServers":{"one":{"type":"stdio","command":"true"},"two":{"type":"stdio","command":"true"}}}`),
 		}, "plugin.json")
 		if !got.ManifestOK || !got.Report.AgentPluginsSpec {
 			t.Errorf("supported schema not recognized: %+v", got)

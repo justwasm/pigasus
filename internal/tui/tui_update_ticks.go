@@ -597,6 +597,13 @@ func (m *RootModel) canConsumeAltEsc() bool {
 		// would make the key look dead in a composer whose own editor
 		// owns Esc.
 		m.session.store.BashMode ||
+		// Transcript mode owns Esc the same way: it is the documented way
+		// out of the mode. Buffering the key to see whether an alt pair
+		// follows swallowed it — measured: Esc on an open transcript left
+		// the mode up (the panel still Browse, the bar still drawn), because
+		// consumeAltEsc returned consumed=true and handleTranscriptKey never
+		// ran.
+		m.transcript().Active() ||
 		m.prompt.HasInputSelection() {
 		return false
 	}

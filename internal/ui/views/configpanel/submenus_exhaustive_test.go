@@ -131,14 +131,15 @@ func TestExhaustive_EveryRowSubmenuInteraction(t *testing.T) {
 	}
 }
 
-// TestExhaustive_ColorSchemePreviewIsCardOnly verifies that moving through
-// the Color Scheme submenu previews nothing globally and Esc reverts
-// nothing — the preview is the card, not the frame around it.
+// TestExhaustive_ColorSchemePreviewIsWholeCLI verifies that moving through
+// the Color Scheme submenu previews each hovered scheme globally and that
+// Esc restores the scheme the picker opened with.
 //
-// 【一手】 agy 1.5.18 (tuialign 46_scheme_chrome_fixed): the chrome stays on
-// the committed scheme while the card follows the cursor, so there is no
-// global application to make and none to undo.
-func TestExhaustive_ColorSchemePreviewIsCardOnly(t *testing.T) {
+// 【一手】 agy 1.5.25 changelog: "navigating options live-previews the
+// hovered color scheme across the entire CLI without saving to disk and
+// restores the previous scheme when you press `Esc`". The 1.5.18
+// card-only measurement (`46_scheme_chrome_fixed`) no longer applies.
+func TestExhaustive_ColorSchemePreviewIsWholeCLI(t *testing.T) {
 	testHome(t, map[string]any{"colorScheme": "dark"})
 
 	var applied []string
@@ -167,14 +168,14 @@ func TestExhaustive_ColorSchemePreviewIsCardOnly(t *testing.T) {
 	p.HandleKey(tea.Key{Code: tea.KeyEnter}) // Open submenu
 
 	p.HandleKey(tea.Key{Code: tea.KeyDown}) // move the preview cursor
-	if len(applied) != 0 {
-		t.Errorf("a move in Color Scheme applied a theme: %v", applied)
+	if len(applied) != 1 || applied[0] != "solarized dark" {
+		t.Fatalf("a move in Color Scheme must preview the hovered scheme: %v", applied)
 	}
 
-	// Esc closes the submenu; the committed scheme was never disturbed.
+	// Esc closes the submenu and puts the entry scheme back.
 	p.HandleKey(tea.Key{Code: tea.KeyEsc})
-	if len(applied) != 0 {
-		t.Errorf("Esc applied a theme: %v", applied)
+	if len(applied) != 2 || applied[1] != "dark" {
+		t.Fatalf("Esc must restore the entry scheme: %v", applied)
 	}
 }
 

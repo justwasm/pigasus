@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/justwasm/pigasus/actor"
+	"github.com/justwasm/pigasus/internal/core/apierror"
 	"github.com/justwasm/pigasus/internal/core/backend"
 	"github.com/justwasm/pigasus/internal/core/compaction"
 	"github.com/justwasm/pigasus/internal/features/models/modelctx"
@@ -188,6 +189,7 @@ type job struct {
 	tokensBefore     int
 	tokensAfter      int
 	strategy         string
+	reason           string
 	sync             bool
 	started          time.Time
 	done             chan struct{}
@@ -358,39 +360,102 @@ func (p *Policy) BeforeStep(ctx context.Context, act *actor.Actor, probe actor.C
 	p.mu.Lock()
 	enabled := p.profile.Enabled
 	p.mu.Unlock()
-	if !enabled {
+	assistantLimit, _ := modelctx.ConfiguredCompactAssistantMessageThreshold(p.cfg.Model)
+	if !enabled && assistantLimit <= 0 && probe.Rejected == nil {
 		return actor.CheckpointDecision{}, nil
 	}
 
 	view := act.Trajectory().CheckpointView()
 	p.refreshRequests(act)
 	projected := p.projected(probe, view)
-	hard := p.hard(projected)
+	if probe.Rejected != nil {
+		return p.afterRejection(ctx, probe, view, projected)
+	}
+	countHit := assistantLimit > 0 && assistantMessages(view.Steps, view.Pending) >= assistantLimit
+	hard := (enabled && p.hard(projected)) || countHit
 
 	// Apply an asynchronous summary that finished since the last call.
-	if decision, handled, err := p.takePending(ctx, hard, projected); handled {
+	if decision, handled, err := p.takePending(ctx, hard, projected, view, assistantLimit); handled {
 		return decision, err
 	}
 
-	if !p.should(probe, projected, hard) {
+	if !countHit && (!enabled || !p.should(probe, projected, hard)) {
 		return actor.CheckpointDecision{}, nil
 	}
 
-	plan, ok := p.plan(view, probe, projected)
+	plan, ok := p.plan(view, probe, projected, assistantLimit)
 	if !ok {
+		if countHit {
+			return actor.CheckpointDecision{}, fmt.Errorf("%w: assistant history threshold reached with no foldable steps", actor.ErrCheckpointRequired)
+		}
 		return actor.CheckpointDecision{}, nil
+	}
+	if countHit {
+		plan.reason = "assistant_messages"
 	}
 
 	// The reference's SAME_MODEL profiles are synchronous; a hard-limit call
-	// must be synchronous regardless of the profile.
+	// or active-history count threshold must be synchronous regardless of the profile.
 	if p.profile.IsSync || hard {
-		return p.runSync(ctx, plan, hard)
+		return p.runSync(ctx, plan, hard, view, assistantLimit)
 	}
 	return p.startAsync(plan), nil
 }
 
+// afterRejection answers a model call the provider refused.
+//
+// Only one rejection class is recognised: the history is too long. The
+// context is then folded as far as it goes, synchronously, regardless of
+// whether the profile or the count trigger is enabled — the user is already at
+// the wall, and a threshold that was going to fire later cannot help now.
+//
+// Anything else — an unrelated 400, a failure with nothing left to fold, a
+// summary that fails — returns no decision, which leaves the actor holding the
+// provider's own error. That is deliberate: inventing a checkpoint for a
+// request the provider rejected for another reason would replace history and
+// still fail.
+//
+// 【一手】 xingchi's Responses endpoint answers `400
+// session_turn_limit_exceeded` at 100 assistant messages (99 -> 200, 100 and
+// 101 -> 400; commit b18004e8). The token/count triggers are both opt-in, so
+// a session that reached the cap before they were configured had no path back
+// into the turn.
+func (p *Policy) afterRejection(ctx context.Context, probe actor.CheckpointProbe, view actor.CheckpointView, projected int) (actor.CheckpointDecision, error) {
+	if !apierror.IsHistoryLimitErr(probe.Rejected) {
+		return actor.CheckpointDecision{}, nil
+	}
+	// A retained tail must not carry a single assistant message: the
+	// request that was just refused held all of them.
+	plan, ok := p.plan(view, probe, projected, foldEveryAssistantMessage)
+	if !ok {
+		return actor.CheckpointDecision{}, nil
+	}
+	plan.reason = "history_rejected"
+	plan.sync = true
+	return p.runForced(ctx, plan)
+}
+
+// foldEveryAssistantMessage is the count the rejection path plans with: the
+// planner retains assistant messages while the tail is at or above it, so one
+// means "retain none".
+const foldEveryAssistantMessage = 1
+
+// runForced writes the summary and applies it, or reports that nothing could
+// be written.
+func (p *Policy) runForced(ctx context.Context, j *job) (actor.CheckpointDecision, error) {
+	p.emitStart(j)
+	p.summarize(ctx, j)
+	if j.err != nil {
+		p.emitEnd(j, j.err)
+		return actor.CheckpointDecision{}, nil
+	}
+	decision := p.decision(j, j.tokensBefore)
+	p.emitEnd(j, nil)
+	return decision, nil
+}
+
 // takePending applies (or reports) an asynchronous summary.
-func (p *Policy) takePending(ctx context.Context, hard bool, projected int) (actor.CheckpointDecision, bool, error) {
+func (p *Policy) takePending(ctx context.Context, hard bool, projected int, view actor.CheckpointView, assistantLimit int) (actor.CheckpointDecision, bool, error) {
 	p.mu.Lock()
 	j := p.pending
 	if j == nil {
@@ -408,6 +473,10 @@ func (p *Policy) takePending(ctx context.Context, hard bool, projected int) (act
 			}
 			return actor.CheckpointDecision{}, true, nil
 		}
+		if err := validateAssistantCut(j.included, view, assistantLimit); err != nil {
+			p.emitEnd(j, err)
+			return actor.CheckpointDecision{}, true, err
+		}
 		decision := p.decision(j, projected)
 		p.emitEnd(j, nil)
 		return decision, true, nil
@@ -416,7 +485,7 @@ func (p *Policy) takePending(ctx context.Context, hard bool, projected int) (act
 		if hard {
 			select {
 			case <-j.done:
-				return p.takePending(ctx, hard, projected)
+				return p.takePending(ctx, hard, projected, view, assistantLimit)
 			case <-ctx.Done():
 				return actor.CheckpointDecision{}, true, ctx.Err()
 			case <-p.baseCtx.Done():
@@ -428,7 +497,7 @@ func (p *Policy) takePending(ctx context.Context, hard bool, projected int) (act
 }
 
 // runSync writes the summary on the turn's context.
-func (p *Policy) runSync(ctx context.Context, j *job, hard bool) (actor.CheckpointDecision, error) {
+func (p *Policy) runSync(ctx context.Context, j *job, hard bool, view actor.CheckpointView, assistantLimit int) (actor.CheckpointDecision, error) {
 	j.sync = true
 	p.emitStart(j)
 	p.summarize(ctx, j)
@@ -438,6 +507,10 @@ func (p *Policy) runSync(ctx context.Context, j *job, hard bool) (actor.Checkpoi
 			return actor.CheckpointDecision{}, fmt.Errorf("%w: %v", actor.ErrCheckpointRequired, j.err)
 		}
 		return actor.CheckpointDecision{}, nil
+	}
+	if err := validateAssistantCut(j.included, view, assistantLimit); err != nil {
+		p.emitEnd(j, err)
+		return actor.CheckpointDecision{}, err
 	}
 	decision := p.decision(j, j.tokensBefore)
 	p.emitEnd(j, nil)
@@ -476,6 +549,11 @@ func (p *Policy) summarize(ctx context.Context, j *job) {
 	attempts := 0
 	if p.profile.RetryMaxRetries > 0 {
 		attempts = p.profile.RetryMaxRetries
+	}
+	// A count-triggered summary is meant to get ahead of a remote history cap.
+	// Replaying the same summary payload after rejection cannot make progress.
+	if j.reason == "assistant_messages" {
+		attempts = 0
 	}
 	delay := time.Duration(p.profile.RetryInitialSleepMS) * time.Millisecond
 	if delay <= 0 {
@@ -518,17 +596,32 @@ func (p *Policy) summarize(ctx context.Context, j *job) {
 
 // plan snapshots the transcript and the cut. It returns false when there is
 // nothing to summarize.
-func (p *Policy) plan(view actor.CheckpointView, probe actor.CheckpointProbe, projected int) (*job, bool) {
+func (p *Policy) plan(view actor.CheckpointView, probe actor.CheckpointProbe, projected, assistantLimit int) (*job, bool) {
 	keep := p.profile.MovingWindowSize
 	if keep < 0 {
 		keep = 0
 	}
+	if keep > len(view.Steps) {
+		keep = len(view.Steps)
+	}
 	cut := len(view.Steps) - keep
+	// A count threshold must make progress even with an oversized moving
+	// window. Keep complete steps so tool calls and results stay paired.
+	remaining := assistantMessages(view.Steps[cut:], view.Pending)
+	for assistantLimit > 0 && remaining >= assistantLimit && cut < len(view.Steps) {
+		remaining -= assistantMessageCount(view.Steps[cut].Messages)
+		cut++
+		keep--
+	}
+	if assistantLimit > 0 && remaining >= assistantLimit {
+		return nil, false
+	}
 	if cut <= 0 {
 		// A hard limit cannot keep the moving window if that leaves
 		// nothing to summarize: fold every completed step instead.
 		if p.hard(projected) {
 			cut = len(view.Steps)
+			keep = 0
 		}
 		if cut <= 0 {
 			return nil, false
@@ -572,9 +665,49 @@ func (p *Policy) plan(view actor.CheckpointView, probe actor.CheckpointProbe, pr
 		steps:            steps,
 		tokensBefore:     projected,
 		strategy:         p.profile.Strategy,
+		reason:           "threshold",
 		started:          p.cfg.Now(),
 		done:             make(chan struct{}),
 	}, true
+}
+
+// assistantMessages counts active history messages, including tool-only assistant
+// messages. This conservative local metric is not a serialized protocol count.
+func assistantMessages(steps []actor.CheckpointStep, pending []actor.ConversationMessage) int {
+	count := 0
+	for _, step := range steps {
+		count += assistantMessageCount(step.Messages)
+	}
+	return count + assistantMessageCount(pending)
+}
+
+// assistantMessageCount counts roles without treating parallel tool calls as replies.
+func assistantMessageCount(messages []actor.ConversationMessage) int {
+	count := 0
+	for _, message := range messages {
+		if message.Role == actor.RoleAssistant {
+			count++
+		}
+	}
+	return count
+}
+
+// validateAssistantCut checks the retained tail before publishing a summary or
+// mutating policy state, including steps produced after an async job was planned.
+func validateAssistantCut(included int, view actor.CheckpointView, limit int) error {
+	if limit <= 0 {
+		return nil
+	}
+	var tail []actor.CheckpointStep
+	for _, step := range view.Steps {
+		if step.GlobalIndex > included {
+			tail = append(tail, step)
+		}
+	}
+	if assistantMessages(tail, view.Pending) >= limit {
+		return fmt.Errorf("%w: compacted assistant history still reaches configured threshold", actor.ErrCheckpointRequired)
+	}
+	return nil
 }
 
 // refreshRequests carries the user requests a previous checkpoint already
@@ -627,6 +760,7 @@ func (p *Policy) decision(j *job, projected int) actor.CheckpointDecision {
 		Apply:               true,
 		ResumeText:          resume,
 		Summary:             j.summary.Text,
+		UserRequests:        append([]string(nil), j.userRequests...),
 		Model:               j.model,
 		Strategy:            j.strategy,
 		IncludedThroughStep: j.included,
@@ -718,7 +852,7 @@ func (p *Policy) emitStart(j *job) {
 	}
 	p.cfg.Emit(Event{
 		Phase:        EventStart,
-		Reason:       "threshold",
+		Reason:       j.reason,
 		Strategy:     j.strategy,
 		Model:        j.model,
 		Steps:        j.steps,
@@ -738,7 +872,7 @@ func (p *Policy) emitEnd(j *job, err error) {
 	}
 	ev := Event{
 		Phase:        EventEnd,
-		Reason:       "threshold",
+		Reason:       j.reason,
 		Strategy:     j.strategy,
 		Model:        j.model,
 		Steps:        j.steps,

@@ -138,10 +138,30 @@ otherwise. Pass-through copies the request method, `Authorization`,
 `x-goog-*`, `User-Agent` and body, and relays the response status, headers and
 body without buffering; only the custom-model calls are translated.
 
-Custom models are advertised as `MODEL_PLACEHOLDER_M<N>` (djb2 of the display
-name, `N` in 400..599) and their `custom-…` slug is appended to every
-`agentModelSorts[].groups[].modelIds`. Upstream models are never removed and
-merging is idempotent.
+Custom models are advertised as `MODEL_PLACEHOLDER_M<N>` (`N` in 400..599).
+The display-name hash supplies the preferred slot; when two models hash to the
+same slot, the one with the lower catalogue-id key keeps it and the other moves
+to the next free slot. The order of the registry file therefore never changes
+an allocation. The same allocation is used when advertising entries and
+routing requests; more than 200 custom models is an explicit error.
+
+Unambiguous upstream model names retain their existing catalogue slugs. When
+multiple configured entries share a slug, each gets a normalized
+`<provider>/<registry-id>` slug instead (for example
+`kakou-deepseek-v4.1-flash` and `hiyo-free-deepseek-v4.1-flash`). If two
+qualified slugs normalize to the same id (`a-b`+`c` vs `a`+`b-c`), the later
+one in catalogue-id order gets a numeric suffix. These ids are appended to
+`agentModelSorts[].groups[].modelIds`, so every entry stays selectable.
+Provider-qualified references (`kakou/deepseek-v4.1-flash`) and variant
+suffixes on the advertised slug are accepted for routing; an ambiguous bare
+reference does not select an arbitrary provider. Upstream models are never
+removed and merging is idempotent.
+
+Not handled: an upstream entry that already uses a custom model's slug or
+placeholder keeps its key, so that custom model is not advertised by the
+merge. Custom placeholders live in 400..599, which no upstream capture has
+used; a slug collides only when a configured upstream id equals a Google
+model id.
 
 The last successful upstream catalogue is also kept, in memory for the life
 of the proxy process. If a refresh fails — timeout, connection reset,
@@ -153,9 +173,12 @@ every upstream id mid-session, and the next turn failed with
 refresh happened to succeed. A cold start that has never reached Google still
 gets the custom-only reply, because that is the case it exists for.
 
-A request is treated as a custom model when the model string contains the
-placeholder, the slug, the registry name or the external model name
-(case-insensitive).
+A request is treated as a custom model when it names the allocated
+placeholder (with or without `models/`), the canonical slug, the
+provider-qualified name, or the `custom-` alias, case-insensitively. Loose
+matches — registry name, external name, display name, or a decorated id such
+as `custom-<slug>-high` — are accepted only when exactly one configured model
+matches.
 
 ## Capture
 

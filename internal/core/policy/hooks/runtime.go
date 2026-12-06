@@ -160,9 +160,16 @@ type Runtime struct {
 //
 // A handler that fails does not decide: the failure is recorded in the
 // outcome's Problems and the remaining handlers still run. A handler
-// that writes no JSON has no opinion, and a handler that writes a
-// decision the documentation does not name is treated as a prompt — the
-// conservative reading of an unusable answer.
+// that writes no JSON has no opinion.
+//
+// 【一手】 agy 1.5.25 changed the third case. A handler that writes a
+// decision the documentation does not name used to be read as a prompt
+// (the conservative reading of an unusable answer); since 1.5.25 the
+// embedded hooks guide's "Error Handling" section says such answers,
+// together with every other execution failure, "fail open so a broken
+// hook does not block tool calls". It is recorded in Problems and does
+// not decide. Blocking now requires exit code 0 and an explicit
+// {"decision": "deny"}.
 func (r *Runtime) Fire(ctx context.Context, ev Event, in Input) Outcome {
 	out := Outcome{Decision: DecisionAllow}
 	if r == nil {
@@ -178,16 +185,33 @@ func (r *Runtime) Fire(ctx context.Context, ev Event, in Input) Outcome {
 		res, err := r.run(ctx, entry, in)
 		if err != nil {
 			out.Problems = append(out.Problems, err.Error())
+			// A required hook fails closed: the organization asked for it to
+			// gate this event, so an execution failure denies rather than
+			// delegating (agy 1.5.25: organization-required hooks remain
+			// enforced while user and workspace hooks fail open).
+			if entry.Required {
+				out.requireDeny("required hook " + strconv.Quote(entry.Hook) + " failed: " + err.Error())
+			}
 			continue
 		}
 		out.Ran++
-		out.merge(ev, res)
+		out.merge(ev, entry, res)
 	}
 	return out
 }
 
+// requireDeny records a fail-closed deny, keeping the strongest existing answer.
+func (o *Outcome) requireDeny(reason string) {
+	if decisionRank(o.Decision) < decisionRank(DecisionDeny) {
+		o.Decision = DecisionDeny
+	}
+	if o.Reason == "" {
+		o.Reason = reason
+	}
+}
+
 // merge folds one handler's answer into the outcome.
-func (o *Outcome) merge(ev Event, res Output) {
+func (o *Outcome) merge(ev Event, entry Entry, res Output) {
 	if len(res.InjectSteps) > 0 {
 		o.InjectSteps = append(o.InjectSteps, res.InjectSteps...)
 	}
@@ -219,8 +243,22 @@ func (o *Outcome) merge(ev Event, res Output) {
 	}
 	decision, ok := ParseDecision(res.Decision)
 	if !ok {
+		// 【一手】 agy 1.5.25, the embedded hooks guide's "Error Handling":
+		// "Execution failures in user and workspace hooks.json hooks
+		// (non-zero exit code, missing binary, timeout, invalid JSON, or
+		// unrecognized decision) are logged and fail open so a broken
+		// hook does not block tool calls." A handler that wants to block
+		// must exit 0 and print {"decision":"deny"}. The answer is still
+		// reported as a problem; it just no longer decides.
+		//
+		// A required hook is the exception the same section names:
+		// organization-required hooks remain enforced, so an unusable
+		// answer from one denies.
 		o.Problems = append(o.Problems, "unknown decision "+strconv.Quote(res.Decision))
-		decision = DecisionAsk
+		if entry.Required {
+			o.requireDeny("required hook " + strconv.Quote(entry.Hook) + " gave an unusable decision " + strconv.Quote(res.Decision))
+		}
+		return
 	}
 	if decisionRank(decision) <= decisionRank(o.Decision) {
 		return

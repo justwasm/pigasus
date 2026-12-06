@@ -214,8 +214,8 @@ func TestDispatchPrintSlash_Rejections(t *testing.T) {
 	for n := range printSlashRejections {
 		names = append(names, n)
 	}
-	if len(names) != 26 {
-		t.Fatalf("expected 26 rejected commands (including /record alias), got %d", len(names))
+	if len(names) != 27 {
+		t.Fatalf("expected 27 rejected commands (including /record alias), got %d", len(names))
 	}
 	for _, name := range names {
 		res := dispatchPrintSlash("/"+name, fs)

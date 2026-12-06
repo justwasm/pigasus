@@ -84,16 +84,9 @@ func (m *RootModel) recordTurnUsage(meta *backend.ChunkMeta) {
 	m.observeTokenAlignment()
 }
 
-// observeTokenAlignment feeds the session's estimator one sample: the bytes
-// the last request actually put on the wire against the occupancy the
-// provider reported for it.
-//
-// Occupancy, not billing. The provider's prompt count excludes cache reads
-// for some dialects (Anthropic says so outright; DeepSeek's
-// prompt_cache_hit_tokens is reported beside the total), and calibrating a
-// bytes-per-token divisor against the *billed* number would teach the
-// estimator that a cache-heavy session runs at ~19 bytes per token. The
-// cache count is added back here for exactly that reason.
+// observeTokenAlignment pairs bytes and reported usage from the same exchange.
+// A turn can contain many requests: its aggregate token usage cannot calibrate
+// the last request's bytes. The process-ring scope is diagnostic, not occupancy.
 func (m *RootModel) observeTokenAlignment() {
 	if m == nil {
 		return
@@ -103,21 +96,10 @@ func (m *RootModel) observeTokenAlignment() {
 		return
 	}
 	last := recs[len(recs)-1]
-	if last.RequestBytes <= 0 {
+	if last.RequestBytes <= 0 || last.PromptTokens <= 0 {
 		return
 	}
-	prompt := int(atomic.LoadInt64(&m.session.store.LastTurnPromptTokens))
-	cached := int(atomic.LoadInt64(&m.session.store.LastTurnCachedTokens))
-	completion := int(atomic.LoadInt64(&m.session.store.LastTurnCompletionTokens))
-	// LastTurnPromptTokens is already occupancy for the dialects that fold
-	// the cache counters in (Anthropic via AnthropicInputTokens, [OI] via
-	// prompt_tokens which includes cached). For a dialect that reports the
-	// miss count only, the cache count is what turns it into occupancy.
-	occupancy := prompt
-	if cached > 0 && cached > prompt {
-		occupancy = cached
-	}
-	tokenfmt.Observe(int(last.RequestBytes), occupancy, completion, cached)
+	tokenfmt.Observe(int(last.RequestBytes), last.PromptTokens, last.CompletionTokens, 0)
 }
 
 func (m *RootModel) externalStateFor() *statusline.State {
@@ -290,14 +272,9 @@ func (m *RootModel) contextUsedPercent() float64 {
 	if model == "" {
 		return 0
 	}
-	// PromptTokens in the latest turn represents the active context window size.
-	// Accumulating session prompt tokens across all turns calculates total billing usage,
-	// which would overflow the single-turn context window and result in 3000%+ figures.
-	prompt := int(atomic.LoadInt64(&m.session.store.LastTurnPromptTokens))
-	if prompt <= 0 {
-		prompt, _ = m.sessionTokenTotals()
-	}
-	return statusline.ContextUsedPercent(prompt, m.statusContextWindow(model))
+	// Turn usage is cumulative across model calls; use the shared active window.
+	usage := m.contextUsageState()
+	return statusline.ContextUsedPercent(usage.TotalUsed(), usage.ContextMax)
 }
 
 // deadcode: staged (context usage percentage seam tested in engine_plan_test.go)
@@ -374,7 +351,15 @@ func (m *RootModel) Artifacts() []compaction.ArtifactRef {
 }
 
 func (m *RootModel) contextState() contextpanel.State {
-	ctxMax := modelctx.PublishedContextWindow(m.session.model)
+	st := m.contextUsageState()
+	st.TotalCheckpoints, st.ActiveCheckpointIndex, st.ActiveCheckpointStart, st.ActiveCheckpointEnd, st.HistoricalCheckpoints = m.checkpointStats()
+	st.FileSections = m.collectContextFileSections()
+	return st
+}
+
+// contextUsageState supplies the active token accounting shared by both context views.
+func (m *RootModel) contextUsageState() contextpanel.State {
+	ctxMax := m.statusContextWindow(m.session.model)
 	if ctxMax <= 0 {
 		ctxMax = contextpanel.MaxContextTokens
 	}
@@ -431,8 +416,6 @@ func (m *RootModel) contextState() contextpanel.State {
 	} else {
 		st.CheckpointBuffer = resumeTokens
 	}
-	st.TotalCheckpoints, st.ActiveCheckpointIndex, st.ActiveCheckpointStart, st.ActiveCheckpointEnd, st.HistoricalCheckpoints = m.checkpointStats()
-	st.FileSections = m.collectContextFileSections()
 	return st
 }
 
@@ -489,16 +472,10 @@ func (m *RootModel) contextModel() string {
 func (m *RootModel) streamingTokenCounts() (user, agent, tool int) {
 	user, agent, tool = m.sessionTokenCounts()
 	user = contextpanel.AdjustStreamingUserTokens(m.SessionMessages(), user)
-	hasCompacted := m.session.store.CompactJustHappened ||
-		m.session.store.CompactTokensAfter > 0 ||
-		m.conversation.compactedToolSteps > 0 ||
-		contextpanel.CheckpointBufferTokens(m.SessionMessages()) > 0
-	if hasCompacted {
-		agent += len(m.conversation.liveReplyBuf) / 4
-	} else {
-		completed := atomic.LoadInt64(&m.session.store.SessionCompletionTokens)
-		lastTurn := atomic.LoadInt64(&m.session.store.LastTurnCompletionTokens)
-		agent = contextpanel.StreamingAgentTokens(completed, lastTurn, len(m.conversation.liveReplyBuf))
+	messages := m.SessionMessages()
+	idx := m.conversation.liveReplyIdx
+	if idx < 0 || idx >= len(messages) || messages[idx].Role != "assistant" || messages[idx].Content != m.conversation.liveReplyBuf {
+		agent += backend.UserContentTokenCount(m.conversation.liveReplyBuf)
 	}
 	return user, agent, tool
 }
@@ -518,13 +495,8 @@ func (m *RootModel) sessionTokenCounts() (user, agent, tool int) {
 		m.conversation.compactedToolSteps > 0 ||
 		contextpanel.CheckpointBufferTokens(m.SessionMessages()) > 0
 
-	if hasCompacted {
-		agent = contextpanel.AgentMessageTokens(m.SessionMessages())
-	} else {
-		completed := atomic.LoadInt64(&m.session.store.SessionCompletionTokens)
-		lastTurn := atomic.LoadInt64(&m.session.store.LastTurnCompletionTokens)
-		agent = contextpanel.AgentTokens(completed, lastTurn)
-	}
+	// Billing aggregates repeated model calls; only retained messages occupy context.
+	agent = contextpanel.AgentMessageTokens(m.SessionMessages())
 
 	// The tool results the model actually carries are the steps after the
 	// latest compaction's boundary: the summary stands in for everything
@@ -799,24 +771,23 @@ func (m *RootModel) debugPanel() *debugpanel.Panel {
 	return m.overlays.panel.debugp
 }
 
-// debugContextState is the Context view's facts: what the provider reported,
-// what the recorder measured, and the window they have to fit in.
-//
-// Every number here is read from the place that owns it. The occupancy is
-// the last turn's *reported* prompt tokens — not the session total, which is
-// billing and grows without bound, and not the estimator, which is the
-// number this view exists to check. The measured sizes are the recorder's,
-// because it is the only thing in the process that counted the bytes that
-// actually left.
+// debugContextState combines current active accounting with historical provider
+// reports and measured wire sizes. The active count shares /context's compaction
+// boundary; a pre-compaction report must not masquerade as current occupancy.
 func (m *RootModel) debugContextState() debugpanel.ContextState {
+	usage := m.contextUsageState()
+	activeTokens := usage.TotalUsed()
 	st := debugpanel.ContextState{
-		Model:     m.contextModel(),
-		Width:     m.viewport.width,
-		Messages:  m.session.messageCount(),
-		Streaming: m.conversation.streaming,
+		ActiveTokens:        &activeTokens,
+		CompactJustHappened: usage.CompactJustHappened,
+		Model:               m.contextModel(),
+		Width:               m.viewport.width,
+		Messages:            m.session.messageCount(),
+		Streaming:           m.conversation.streaming,
+		Activity:            m.debugClientActivity(),
 	}
-	st.WindowTokens = m.statusContextWindow(m.contextModel())
-	st.AutoCompactTokens, st.AutoCompactSpec = modelctx.AutoCompactWindow(m.contextModel())
+	st.WindowTokens = usage.ContextMax
+	st.AutoCompactTokens, st.AutoCompactSpec = usage.AutoCompactTokens, usage.AutoCompactOverrideSpec
 
 	st.LastPromptTokens = int(atomic.LoadInt64(&m.session.store.LastTurnPromptTokens))
 	st.LastCompletionTokens = int(atomic.LoadInt64(&m.session.store.LastTurnCompletionTokens))
@@ -826,10 +797,10 @@ func (m *RootModel) debugContextState() debugpanel.ContextState {
 	st.EstimateDivisor = tokenfmt.SessionDivisor()
 	st.Compactions = compaction.History()
 
-	// The newest exchange is the request the last turn put on the wire, and
-	// its body is the only size in this report that was measured rather
-	// than estimated.
+	// The newest retained exchange is process-scoped and need not belong to
+	// this conversation. Its bytes and usage stay paired for diagnostics.
 	recs := wirelog.Shared().Records()
+	st.Requests = recs
 	if n := len(recs); n > 0 {
 		last := recs[n-1]
 		st.Wire = &last

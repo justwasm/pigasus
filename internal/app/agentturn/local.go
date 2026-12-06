@@ -463,7 +463,16 @@ func emitError(err error, emit func(agentlink.Frame) bool) {
 	}
 	text := err.Error()
 	var he *apierror.HTTPError
-	if errors.As(err, &he) && he.IsScopeMismatch() {
+	if notice := apierror.FiveHourLimitMessageErr(err); notice != "" {
+		// The rolling 5-hour limit is a quota, not a transient failure:
+		// show the reference's sentence instead of the upstream payload.
+		text = notice
+	} else if notice := apierror.TermsViolationMessage(err); notice != "" {
+		// A terms-of-service 403 carries the server's own sentence and an
+		// appeal link; err.Error() would prefix it with the transport and
+		// could fall back to the raw payload.
+		text = notice
+	} else if errors.As(err, &he) && he.IsScopeMismatch() {
 		text = text + " " + apierror.OAuthScopeHintMessage
 	}
 	emit(agentlink.Frame{Kind: agentlink.KindNotice, Notice: &agentlink.Notice{

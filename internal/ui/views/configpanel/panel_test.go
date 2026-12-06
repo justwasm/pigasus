@@ -944,17 +944,19 @@ func TestColorSchemePreviewCardRendering(t *testing.T) {
 //
 // The theme is the host's, so the panel asks for it through the seam —
 // the panel only decides *when* the scheme changes.
-// TestColorSchemeLiveThemeUpdate pins when the theme is applied: only when
-// the choice is committed or cycled, never while the cursor walks the
-// submenu.
+// TestColorSchemeLiveThemeUpdate pins when the theme is applied: on every
+// move inside the Color Scheme submenu, so the whole interface previews the
+// hovered scheme; Esc puts the entry scheme back; ←/→ cycles the row live
+// and persists it.
 //
-// 【一手】 agy 1.5.18 (tuialign 46_scheme_chrome_fixed): pressing ↓ in the
-// Color Scheme submenu recolours the preview card alone — the banner, the
-// two rules around the prompt, the "Keyboard:" footer and the status row
-// all stay on the committed scheme (measured #5F6368 → #5F6368 under
-// light → dark) while the card's own border moves (#DADCE0 → #3C4043).
-// The card is drawn from the hovered scheme by BuildPreviewLines, so the
-// panel has nothing to apply on a move.
+// 【一手】 agy 1.5.25 changelog: "Improved `/theme` so navigating options
+// live-previews the hovered color scheme across the entire CLI without
+// saving to disk and restores the previous scheme when you press `Esc`."
+//
+// This supersedes the 1.5.18 measurement (`tuialign
+// 46_scheme_chrome_fixed`) that the chrome stayed on the committed scheme:
+// 1.5.25 is what the clone aligns to, and it moved the preview out of the
+// card and onto the whole interface.
 func TestColorSchemeLiveThemeUpdate(t *testing.T) {
 	testHome(t, map[string]any{"colorScheme": "terminal"})
 	var applied []string
@@ -971,20 +973,20 @@ func TestColorSchemeLiveThemeUpdate(t *testing.T) {
 		t.Fatal("expected the submenu to be open")
 	}
 
-	// 2. Walking the values applies nothing: the card is the preview.
+	// 2. Walking the values repaints the whole interface in each one.
 	p.HandleKey(tea.Key{Code: tea.KeyDown})
 	p.HandleKey(tea.Key{Code: tea.KeyDown})
-	if len(applied) != 0 {
-		t.Fatalf("a move inside the submenu applied a theme: %v", applied)
+	if len(applied) != 2 || applied[0] != "light" || applied[1] != "solarized light" {
+		t.Fatalf("a move inside the submenu must preview the hovered scheme, got %v", applied)
 	}
 
-	// 3. Esc closes without applying anything — there was nothing to undo.
+	// 3. Esc closes and restores the scheme the picker opened with.
 	p.HandleKey(tea.Key{Code: tea.KeyEsc})
 	if p.SubmenuOpen() {
 		t.Fatal("expected the submenu to close")
 	}
-	if len(applied) != 0 {
-		t.Fatalf("Esc applied a theme: %v", applied)
+	if len(applied) != 3 || applied[2] != "terminal" {
+		t.Fatalf("Esc must restore the entry scheme, got %v", applied)
 	}
 
 	// 4. ←/→ on the main list cycles live and persists.
@@ -992,7 +994,7 @@ func TestColorSchemeLiveThemeUpdate(t *testing.T) {
 	if !handled || cmd == nil {
 		t.Fatalf("expected KeyRight to return handled=true and a clear-screen command")
 	}
-	if len(applied) != 1 || applied[0] != "light" {
+	if len(applied) != 4 || applied[3] != "light" {
 		t.Fatalf("expected exactly the committed theme %q, got %v", "light", applied)
 	}
 	if got := p.SettingValue(rowIndex(t, p, "Color Scheme")); got != "light" {

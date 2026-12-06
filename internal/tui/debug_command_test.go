@@ -202,7 +202,7 @@ func TestTheViewArgumentWorksUnderBothNames(t *testing.T) {
 	t.Setenv(clilog.EnvLog, "")
 	clilog.Init()
 
-	for _, line := range []string{"/debug wire", "/logs wire", "/debug ctx", "/logs context"} {
+	for _, line := range []string{"/debug prompt", "/logs prompt", "/debug wire", "/logs wire", "/debug ctx", "/logs context"} {
 		m := newRootModel(nil, "", "", "", "", false)
 		m.viewport.width, m.viewport.height = 120, 20
 		if !m.openSlashPanelArgs(strings.Fields(line)[0][1:], strings.Fields(line)[1]) {

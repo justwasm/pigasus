@@ -92,6 +92,37 @@ type lsCascadeConfig struct {
 	// UseDbTrajectory is the reference's own "the trajectory is in the
 	// db" flag. The Web UI sets it when it continues a conversation.
 	UseDbTrajectory bool `json:"useDbTrajectory"`
+	// HistoryTurns is the conversation as a client knows it. The host reads
+	// its own store, but that store is only as good as its reach: a
+	// conversation started on another machine, or one whose file the host
+	// cannot see, would run without its earlier turns. A client that sends
+	// them wins, because it is the one that ran the conversation.
+	HistoryTurns []struct {
+		Role string `json:"role"`
+		Text string `json:"text"`
+	} `json:"historyTurns"`
+}
+
+// lsHistoryFromRequest converts a request's history turns to the type the
+// prompt builder reads. An empty answer means "the client sent none" and the
+// host falls back to its own store.
+func lsHistoryFromRequest(cfg lsCascadeConfig) []cascades.HistoryTurn {
+	if len(cfg.HistoryTurns) == 0 {
+		return nil
+	}
+	out := make([]cascades.HistoryTurn, 0, len(cfg.HistoryTurns))
+	for _, t := range cfg.HistoryTurns {
+		role := strings.TrimSpace(t.Role)
+		text := strings.TrimSpace(t.Text)
+		if text == "" {
+			continue
+		}
+		if role == "" {
+			role = "user"
+		}
+		out = append(out, cascades.HistoryTurn{Role: role, Text: text})
+	}
+	return out
 }
 
 // lsCascadeConfigModel resolves the model the Web UI's picker chose

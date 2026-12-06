@@ -301,14 +301,9 @@ func AgentTokens(sessionCompletionTokens, lastTurnCompletionTokens int64) int {
 func AgentMessageTokens(messages []backend.Message) int {
 	var total int
 	for _, msg := range messages {
-		if msg.Role != "assistant" {
-			continue
+		if msg.Role == "assistant" {
+			total += backend.UserContentTokenCount(msg.WireText())
 		}
-		wire := msg.WireContent
-		if wire == "" {
-			wire = backend.WrapUserContent(msg.Content, "", false, time.Now())
-		}
-		total += backend.UserContentTokenCount(wire)
 	}
 	return total
 }

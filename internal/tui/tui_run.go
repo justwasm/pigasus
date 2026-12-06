@@ -196,6 +196,12 @@ func (m *RootModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if mod, cmd, handled := m.updateMouseAndMiscMsg(msg); handled {
 		return mod, cmd
 	}
+	// A /remote-control switch finishes off the Update goroutine; its result
+	// arrives here so the screen can report it.
+	if done, ok := msg.(remoteSwitchDoneMsg); ok {
+		m.invalidateViewCache()
+		return m, m.handleRemoteSwitchDone(done)
+	}
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		return m.updateKeyMsg(msg)
@@ -433,6 +439,30 @@ func initTUIRootModel(fs *flag.FlagSet, be backend.Client, modelName, unavailabl
 	m.session.agentBody = agents.AgentBody(agents.CustomAgentFromFlags(fs))
 	if m.session.agentBody != "" {
 		m.session.agentName = strings.TrimSpace(cliflags.StringValue(fs, "agent"))
+	}
+	// --remote-host runs the whole conversation on another machine over the
+	// mesh: the turn engine is the remote one, so a prompt goes there and the
+	// answer comes back as frames the TUI already renders. /terminal uses the
+	// same connection (see mesh_remote.go), because a host grants one session
+	// per (client, target) pair.
+	//
+	// The connection itself is lazy — the first turn or the first /terminal
+	// opens it — so a session that does neither pays nothing for the flag.
+	if host := strings.TrimSpace(cliflags.StringValue(fs, "remote-host")); host != "" {
+		m.session.remoteHost = host
+		engine, err := m.meshEngine()
+		if err != nil {
+			// Fall back to the local engine with a visible reason rather than
+			// opening a TUI whose every turn would fail. The message is
+			// human-readable: the raw error is a protobuf dump, and what the
+			// user needs to know is which host failed and what to try.
+			m.session.remoteHostWarning = meshFallbackReason(host, err)
+			m.session.remoteHost = ""
+		} else {
+			m.turn.engine = engine
+			m.remote.SetAttached(true)
+			m.session.remoteAgent = true
+		}
 	}
 	m.reloadVimSettings()
 	m.overlays.announceQueue.Load()
@@ -736,6 +766,10 @@ func runTUIProgram(m *RootModel, fs *flag.FlagSet, altScreen bool, canonicalCwd 
 		defer stopPerfSig()
 	}
 	defer m.CloseAllTerminals()
+	// The remote session is released on exit: a mesh session keeps the host's
+	// one slot occupied until it is closed, and a killed TUI would otherwise
+	// make the next connection answer "Precondition check failed".
+	defer m.closeMeshRemote()
 	_, err := prog.Run()
 	printTUIExitBanner(m, canonicalCwd)
 	return err

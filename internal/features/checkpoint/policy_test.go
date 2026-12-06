@@ -16,10 +16,14 @@ import (
 type summaryBackend struct {
 	requests []backend.StreamRequest
 	text     string
+	err      error
 }
 
 func (b *summaryBackend) Stream(ctx context.Context, req backend.StreamRequest) (<-chan backend.StreamChunk, error) {
 	b.requests = append(b.requests, req)
+	if b.err != nil {
+		return nil, b.err
+	}
 	ch := make(chan backend.StreamChunk, 2)
 	ch <- backend.StreamChunk{Text: b.text}
 	ch <- backend.StreamChunk{Done: true, Meta: &backend.ChunkMeta{PromptTokens: 10, CompletionTokens: 5}}
@@ -117,16 +121,34 @@ func TestBeforeStep_SyncSameModelUsesNoOnDemandTail(t *testing.T) {
 	}
 }
 
+// TestBeforeStep_SinglePromptUsesCheckpointModel pins the asynchronous branch:
+// a SINGLE_PROMPT profile summarises with the profile's checkpoint model, on
+// the base context, and reports Apply only once that summary has landed.
+//
+// 【一手】 The model is `gemini-3-flash`, whose enum MODEL_PLACEHOLDER_M18 ships
+// a SINGLE_PROMPT payload in the 1.5.23 document (max_token_limit 128000,
+// max_output_tokens 16384, token_threshold 50000, checkpoint_model
+// MODEL_PLACEHOLDER_M50, is_sync false). The test used `gpt-oss-120b-medium`
+// until this cycle, and that id stopped resolving at 1.5.21 when the alias map
+// dropped MODEL_OPENAI_GPT_OSS_120B_MEDIUM: ProfileFor returned false, the
+// policy fell back to the synchronous derived profile, the async branch was
+// never reached, and the test failed on its own first assertion. Which model
+// each test needs is a fact about the document, so
+// TestGptOssHasNoProfileAt1523 below records the disappearance rather than
+// letting the next reader guess why the fixture moved.
 func TestBeforeStep_SinglePromptUsesCheckpointModel(t *testing.T) {
 	be := &summaryBackend{text: "<summary>ok</summary>"}
 	p := New(Config{
-		Model:               "gpt-oss-120b-medium",
+		Model:               "gemini-3-flash",
 		SystemPrompt:        "sys",
 		ToolDeclarations:    bytes.Repeat([]byte("x"), 180_000),
 		EnableSoftThreshold: true,
 		Backend:             be,
 	})
 	defer p.Close()
+	if p.profile.IsSync {
+		t.Fatalf("gemini-3-flash resolved to a synchronous profile (%s); this test needs a SINGLE_PROMPT one", p.profile.Strategy)
+	}
 	act := testActor(t)
 	probe := probeFor(t, act)
 	probe.LastStep = &actor.Step{ToolResults: []actor.ToolResult{{ToolCallID: "c1", Output: "x"}}}

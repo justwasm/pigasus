@@ -164,6 +164,16 @@ type Config struct {
 	// Cycle rc-piagent-bind adds this.
 	MessageBackend cascades.Backend
 
+	// DefaultModel is the model a cascade runs on when neither the request
+	// nor the session names one.
+	//
+	// The daemon starts long before a model is chosen, so Session.Model is
+	// normally empty; without this the dispatcher fell to a compiled-in
+	// "gemini-3.8-flash-high" and silently ignored the user's selection in
+	// settings.json — measured: a turn asked for gemini while the user had
+	// DeepSeek selected, and the reply came back empty.
+	DefaultModel string
+
 	// Browser is the seam the three agent↔browser RPCs
 	// (SubscribeToAgentBrowserRequests /
 	// UpdateAgentBrowserSubscription /

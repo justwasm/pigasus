@@ -1,10 +1,15 @@
 # WireAlign — Wire-Level Parity & Prompt Alignment Harness
 
-`wirealign` is an automated observation and alignment testing harness for **wire-level parity** between the official Google Antigravity binary (`agy`, v1.5.9) and `pigasus` (`openagy`).
+`wirealign` is an automated observation and alignment testing harness for **wire-level parity** between the official Google Antigravity binary (`agy`) and `pigasus` (`openagy`).
 
 ### Why WireAlign is simpler than TUIAlign
 - **TUIAlign** focuses on the terminal frontend: it requires orchestrating isolated `tmux` sessions, emulating streaming LLM thought reasoning and tokens, capturing screen buffers, parsing 24-bit ANSI SGR TrueColor sequences, and diffing Elm UI frame renders.
-- **WireAlign** focuses strictly on the **OUTBOUND REQUEST**: it has no need to mock complex LLM thought streams or simulate turn responses. Its sole mission is ensuring that the outbound HTTP request (`systemInstruction` prompt structure, 12 model tool declarations, parameters schema, and contents) matches the reference with byte-for-byte and semantic fidelity.
+- **WireAlign** focuses strictly on the **OUTBOUND REQUEST**: it has no need to mock complex LLM thought streams or simulate turn responses. Its sole mission is ensuring that the outbound HTTP request (`systemInstruction` prompt structure, 15 model tool declarations, parameters schema, and contents) matches the reference with byte-for-byte and semantic fidelity.
+
+The fifteen-declaration baseline comes from the committed 1.5.23 capture; the slash-prompt binary pins have been remeasured on 1.5.24. Binary-text checks alone do not revalidate the live 1.5.24 wire.
+
+### The `User-Agent` is aligned live, not transcribed
+`useragent_align_test.go` runs the reference once against this harness's own mock and compares the header it sent with the one `geminicode` sends, byte for byte. It exists because the clone shipped a stale `User-Agent` twice (1.4.4 with no `cl=` at all, then 1.5.3 long after the reference moved): both were written as measurements and had become folklore. A release that moves the version or the `cl=` build number now fails the test with both values in the message. Skipped when no reference binary is present.
 
 ### Single Source of Truth: `agytemplates`
 Rather than relying on brittle, frozen `.json` capture snapshots that drift with developer environments, **WireAlign treats `internal/app/prompt/agytemplates/templates` as its Single Source of Truth**:
@@ -28,7 +33,7 @@ Rather than relying on brittle, frozen `.json` capture snapshots that drift with
 │ ┌────────────────────────────────────────────────────┐ │
 │ │                  Diff Engine                       │ │
 │ │  - Prompt Section Order & Byte Parity              │ │
-│ │  - Tools Surface (12 Declarations, Schemas)        │ │
+│ │  - Tools Surface (15 Declarations, Schemas)        │ │
 │ │  - Semantic Diagnostics (Sandbox, Identity, Rules) │ │
 │ └────────────────────────────┬───────────────────────┘ │
 │                              ▼                         │
@@ -73,15 +78,15 @@ Rather than relying on brittle, frozen `.json` capture snapshots that drift with
 
 | Scenario | Scope & Verifications |
 |---|---|
-| `standard_turn` | Standard interactive 1st turn: clean unsandboxed prompt (no `<terminal_sandbox>`), `generic-system-prompt: true`, 12 base tools without `BypassSandbox`. |
+| `standard_turn` | Standard interactive 1st turn: clean unsandboxed prompt (no `<terminal_sandbox>`), `generic-system-prompt: true`, 15 base tools without `BypassSandbox`. |
 | `sandboxed_turn` | Sandboxed execution: `<terminal_sandbox>` tag present between `<identity>` and `<artifacts>`, `run_command` has `BypassSandbox` parameter. |
 | `subagent_turn` | Delegated subagent execution: isolated messaging prompt, restricted tools, identity alignment. |
 | `clean_no_rules` | Empty workspace without `AGENTS.md`: `<user_rules>` omitted, `<skills>` immediately precedes `<user_information>`. |
 | `custom_user_rules` | Workspace with custom rules: `<user_rules>` rendered after `<skills>`, section order strictly verified. |
 | `planning_mode` | Turn executed in planning mode: planning artifacts guidance injected into `<artifacts>` section. |
 | `autonomous_mode` | Turn executed in autonomous execution mode: autonomous identity ("working for") and non-interactive guidance. |
-| `compaction_request` | On-demand compaction request sent to model: preserves full system instruction and 12 tools, appends 7-section continuation summary instructions + `ON-DEMAND COMPACTION:` suffix as last turn. |
-| `compaction_turn` | Resumption turn after context compaction: replaces prior history with `<CONTEXT_SUMMARY>` / `# Resuming from a compaction` envelope while preserving generic system instruction and 12 base tools. |
+| `compaction_request` | On-demand compaction request sent to model: preserves full system instruction and 15 tools, appends 7-section continuation summary instructions + `ON-DEMAND COMPACTION:` suffix as last turn. |
+| `compaction_turn` | Resumption turn after context compaction: replaces prior history with `<CONTEXT_SUMMARY>` / `# Resuming from a compaction` envelope while preserving generic system instruction and 15 base tools. |
 
 ---
 

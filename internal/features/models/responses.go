@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/justwasm/pigasus/geminicode"
+	"github.com/justwasm/pigasus/internal/core/wirelog"
 )
 
 // responsesProvider talks to the OpenAI Responses API (/v1/responses).
@@ -162,6 +163,11 @@ func (p *responsesProvider) doPost(ctx context.Context, body responsesRequestBod
 	if err != nil {
 		return nil, fmt.Errorf("marshal: %w", err)
 	}
+	stats := wirelog.PayloadStats{Protocol: ProviderTypeResponses}
+	for _, item := range body.Input {
+		stats.AddResponsesInput(item.Type)
+	}
+	ctx = wirelog.WithPayloadStats(ctx, stats)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.model.APIURL, bytes.NewReader(buf))
 	if err != nil {
 		return nil, fmt.Errorf("new request: %w", err)

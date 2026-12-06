@@ -380,16 +380,50 @@ func collectRuleFiles(tree fs.FS, excluded map[string]bool) []ruleFile {
 	return files
 }
 
+// fixedRuleNames are the two file names the loader treats as "the whole body is
+// the rule, always active" — no frontmatter, no trigger.
+//
+// This matters because it is the ONE way a rule can be written without
+// frontmatter and still apply, and the validator used to reject it. Measured
+// 2026-12-02 against oil-oil/agy-fast-io, whose whole content is a
+// rules/AGENTS.md with no frontmatter:
+//
+//	agyprompt.addRuleFile → isUserRuleName("AGENTS.md") → recorded, always on
+//	plugin validate --strict → "no valid trigger in the frontmatter" → rules 0
+//
+// Two answers about the same file, and the loader's is the one that runs. A
+// validator that rejects a plugin the agent happily loads is worse than no
+// validator: it teaches people to ignore it.
+var fixedRuleNames = map[string]bool{"AGENTS.md": true, "GEMINI.md": true}
+
 func validateRuleFile(f ruleFile, rep *Report) {
 	fm, body, fmErr, ok := parseFrontmatter(f.raw)
 	if !ok {
 		if f.name == "README.md" || f.excluded {
 			return
 		}
+		if fixedRuleNames[f.name] {
+			// A fixed-name rule with no frontmatter is loaded whole and
+			// always on (official-docs/rules.md: "Standalone GEMINI.md /
+			// AGENTS.md files do not support frontmatter and are always
+			// active for their directory scope"). It still counts as a rule:
+			// the summary line is what a user reads to decide whether their
+			// plugin does anything, and "rules 0" for a plugin whose whole
+			// content is one rule is the same lie the old error told.
+			if n := len(f.raw); n > pluginValidateBodyLimit {
+				rep.Findings = append(rep.Findings, Finding{
+					Severity: SeverityWarning,
+					File:     f.rel,
+					Message:  fmt.Sprintf("the content is cut by %d bytes to fit the %d-byte limit", n, pluginValidateBodyLimit),
+				})
+			}
+			rep.Components.Rules++
+			return
+		}
 		rep.Findings = append(rep.Findings, Finding{
 			Severity: SeverityError,
 			File:     f.rel,
-			Message:  "no valid trigger in the frontmatter, so the rule never applies. Set trigger to always_on, model_decision, glob, manual",
+			Message:  "no valid trigger in the frontmatter, so the rule never applies. Set trigger to always_on, model_decision, glob, manual — or name the file AGENTS.md / GEMINI.md, which the loader always applies.",
 		})
 		return
 	}

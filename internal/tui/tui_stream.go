@@ -286,7 +286,8 @@ func (c *turnCollector) tool(t *agentlink.Tool) {
 			c.prog.Send(toolsteps.ToolRunningMsg{Step: toolsteps.NewRunningStep(t.Name, args)})
 		}
 	case agentlink.ToolEnd:
-		step := toolsteps.NewToolStep(t.Name, args, t.Result, t.Err)
+		step := toolsteps.NewToolStep(t.Name, args, t.Result, t.Err).
+			WithTiming(t.StartedAt, t.FinishedAt, t.BatchSize, t.BatchIndex)
 		c.steps = append(c.steps, step)
 		if c.prog != nil {
 			c.prog.Send(toolsteps.ToolStepMsg{Step: step})
@@ -506,7 +507,12 @@ func (m *RootModel) streamPrompt(prompt string) tea.Cmd {
 	msgs := m.prepareStreamTurnMessages()
 	model := m.turnModel()
 
-	if m.session.remoteAgent && !models.IsRemoteAgentSupported(model) {
+	// The remote-agent proxy serves a fixed catalogue, so an unsupported model
+	// there has to be refused up front. A mesh session has no such list: the
+	// model runs on the remote host, which is configured however its owner set
+	// it up — measured: DeepSeek answers fine over the mesh while the proxy
+	// rejects it. Gating on remoteAgent alone conflated the two.
+	if m.session.remoteAgent && m.session.remoteHost == "" && !models.IsRemoteAgentSupported(model) {
 		return func() tea.Msg {
 			return toolsteps.TurnDoneMsg{
 				Err: errors.New(models.RemoteAgentUnsupportedMessage(model)),

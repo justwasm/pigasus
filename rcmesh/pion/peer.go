@@ -284,9 +284,15 @@ func (p *Peer) message(message webrtc.DataChannelMessage) {
 		// 【反编译】 handleWebRTCMessage (0x10259ed10) drops an ingress message
 		// it cannot parse and keeps the session: "%s Dropping an unparseable
 		// %d-byte ingress message on mesh session %s: %v".
+		if p.config.Logf != nil {
+			p.config.Logf("mesh: dropped unparseable %d-byte frame on session %s: %v", len(message.Data), p.config.SessionID, err)
+		}
 		return
 	}
 	id := chunk.Request.RequestID
+	if p.config.Logf != nil {
+		p.config.Logf("mesh: inbound frame session=%s reqID=%s path=%s final=%v", p.config.SessionID, id, chunk.Request.RPCPath, chunk.Final)
+	}
 	if rejected := rcmesh.CheckRequestID(id); rejected != nil {
 		// 【反编译】 a non-positive request id is answered with HTTP 400 and
 		// "request_id must be a positive integer"; the session survives it.
@@ -340,7 +346,14 @@ func (p *Peer) message(message webrtc.DataChannelMessage) {
 		defer cancel()
 		defer func() { p.mu.Lock(); delete(p.active, id); <-p.slots; p.mu.Unlock() }()
 		if err := (rcmesh.HTTPBridge{Handler: p.config.Handler}).HandleRequest(rpcCtx, req, p.send); err != nil {
+			if p.config.Logf != nil {
+				p.config.Logf("mesh: RPC %s reqID=%s failed: %v", req.RPCPath, id, err)
+			}
 			p.fail(err)
+			return
+		}
+		if p.config.Logf != nil {
+			p.config.Logf("mesh: RPC %s reqID=%s answered", req.RPCPath, id)
 		}
 	}()
 }
@@ -362,6 +375,12 @@ func (p *Peer) answerError(rejected *rcmesh.ChunkError) {
 	}
 }
 
+// Send writes one frame to the peer.
+//
+// Exported on the interface so a host can push unsolicited frames — the
+// LanguageServerService streams state changes, not only request answers.
+func (p *Peer) Send(frame []byte) error { return p.send(frame) }
+
 func (p *Peer) send(frame []byte) error {
 	p.sendMu.Lock()
 	defer p.sendMu.Unlock()
@@ -373,6 +392,9 @@ func (p *Peer) send(frame []byte) error {
 	}
 	if len(frame) > rcmesh.MaxFrameBytes {
 		return errors.New("rcmeshpion: outgoing frame too large")
+	}
+	if p.config.Logf != nil {
+		p.config.Logf("mesh: outbound frame session=%s %d bytes", p.config.SessionID, len(frame))
 	}
 	timer := time.NewTimer(p.config.SendTimeout)
 	defer timer.Stop()

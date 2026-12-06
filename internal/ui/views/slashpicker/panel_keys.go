@@ -50,7 +50,7 @@ func (p *Panel) UpdateKey(key tea.Key) (bool, tea.Cmd) {
 		// the shell-style first-Tab behaviour: push the user as far as
 		// the candidates agree, leaving the popup open so the second
 		// Tab still commits the highlighted row. It only applies to
-		// the plain command list; the model/voice/terminal/resume
+		// the plain command list; the model/theme/voice/terminal/resume
 		// sub-modes complete a row's argument, where a shared prefix
 		// would be meaningless.
 		if handled, cmd, advanced := p.completeSharedPrefix(); advanced {
@@ -74,7 +74,7 @@ func (p *Panel) completeSharedPrefix() (handled bool, cmd tea.Cmd, advanced bool
 	if p == nil || !p.Visible() || len(p.all) < 2 {
 		return false, nil, false
 	}
-	if p.modelMode || p.voiceMode || p.terminalMode || p.resumeMode {
+	if p.modelMode || p.themeMode || p.voiceMode || p.terminalMode || p.resumeMode {
 		return false, nil, false
 	}
 	if p.commandSource != nil {
@@ -140,10 +140,10 @@ func (p *Panel) CommitSelectionCmd() (bool, tea.Cmd) {
 		if target == "" {
 			target = sel.Name
 		}
-		text = "/model " + target
-		p.setBuffer(text)
-		p.Reset()
-		return true, CompletedCmd(text, true, target)
+		return p.commitArgument("/model", target)
+	}
+	if p.themeMode {
+		return p.commitArgument("/theme", sel.Name)
 	}
 	if p.voiceMode {
 		if p.voiceSubcmd == "" {
@@ -219,4 +219,13 @@ func (p *Panel) CommitSelectionCmd() (bool, tea.Cmd) {
 func (p *Panel) CommitSelectionToBuffer() bool {
 	handled, _ := p.CommitSelectionCmd()
 	return handled
+}
+
+// commitArgument preserves the command while completing its argument and closing the popup.
+func (p *Panel) commitArgument(command, value string) (bool, tea.Cmd) {
+	text := command + " " + value
+	isModel := p.modelMode
+	p.setBuffer(text)
+	p.Reset()
+	return true, CompletedCmd(text, isModel, value)
 }

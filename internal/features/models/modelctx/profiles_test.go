@@ -1,9 +1,10 @@
 // profiles_test.go — the cascade catalogue against the binary's own
 // document.
 //
-// 【一手】 agy 1.5.19 embeds a JSON document — model_profiles.json — that
-// carries 13 profile families, 56 aliases and one variant payload. The
-// document is committed verbatim at testdata/model_profiles_1.5.19.json,
+// 【一手】 agy 1.5.23 embeds a JSON document — model_profiles.json — that
+// carries 13 families (12 of them with a checkpointer payload), 50 aliases and
+// one variant payload. (1.5.22 was 11 / 10 / 48; 1.5.23 added M736 and M737.)
+// The document is committed verbatim at testdata/model_profiles_1.5.23.json,
 // and these tests re-derive every number the clone uses from it — so a
 // table edit that drifts from the binary fails here, and a *binary* that
 // drifts from the document fails the same way.
@@ -41,10 +42,10 @@ type document struct {
 }
 
 // loadDocument reads the committed copy of the binary's embedded
-// document — the current baseline, agy 1.5.19's.
+// document — the current baseline, agy 1.5.25's.
 func loadDocument(t *testing.T) document {
 	t.Helper()
-	return loadDocumentAt(t, "model_profiles_1.5.19.json")
+	return loadDocumentAt(t, "model_profiles_1.5.25.json")
 }
 
 // loadDocumentAt reads one of the committed documents by name, so a test

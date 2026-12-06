@@ -118,7 +118,14 @@ func TestMainAgentToolsIncludesRunCommand(t *testing.T) {
 	if !names["write_file"] || !names["edit_file"] {
 		t.Errorf("MainAgentTools missing file tools: %v", names)
 	}
-	if len(tools) != 12 {
-		t.Errorf("MainAgentTools count = %d, want 12", len(tools))
+	// 15 at 1.5.23: the surface gained update_steps, run_workflow and swarm,
+	// which the reference declares and the clone already implemented.
+	if len(tools) != 15 {
+		t.Errorf("MainAgentTools count = %d, want 15 (the 1.5.23 surface)", len(tools))
+	}
+	for _, want := range []string{"update_steps", "run_workflow", "swarm"} {
+		if !names[want] {
+			t.Errorf("MainAgentTools missing %s, which 1.5.23 declares", want)
+		}
 	}
 }

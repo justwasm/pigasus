@@ -368,9 +368,9 @@ Use the optimized extractor in [`devutils/embedextract`](../../devutils/embedext
 go run ./devutils/embedextract /path/to/agy /path/to/output_dir
 ```
 
-For `agy 1.5.19`:
+For `agy 1.5.20`:
 ```bash
-go run ./devutils/embedextract -bin ~/.local/bin/agy -embed-out out/extracted-1.5.19/embed -zip-out out/extracted-1.5.19/web-assets -zip-index 1
+go run ./devutils/embedextract -bin ~/.local/bin/agy -embed-out out/extracted-1.5.21/embed -zip-out out/extracted-1.5.21/web-assets -zip-index 1
 ```
 
 **Output Layout**:
@@ -395,26 +395,33 @@ Protobuf runtime files in Go binaries retain serialized `FileDescriptorProto` st
 # 1. Remote Agent Proxy Service
 python3 scripts/re/extract_descriptors.py ~/.local/bin/agy \
   google/gca/aicode/v1main/remote_agent_proxy.proto \
-  > out/extracted-1.5.19/protos/remote_agent_proxy_1.5.19.txt
+  > out/extracted-1.5.21/protos/remote_agent_proxy_1.5.21.txt
 
 # 2. Jetski Remote Agent PB
 python3 scripts/re/extract_descriptors.py ~/.local/bin/agy \
   third_party/jetski/remote_agent_proxy_pb/remote_agent_proxy.proto \
-  > out/extracted-1.5.19/protos/remote_agent_proxy_pb_1.5.19.txt
+  > out/extracted-1.5.21/protos/remote_agent_proxy_pb_1.5.21.txt
 
 # 3. Cortex PB
 python3 scripts/re/extract_descriptors.py ~/.local/bin/agy \
   third_party/jetski/cortex_pb/cortex.proto \
-  > out/extracted-1.5.19/protos/cortex_1.5.19.txt
+  > out/extracted-1.5.21/protos/cortex_1.5.21.txt
 
 # 4. Trajectory & Trajectory Steps
+#
+# NOTE: at 1.5.21 trajectory.proto no longer has an embedded
+# FileDescriptorProto in the binary (only import-list references remain; a
+# gzip rawDesc scan finds none either), so the first command answers
+# "Descriptor not found". trajectory_1.5.21.txt is empty on purpose, and the
+# 1.5.20 capture was the last one. trajectory_steps.proto — same family, same
+# import — still extracts. See docs/guide/reference-drift.md.
 python3 scripts/re/extract_descriptors.py ~/.local/bin/agy \
   third_party/gemini_coder/proto/trajectory.proto \
-  > out/extracted-1.5.19/protos/trajectory_1.5.19.txt
+  > out/extracted-1.5.21/protos/trajectory_1.5.21.txt
 
 python3 scripts/re/extract_descriptors.py ~/.local/bin/agy \
   third_party/gemini_coder/cider/proto/trajectory_steps.proto \
-  > out/extracted-1.5.19/protos/trajectory_steps_1.5.19.txt
+  > out/extracted-1.5.21/protos/trajectory_steps_1.5.21.txt
 ```
 
 ### 4.3 Version Diffing Methodology (e.g. 1.4.8 vs 1.5.19)
@@ -425,7 +432,7 @@ Run a fast diff comparison script against extracted descriptors:
 import re
 
 m148 = set(re.findall(r'message_type\s*\{\s*name:\s*\"([^\"]+)\"', open('out/local-macos/protos/remote_agent_proxy_1.4.8.txt').read()))
-m1517 = set(re.findall(r'^message\s+([A-Za-z0-9_]+)\s*\{', open('out/extracted-1.5.19/protos/remote_agent_proxy_1.5.19.txt').read(), re.M))
+m1517 = set(re.findall(r'^message\s+([A-Za-z0-9_]+)\s*\{', open('out/extracted-1.5.21/protos/remote_agent_proxy_1.5.21.txt').read(), re.M))
 
 print("New Messages in 1.5.19:", sorted(list(m1517 - m148)))
 print("Removed Messages in 1.5.19:", sorted(list(m148 - m1517)))

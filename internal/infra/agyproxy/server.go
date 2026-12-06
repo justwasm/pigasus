@@ -33,6 +33,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/justwasm/pigasus/internal/core/netproxy"
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/justwasm/pigasus/accountpool"
@@ -122,7 +123,7 @@ func New(cfg Config) (*Server, error) {
 	// takes. Per-phase timeouts are the guard rails.
 	client := &http.Client{
 		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
+			Proxy:                 netproxy.Proxy,
 			ForceAttemptHTTP2:     true,
 			MaxIdleConns:          64,
 			MaxIdleConnsPerHost:   16,

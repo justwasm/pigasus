@@ -6,29 +6,52 @@ These files are the Antigravity CLI's own, recovered verbatim from the binary.
 
 | | |
 |---|---|
-| Binary | `~/.local/bin/agy` — the Antigravity CLI, agy **1.5.18** |
-| Size | 228,748,896 B |
-| SHA-256 | `89d0b97a9ebcefcaebbdfe4ffeb2de877ef92ee4504de188e35a38489136be13` |
+| Binary | `~/.local/bin/agy` — the Antigravity CLI, agy **1.5.23** |
+| Size | 234,095,040 B |
+| SHA-256 | `11b89f933b5657a42eb487f3ba20ede6520441989d89776a4a30a41ceb4b7744` |
 | Container | `assets/external/skills/` and `assets/shared/skills/` inside the binary's `//go:embed` file system |
 
-Re-synced at 1.5.18 (2026-11-26) from `out/extracted-1.5.18/embed/assets/`.
-Two files had drifted, and — unlike the drift fixed at 1.5.11 — these two were
-stale against **every** release since the bundle was first committed
-(`749e3d6c`, 2026-10-30), not against a single version bump:
+Re-synced at 1.5.23 (2026-12-03) from `out/extracted-1.5.23/embed/assets/`.
+One file had drifted — `agy-customizations/docs/rules.md`, which now documents
+that a standalone `AGENTS.md` / `GEMINI.md` may carry optional YAML frontmatter
+and that only a leading `description` or `summary` is extracted (the file's own
+content is untouched). The other twenty-six were byte-identical.
+
+The 1.5.23 and 1.5.22 extraction directories this section cites were pruned when
+the evidence baseline moved to 1.5.25; only `out/extracted-1.5.25/` is kept on
+disk. The paths below are the historical record of where each sync came from.
+The current bundle is the one under that directory, and
+`internal/features/tools/skills/embed_parity_test.go` checks it against the
+newest extraction automatically.
+
+Re-synced at 1.5.22 (2026-12-03) from `out/extracted-1.5.22/embed/assets/`.
+Five files had drifted since 1.5.18 — every one a real upstream edit, and all
+five behaviourally load-bearing (the `automation` and `mcp-app-development`
+files teach the model what the reference accepts, and the two `swarm_*` files
+teach it how to read the board):
 
 | File | Drift | Now |
 |---|---|---|
-| `shared/skills/automation/SKILL.md` | the sidecar recipe named `~/.gemini/jetski/sidecars/<slug>/sidecar.json` and `"args": {"schedule": …, "prompt": …}`; the reference writes `<configDir>/sidecars/<sidecar-id>/sidecar.json` with `"args": ["CRON_TZ=<zone> <cron>", "agentapi", "new-conversation", "--", "<prompt>"]`. Other rewordings: an ephemeral *CitC* workspace rather than "workspace or temporary directory", and `mcp(buganizer/get_bugs)` rather than `mcp(github/list_issues)` as the example. sha256 now `6e44bfaa…` | 1.5.18 bytes |
-| `shared/skills/run-workflow/SKILL.md` | missing the sentence that a top-level trailing `return <expr>` is evaluated as the workflow's result. sha256 now `4a524107…` | 1.5.18 bytes |
+| `external/skills/agy-customizations/docs/hooks.md` | the `PostToolUse` contract said its stdout must be `{}`; 1.5.22 documents `{"overwriteResult": "…"}`, which hooks use to replace a tool's result (the 1.5.21 release note; the prose lagged a release) | 1.5.22 bytes |
+| `shared/skills/automation/SKILL.md` | a scheduled sidecar can now `--reuse-conversation` to land every run in one conversation instead of a fresh one | 1.5.22 bytes |
+| `external/skills/mcp-app-development/SKILL.md` | the app-tool in-flight cap moved from 4 to 24 | 1.5.22 bytes |
+| `shared/skills/swarm_monitor/SKILL.md` | `read_board{status:true}` now returns a live-member table (killed members omitted and counted) with `parked on` / `read` / `last post` columns | 1.5.22 bytes |
+| `shared/skills/swarm_narrator/SKILL.md` | board paging is driven by the returned `head` rather than "exactly 200 came back", because a page can come back short to fit the output limit | 1.5.22 bytes |
 
-The other thirteen skills were already byte-identical, which is why the
-divergence went unnoticed: a spot check of the tree looks perfect. The
-`TestEmbeddedBundleMatchesTheExtraction` gate in `embed_parity_test.go` now
+The other twenty-two files were byte-identical, which is again why the drift
+went unnoticed: a spot check of the tree looks perfect. The
+`TestEmbeddedBundleMatchesTheExtraction` gate in `embed_parity_test.go`
 compares every file in both directions, so the next drift fails a test instead
-of surviving a release.
+of surviving a release — that is exactly how these five were found, by bumping
+the evidence tree to 1.5.22 and letting the gate fail.
 
 Earlier re-syncs, for the record:
 
+- **1.5.18** (2026-11-26) from `out/extracted-1.5.18/embed/assets/`. Two files
+  had drifted against *every* release since the bundle was first committed:
+  `automation/SKILL.md` (sidecar recipe) and `run-workflow/SKILL.md` (a
+  top-level trailing `return` is the workflow's result). sha256 `6e44bfaa…`
+  and `4a524107…` respectively.
 - **1.5.11** (2026-11-19) from `out/extracted-1.5.11/embed/assets/`. Six skills
   were new since 1.4.12 (`mcp-app-development`, `migrate-agent-settings`,
   `native_swarm`, `swarm_monitor`, `swarm_narrator`, `swarm_pane`) and four

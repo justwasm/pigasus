@@ -80,8 +80,8 @@ make check-reproducibility
 ```
 
 该测试将：
-1. **`agy` 校验**：在独立沙箱临时目录中重新解构 `agy`，比对文件与 `out/extracted-1.5.19` 的 SHA-256，断言 0 差异；
-2. **`language_server` 校验**：在临时沙箱中重新解包，验证 `seeds`、`embed-fs`、`protos`、`ide-js` 与 `out/ide-language-server-2.34.0` 完全一致；
+1. **`agy` 校验**：在独立沙箱临时目录中重新解构 `agy`，比对文件与 `out/extracted-1.5.22` 的 SHA-256，断言 0 差异；
+2. **`language_server` 校验**：在临时沙箱中重新解包，验证 `seeds`、`embed-fs`、`protos`、`ide-js` 与 `out/ide-language-server-2.36.0` 完全一致；
 3. **`localharness` 校验**：进行两次独立解包并比对 Run A 与 Run B，同时与 `out/localharness-0.1.24` 黄金基线逐字节比对，断言 8 个 `.proto` 文件与函数符号表完全重现。
 
 ---

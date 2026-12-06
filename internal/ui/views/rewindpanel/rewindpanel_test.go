@@ -3,12 +3,14 @@ package rewindpanel
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/justwasm/pigasus/internal/app/session/rewind"
 )
 
-// TestFirstRow pins the snippet rule: first non-empty line, trimmed,
-// capped at max runes with an ellipsis.
+// TestFirstRow pins the snippet rule: first non-empty line, trimmed, capped
+// at max display cells with an ellipsis, with terminal escapes stripped.
 func TestFirstRow(t *testing.T) {
 	for _, tc := range []struct{ name, in, want string }{
 		{"empty", "", ""},
@@ -24,6 +26,24 @@ func TestFirstRow(t *testing.T) {
 				t.Errorf("firstRow(%q, 5) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestFirstRowWideAndEscapeSafe pins the three 1.5.25 rewind fixes: a wide
+// glyph (CJK, emoji) is two cells so the cap counts cells not runes; a
+// multi-byte character is never split; and a raw escape sequence is stripped.
+func TestFirstRowWideAndEscapeSafe(t *testing.T) {
+	// "日本語テスト" is 12 cells; with max 5 it fits within 5 cells.
+	if got := firstRow("日本語テスト", 5); ansi.StringWidth(got) > 5 {
+		t.Errorf("wide chars overflow max: %q is %d cells, want <= 5", got, ansi.StringWidth(got))
+	}
+	// A rune split would leave invalid UTF-8; assert the result is valid.
+	if got := firstRow("日本語テスト", 4); !utf8.ValidString(got) {
+		t.Errorf("firstRow split a multi-byte rune: %q", got)
+	}
+	// A raw SGR escape in the turn's text must not leak into the picker.
+	if leaked := firstRow("\x1b[31mred\x1b[0m text", 30); strings.ContainsAny(leaked, "\x1b") {
+		t.Errorf("escape sequence leaked: %q", leaked)
 	}
 }
 

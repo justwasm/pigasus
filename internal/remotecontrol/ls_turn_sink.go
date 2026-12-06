@@ -16,11 +16,13 @@
 package remotecontrol
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/justwasm/pigasus/internal/app/session/convstore"
+	"github.com/justwasm/pigasus/internal/core/interaction"
 	"github.com/justwasm/pigasus/internal/remotecontrol/cascades"
 )
 
@@ -44,10 +46,26 @@ type lsTrajectorySink struct {
 	runningStoreIdx int
 	reply           strings.Builder
 	thinking        strings.Builder
-	viewable        time.Time
-	thinkFrom       time.Time
-	thinkTo         time.Time
-	tools           int
+	// usage is the turn's token accounting, when the backend reported one.
+	// It rides the planner-response step's metadata, which is where the Web
+	// UI's renderer reads it.
+	usage *cascades.Usage
+	// notices are the turn's user-facing notices (retries, recovery), in
+	// arrival order. They ride the answer step's metadata too.
+	notices []string
+	// pendingApprovalStep is the step index of a tool call waiting on the
+	// user. -1 means none.
+	pendingApprovalStep int
+	// approvalHost is the registry an approval's answer arrives through, and
+	// turnCtx is the turn it belongs to. Both are set by
+	// SetApprovalTransport; a nil host means the answer cannot be received,
+	// so an approval is denied rather than left on screen unanswered.
+	approvalHost *lsInteractionHost
+	turnCtx      context.Context
+	viewable            time.Time
+	thinkFrom           time.Time
+	thinkTo             time.Time
+	tools               int
 	// stored holds the turn's steps in the shape the conversation
 	// store keeps them. The store's rows are the reference's own, so
 	// the turn is appended to them in the order the reference uses:
@@ -106,6 +124,36 @@ func (s *lsTrajectorySink) OnThought(cascade *cascades.Cascade, text string) {
 	}
 	s.thinkTo = now
 	s.thinking.WriteString(text)
+	s.publishLocked(lsStepStatusGenerating, 0)
+}
+
+// OnThinkingDelta is OnThought under the name a streaming session uses.
+//
+// The two names exist because the local engine's sink writes thoughts and the
+// remote session streams them; both end up on the same trajectory field, which
+// is what a client reads as "the model's reasoning".
+func (s *lsTrajectorySink) OnThinkingDelta(cascade *cascades.Cascade, delta string) {
+	s.OnThought(cascade, delta)
+}
+
+// OnUsage records the turn's token accounting on the trajectory step.
+//
+// Usage rides the planner-response step's metadata, which is where the Web UI's
+// own renderer reads it. Without this a remote client shows no cost at all: the
+// host knew the numbers and dropped them here.
+func (s *lsTrajectorySink) OnUsage(u *cascades.Usage) {
+	if u == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.usage = &cascades.Usage{
+		PromptTokens:     u.PromptTokens,
+		CompletionTokens: u.CompletionTokens,
+		TotalTokens:      u.TotalTokens,
+		ReasoningTokens:  u.ReasoningTokens,
+		CachedTokens:     u.CachedTokens,
+	}
 	s.publishLocked(lsStepStatusGenerating, 0)
 }
 
@@ -186,6 +234,34 @@ func (s *lsTrajectorySink) OnToolCall(cascade *cascades.Cascade, call cascades.T
 func (s *lsTrajectorySink) OnError(cascade *cascades.Cascade, err error) {
 	if s.inner != nil {
 		s.inner.OnError(cascade, err)
+	}
+	// The failure step goes into the trajectory, which is the only channel a
+	// mesh client reads. It used to be forwarded to `inner` only — a
+	// websocket sink — so a remote client saw an empty trajectory and reported
+	// "the turn produced no text" for a turn that had failed with "model … is
+	// not configured". Measured 2026-12-01 against a host started without
+	// providers.json.
+	if err == nil || s.traj == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// There is no error step type in the trajectory the Web UI renders, so the
+	// failure rides on a planner response: the answer slot is the one place a
+	// client already reads. The text names the model and the file to fix,
+	// because the error carries both.
+	step := map[string]any{
+		"type":   lsStepTypePlannerResponse,
+		"status": lsStepStatusDone,
+		"metadata": map[string]any{
+			"source": lsStepSourceModel,
+		},
+		"plannerResponse": map[string]any{
+			"response": err.Error(),
+		},
+	}
+	if s.traj != nil {
+		s.traj.Append(step)
 	}
 }
 
@@ -333,9 +409,147 @@ func (s *lsTrajectorySink) publishLocked(status int, duration time.Duration) {
 		s.viewable = time.Now()
 	}
 	step := lsPlannerResponseStepAt(status, reply, thinking, duration, s.viewable)
+	lsAttachUsage(step, s.usage)
+	lsAttachNotices(step, s.notices)
 	if s.replyStep < 0 {
 		s.replyStep = s.traj.Append(step)
 		return
 	}
 	s.traj.Update(s.replyStep, step)
+}
+
+// OnApproval publishes a tool call the policy wants approved as a step that is
+// waiting on the user, and registers the entry the answer RPC resolves.
+//
+// This used to append the step and stop there. Nothing was in the pending
+// registry, so the client's answer — which names the trajectory and the step
+// index — found no entry and got "Interaction not found", while the actor stayed
+// parked for ever: a turn that hangs with a card on screen and no way to answer
+// it. Rendering a prompt is half the job; the prompt has to be answerable.
+//
+// The answer travels back by the closure the session put on the approval, not
+// by this sink: the sink has the trajectory and the cascade, the session has the
+// actor that is parked. The goroutine below is what joins the two, and it is a
+// goroutine because this method runs on the turn's only event reader — blocking
+// here would stop the events the answer produces.
+func (s *lsTrajectorySink) OnApproval(a SessionApproval) {
+	if s.traj == nil {
+		return
+	}
+	req := interaction.Request{
+		Kind:     interaction.KindPermission,
+		ToolName: a.ToolName,
+		Action:   a.ToolName,
+		Target:   a.Target,
+		Reason:   a.Reason,
+	}
+	s.mu.Lock()
+	host := s.approvalHost
+	ctx := s.turnCtx
+	s.mu.Unlock()
+	if host == nil || ctx == nil {
+		// No registry to answer through: say so rather than leave a card that
+		// cannot be clicked. Denying is the safe half and the user can redo.
+		if a.Answer != nil {
+			a.Answer(false, "the host has no permission transport; the call was denied")
+		}
+		return
+	}
+	index, intr, err := host.BeginAt(req, s.traj.Snapshot().TrajectoryID)
+	if err != nil {
+		if a.Answer != nil {
+			a.Answer(false, err.Error())
+		}
+		return
+	}
+	s.mu.Lock()
+	s.pendingApprovalStep = index
+	s.mu.Unlock()
+	go s.awaitApproval(ctx, host, index, intr, req, a)
+}
+
+// awaitApproval blocks on the user's answer and hands it to the parked actor.
+func (s *lsTrajectorySink) awaitApproval(ctx context.Context, host *lsInteractionHost, index int, intr *cascades.PendingInteraction, req interaction.Request, a SessionApproval) {
+	ans, cue, err := host.wait(ctx, intr, req)
+	approved := false
+	feedback := ""
+	switch {
+	case err != nil:
+		feedback = err.Error()
+	case ans.Cancelled:
+		feedback = "the user dismissed the prompt"
+	default:
+		approved = ans.Allowed
+		feedback = ans.Text
+	}
+	if a.Answer != nil {
+		a.Answer(approved, feedback)
+	}
+	host.complete(index, req, cue, ans)
+}
+
+// SetApprovalTransport gives the sink the registry an approval's answer arrives
+// through, and the turn's context so a cancelled turn releases the wait.
+func (s *lsTrajectorySink) SetApprovalTransport(ctx context.Context, host *lsInteractionHost) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.approvalHost = host
+	s.turnCtx = ctx
+}
+
+// OnNotice records a notice the user should see: a retry, a recovery, anything
+// that is not part of the answer. It rides the answer step's metadata, which is
+// where a client reads it.
+func (s *lsTrajectorySink) OnNotice(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.notices = append(s.notices, text)
+	s.publishLocked(lsStepStatusGenerating, 0)
+}
+
+// lsAttachNotices puts the turn's notices on a planner-response step.
+func lsAttachNotices(step map[string]any, notices []string) {
+	if len(notices) == 0 {
+		return
+	}
+	meta, _ := step["metadata"].(map[string]any)
+	if meta == nil {
+		meta = map[string]any{}
+		step["metadata"] = meta
+	}
+	list := make([]map[string]any, 0, len(notices))
+	for _, n := range notices {
+		list = append(list, map[string]any{"kind": "notice", "text": n})
+	}
+	meta["notices"] = list
+}
+
+// lsAttachUsage puts the turn's token accounting on a planner-response step.
+//
+// The numbers ride `metadata.usage`, the field the Web UI's own renderer reads;
+// a client that shows cost reads them from there. Nothing is written when the
+// backend reported none, so "no usage" stays distinguishable from "zero".
+func lsAttachUsage(step map[string]any, u *cascades.Usage) {
+	if u == nil {
+		return
+	}
+	meta, _ := step["metadata"].(map[string]any)
+	if meta == nil {
+		meta = map[string]any{}
+		step["metadata"] = meta
+	}
+	meta["usage"] = map[string]any{
+		"promptTokens":     u.PromptTokens,
+		"completionTokens": u.CompletionTokens,
+		"totalTokens":      u.TotalTokens,
+		"reasoningTokens":  u.ReasoningTokens,
+		"cachedTokens":     u.CachedTokens,
+	}
 }

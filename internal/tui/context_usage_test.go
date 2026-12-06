@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/justwasm/pigasus/internal/core/backend"
+	"github.com/justwasm/pigasus/internal/ui/views/statusline"
 )
 
 func TestContextUsedPercent_MultiTurnDoesNotBalloon(t *testing.T) {
@@ -11,23 +12,24 @@ func TestContextUsedPercent_MultiTurnDoesNotBalloon(t *testing.T) {
 		session: sessionState{model: "gpt-oss-120b"},
 	}
 
-	// Turn 1: 10,000 prompt tokens (window is 131,072 for gpt-oss-120b)
+	// Active context is independent of aggregate usage across model calls.
+	m.setSessionMessages([]backend.Message{{Role: "user", Content: "current prompt"}})
+	usage := m.contextUsageState()
+	want := statusline.ContextUsedPercent(usage.TotalUsed(), usage.ContextMax)
 	m.recordTurnUsage(&backend.ChunkMeta{PromptTokens: 10000, CompletionTokens: 500})
 	pct1 := m.contextUsage()
-	if pct1 <= 0 || pct1 > 15 {
-		t.Fatalf("turn 1 pct = %v, want ~7.6%%", pct1)
+	if pct1 != want {
+		t.Fatalf("turn 1 pct = %v, want active accounting %v", pct1, want)
 	}
 
-	// Simulate 30 turns each with ~10,000 prompt tokens.
-	// Total SessionPromptTokens would reach ~310,000 (which would be ~236% if accumulated).
-	// But LastTurnPromptTokens should stay at 10,000 (~7.6%).
+	// Session billing grows, but the active context remains unchanged.
 	for i := 0; i < 30; i++ {
 		m.recordTurnUsage(&backend.ChunkMeta{PromptTokens: 10000, CompletionTokens: 500})
 	}
 
 	pct30 := m.contextUsage()
-	if pct30 > 15 {
-		t.Fatalf("turn 30 pct = %v, expected ~7.6%% from latest turn, got ballooned percentage", pct30)
+	if pct30 != want {
+		t.Fatalf("turn 30 pct = %v, want unchanged active accounting %v", pct30, want)
 	}
 
 	// Status row default: 0 (no percent in status row, matching reference agy 1.4.7/1.5.0)
@@ -39,7 +41,7 @@ func TestContextUsedPercent_MultiTurnDoesNotBalloon(t *testing.T) {
 	// Opt-in via environment variable
 	t.Setenv("PIGASUS_STATUS_SHOW_CONTEXT", "1")
 	sOpt := m.statusRowState()
-	if sOpt.ContextUsedPercent <= 0 || sOpt.ContextUsedPercent > 15 {
-		t.Errorf("opt-in statusRowState().ContextUsedPercent = %v, want ~7.6%%", sOpt.ContextUsedPercent)
+	if sOpt.ContextUsedPercent != want {
+		t.Errorf("opt-in context percent = %v, want active accounting %v", sOpt.ContextUsedPercent, want)
 	}
 }

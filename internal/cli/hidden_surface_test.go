@@ -41,15 +41,17 @@ func TestHiddenRootSubcommands(t *testing.T) {
 	}
 }
 
-// TestHiddenStandardFlags pins the reference's own hidden flags — the
-// four local-Chrome CDP flags, the recovered `-v N`, and the two clone
-// side channels.
+// TestHiddenStandardFlags pins the flags the reference does not advertise —
+// the four local-Chrome CDP flags, the recovered `-v N`, the two clone side
+// channels, and `--remote-host`, which drives /terminal on another machine
+// over the mesh.
 func TestHiddenStandardFlags(t *testing.T) {
 	want := []string{
 		"cdp_port",
 		"local_chrome_headless",
 		"local_chrome_user_data_dir",
 		"print-partial-response",
+		"remote-host",
 		"use_local_chrome",
 		"v",
 		"verbose",
@@ -77,6 +79,8 @@ func TestHiddenExtraFlags(t *testing.T) {
 		"diff-with-agy",
 		"experimental-rc-v2",
 		"fallback-chain",
+		"hub",
+		"hub-port",
 		"max-thinking-budget",
 		"no-alt-screen",
 		"persona",
@@ -122,10 +126,14 @@ func TestRemoteControlUsageListsOnlyTheReference(t *testing.T) {
 	}
 }
 
-// TestRemoteControlHiddenSubsStillParse pins that the three
-// unadvertised sub-subcommands are registered.
+// TestRemoteControlHiddenSubsStillParse pins that the unadvertised
+// sub-subcommands are registered.
+//
+// `list` and `connect` are the clone's own: discover the machines on the
+// account, then drive a conversation on one of them. The reference's
+// `remote-control --help` lists start/status/stop only, so these stay hidden.
 func TestRemoteControlHiddenSubsStillParse(t *testing.T) {
-	want := []string{"rename", "run", "serve", "start", "status", "stop"}
+	want := []string{"connect", "list", "rename", "run", "serve", "start", "status", "stop"}
 	var got []string
 	for _, s := range standardRCSubs() {
 		got = append(got, s.Name)

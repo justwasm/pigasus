@@ -15,10 +15,17 @@ type SessionEventType string
 const (
 	SessionEventStart     SessionEventType = "start"
 	SessionEventTextDelta SessionEventType = "text_delta"
+	SessionEventThought   SessionEventType = "thought"
 	SessionEventToolStart SessionEventType = "tool_start"
 	SessionEventToolCall  SessionEventType = "tool_call"
-	SessionEventDone      SessionEventType = "done"
-	SessionEventError     SessionEventType = "error"
+	SessionEventUsage     SessionEventType = "usage"
+	SessionEventNotice    SessionEventType = "notice"
+	// SessionEventApproval is a tool call the permission policy wants the
+	// user to approve before it runs. It is not a notice: the turn is parked
+	// until an answer arrives, so a client that ignores it hangs the turn.
+	SessionEventApproval SessionEventType = "approval"
+	SessionEventDone     SessionEventType = "done"
+	SessionEventError    SessionEventType = "error"
 )
 
 // SessionEvent represents an event frame emitted by a Session.
@@ -28,6 +35,46 @@ type SessionEvent struct {
 	ToolCall   cascades.ToolCall
 	StopReason string
 	Error      error
+	// Usage rides a usage event; the host's actor reports token counts per
+	// step and this is what carries them out to a client that shows cost.
+	Usage *SessionUsage
+	// Notice rides a notice event: retries, recovery, anything the user
+	// should see but that is not part of the answer.
+	Notice string
+	// Approval rides an approval event: a tool call the policy wants the user
+	// to approve. The turn is parked until the session is answered, so the
+	// sink must turn this into a prompt the user can act on.
+	Approval *SessionApproval
+}
+
+// SessionApproval is one tool call waiting on the user.
+type SessionApproval struct {
+	// ToolCallID is what the answer must name; the actor only accepts a
+	// decision for the call it is waiting on.
+	ToolCallID string
+	ToolName   string
+	// Target is what the call would touch: the command line, the path.
+	Target string
+	// Reason is the host's own wording of the question.
+	Reason string
+	// Answer delivers the user's decision to the parked turn. The sink that
+	// publishes the card calls this once the client answered.
+	//
+	// It is a field rather than an interface method because the session is
+	// the only thing that knows how to reach its own actor: the sink has the
+	// trajectory and the cascade, not the actor. A nil Answer means nothing
+	// can be answered (a fake session in a test), which is not the same as
+	// "denied".
+	Answer func(approved bool, feedback string)
+}
+
+// SessionUsage is a turn's token accounting, in the terms a transcript shows.
+type SessionUsage struct {
+	PromptTokens     int
+	CompletionTokens int
+	TotalTokens      int
+	ReasoningTokens  int
+	CachedTokens     int
 }
 
 // SessionMessage is an assistant turn outcome message.

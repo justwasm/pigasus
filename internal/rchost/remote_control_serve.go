@@ -57,6 +57,16 @@ func RunServe(j *cli.JetskiCLI, args cli.ServeArgs) error {
 	}
 
 	instanceName := persistentrc.ResolveInstanceName(args.Name)
+	// One tunnel session per instance id. Two daemons on one machine share
+	// the id and displace each other's session forever, which pins the
+	// cloud's registry row at DISCONNECTED. See
+	// internal/infra/remote/persistentrc/instance_lock.go.
+	instanceLock, err := persistentrc.AcquireInstanceLock()
+	if err != nil {
+		return cli.ExitCodeError(1, "Error: remote-control serve: "+err.Error())
+	}
+	defer instanceLock.Close()
+
 	// The instance id is resolved here, not inside the tunnel client:
 	// the local server answers GetRemoteControlInfo with it, and the
 	// Web UI turns it into the browser URL
@@ -179,6 +189,17 @@ func StartInProcessServe(ctx context.Context, customBackend cascades.Backend, de
 	instanceID := persistentrc.InstanceID()
 	_, activeAccount := accounts.Current()
 
+	// The in-process server shares the machine's instance id with any
+	// foreground daemon, so it takes the same lock: two tunnel sessions on
+	// one id displace each other and the cloud reads the instance as
+	// DISCONNECTED. A TUI that cannot start remote control because a
+	// daemon already serves this machine is the correct answer — that
+	// daemon is the one the dashboard should talk to.
+	instanceLock, err := persistentrc.AcquireInstanceLock()
+	if err != nil {
+		return nil, func() {}, err
+	}
+
 	token, _, err := resolveRCToken()
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("could not mint remote-control secret: %w", err)
@@ -213,6 +234,7 @@ func StartInProcessServe(ctx context.Context, customBackend cascades.Backend, de
 		if srv != nil {
 			_ = srv.Shutdown(context.Background())
 		}
+		instanceLock.Close()
 	}
 
 	_ = tunnelClient
@@ -229,13 +251,26 @@ func startServeTunnel(opts rctunnel.ClientOptions, errOut io.Writer, label strin
 	return client, cancel
 }
 
+// meshLogf prints one mesh line to errOut. It is armed by
+// PIGASUS_DEBUG_MESH because the manager polls every second: unconditional
+// output would bury the tunnel log. Set it to any non-empty value to see the
+// host's side of a mesh dial.
+var meshLogf = func(errOut io.Writer, label, format string, args ...any) {
+	if os.Getenv("PIGASUS_DEBUG_MESH") == "" {
+		return
+	}
+	fmt.Fprintf(errOut, "%s: %s\n", label, fmt.Sprintf(format, args...))
+}
+
 // startServeMesh starts the WebRTC mesh signaling manager in the background
 // if an answerer is registered (e.g. native Pion driver). Zero overhead if none.
 func startServeMesh(instanceID, account string, handler http.Handler, errOut io.Writer, label string) (*rcmesh.Manager, func()) {
 	answerer := rcmesh.DefaultAnswerer()
 	if answerer == nil {
+		fmt.Fprintf(errOut, "%s: WebRTC mesh disabled (no answerer registered)\n", label)
 		return nil, func() {}
 	}
+	fmt.Fprintf(errOut, "%s: WebRTC mesh signaling starting (instance %s)\n", label, instanceID)
 	tokenFunc := func(ctx context.Context) (string, error) {
 		if account != "" {
 			if st, err := accounts.Load(); err == nil {
@@ -272,15 +307,33 @@ func startServeMesh(instanceID, account string, handler http.Handler, errOut io.
 		Answer:     answerer,
 		PeerConfig: rcmesh.PeerConfig{
 			Handler: handler,
+			Logf: func(format string, args ...any) {
+				meshLogf(errOut, label, format, args...)
+			},
+		},
+		// The mesh manager is otherwise invisible: it polls the cloud on its own
+		// and a host that is silently refusing every offer looks exactly like a
+		// host that is idle. One line per poll and per offer is what makes the
+		// difference between "the cloud never delivered" and "we dropped it".
+		Logf: func(format string, args ...any) {
+			if meshLogf == nil {
+				return
+			}
+			meshLogf(errOut, label, format, args...)
 		},
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		if err := manager.Run(ctx); err != nil && ctx.Err() == nil {
-			if os.Getenv("PIGASUS_DEBUG_FORWARD") != "" {
-				fmt.Fprintf(errOut, "%s: WebRTC mesh manager stopped: %v\n", label, err)
-			}
+			// Always logged, and at full volume. A mesh manager that stops is
+			// the daemon going deaf: the tunnel stays up, the instance stays
+			// listed CONNECTED, and every later dial times out with "no
+			// answer" — which is indistinguishable from a network problem
+			// unless this line exists. It used to be behind the *forward*
+			// switch, so the one event that explains the symptom was the one
+			// event nobody saw.
+			fmt.Fprintf(errOut, "%s: WebRTC mesh manager STOPPED: %v — this instance will not answer any dial until it is restarted\n", label, err)
 		}
 	}()
 	return manager, cancel
@@ -335,17 +388,20 @@ func buildServeDispatcherWithOptions(cwd, addr string, sess *remotecontrol.Sessi
 		msgBackend = buildHostMessageBackend(cwd, "", broker)
 	}
 	disp, err := remotecontrol.NewDispatcher(remotecontrol.Config{
-		Session:                 sess,
-		Agents:                  remotecontrol.DefaultAgentLister,
-		Reader:                  remotecontrol.ConvstoreOutputReader{},
-		ListBackend:             buildHostListBackend(),
-		FS:                      fsProvider,
-		Projects:                projectStore,
-		Uploads:                 buildHostProjectUploadStore(),
-		Conversations:           buildHostConversationStore(projectStore),
-		AuthState:               authStateForCaller(),
-		DaemonMeta:              daemonMetaForCaller("tcp+ws", addr, "ephemeral-foreground"),
-		MessageBackend:          msgBackend,
+		Session:        sess,
+		Agents:         remotecontrol.DefaultAgentLister,
+		Reader:         remotecontrol.ConvstoreOutputReader{},
+		ListBackend:    buildHostListBackend(),
+		FS:             fsProvider,
+		Projects:       projectStore,
+		Uploads:        buildHostProjectUploadStore(),
+		Conversations:  buildHostConversationStore(projectStore),
+		AuthState:      authStateForCaller(),
+		DaemonMeta:     daemonMetaForCaller("tcp+ws", addr, "ephemeral-foreground"),
+		MessageBackend: msgBackend,
+		// The model the user selected in settings.json, so a cascade that
+		// names none runs on their choice rather than the compiled-in default.
+		DefaultModel:            defaultConfiguredModel(),
 		StatelessMode:           statelessMode,
 		Browser:                 broker,
 		PermissionsStore:        buildHostPermissionStore(),

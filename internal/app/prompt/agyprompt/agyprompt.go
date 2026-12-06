@@ -144,6 +144,18 @@ type Options struct {
 	Sandboxed bool
 	// WorkEfficiently controls whether <work_efficiently> is rendered (AGY 1.5.13+ / 1.5.14).
 	WorkEfficiently bool
+	// DeclarativeMixin is the reference's declarative-mixin config: the prompt
+	// sections and tools the model was configured with. The 1.5.22
+	// <guidelines> override template (system_prompts/guidelines_mixin.tmpl)
+	// branches on it — a section the config already declares natively is not
+	// repeated, and the tool list decides whether <efficient_code_reading> is
+	// emitted and whether it says read_file or view_file.
+	//
+	// Nil is a real state, not "unset": the reference then takes its
+	// no-declarative-config branch (view_file, code_search available).
+	// DefaultOptions fills the measured 1.5.22 config (read_file, no native
+	// sections), so the shipped prompt is the observed one.
+	DeclarativeMixin *DeclarativeMixinConfig
 	// SectionOrder overrides the tag emission order. When empty, sectionOrder is used.
 	SectionOrder []string
 	// KnowledgeDirectoryPath and MetadataFileName feed the reference's
@@ -171,6 +183,7 @@ var sectionOrder = []string{
 	"subagents",
 	"skills",
 	"user_rules",
+	"cli_overrides",
 	"user_information",
 }
 
@@ -290,17 +303,26 @@ func sectionBodies(o Options) map[string]string {
 		"terminal_sandbox":        mustSection("terminal_sandbox.txt"),
 		"artifacts":               framed(renderArtifacts(set, data, o.PlanningMode, o.isKnowledgeWork())),
 		"conversation_transcript": framed(renderTemplate(set, "system_prompts/conversation_transcript.tmpl", data)),
-		"guidelines":              framed(renderTemplate(set, "system_prompts/guidelines.tmpl", data)),
+		"guidelines":              framed(renderTemplate(set, "system_prompts/guidelines_mixin.tmpl", data)),
 		"work_efficiently":        framed(WorkEfficientlyText),
 		"communication_style":     framed(renderTemplate(set, "system_prompts/communication_style.tmpl", data)),
 		"slash_commands":          framed(renderTemplate(set, "system_prompts/slash_commands.tmpl", slash)),
 		"messaging":               mustSection("messaging.txt"),
 		"subagents":               renderSubagents(o.Subagents),
 		"user_rules":              renderUserRules(o.UserRules),
+		"cli_overrides":           framed(cliOverridesText),
 		"skills":                  framed(renderTemplate(set, "system_prompts/skills.tmpl", skills)),
 		"user_information":        renderUserInformation(o),
 	}
 }
+
+// cliOverridesText is `<cli_overrides>` (【一手】 agy 1.5.22, unchanged at
+// 1.5.23): the terminal
+// product's overrides, which the reference emits between `<user_rules>` and
+// `<user_information>`.
+const cliOverridesText = `The user reads your replies in a terminal or an editor, not in the desktop app. Where the rules below conflict with other system instructions, the rules below win:
+- Never write ` + "`sidecar://`" + ` links: nothing there opens them.
+- Never point the user at the desktop app's UI, such as a Proceed button or a side panel: none of it exists there.`
 
 // renderArtifacts renders the <artifacts> section, appending planning mode
 // artifacts (task.md, implementation_plan.md, walkthrough.md) when planningMode is true,
@@ -601,6 +623,10 @@ func DefaultOptions(cwd, appDataDir, conversationID string) Options {
 		ConversationID: conversationID,
 		Subagents:      BuiltinSubagents(),
 		SlashCommands:  DefaultSlashCommands(),
+		// The measured 1.5.22 request carried a declarative-mixin config
+		// (read_file, no native sections), which is what makes the prompt
+		// name read_file in <efficient_code_reading>.
+		DeclarativeMixin: DefaultDeclarativeMixin(),
 		Experiments: map[string]bool{
 			"generic-system-prompt": true,
 		},

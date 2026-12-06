@@ -36,7 +36,7 @@ Available subcommands:
   agent           List available agents
   agents          List available agents
   changelog       Show changelog and release notes
-  conversations   Manage saved conversations (list, clean)
+  conversations   Manage saved conversations (list, clean, compact)
   help            Show help for subcommands
   install         Configure environment paths and shell settings
   mcp             Manage MCP servers (add, remove, list, enable, disable)
@@ -44,8 +44,9 @@ Available subcommands:
   models          List available models
   plugin          Manage plugins (install, uninstall, list, enable, disable)
   plugins         Alias for plugin
-  remote-control  Manage the remote-control background daemon (start, status, stop)
+  remote-control  Connect this machine to web/mobile Remote Control (start, status, stop)
   update          Update CLI
+  usage           Show account quota usage
 ===END===
 ===BEGIN agy agent --help stdout===
 ===END===
@@ -86,8 +87,9 @@ Flags:
 Usage: agy conversations <subcommand> [flags] [args]
 
 Available subcommands:
-  list   List saved conversations and disk usage
-  clean  Delete old or specific saved conversations
+  list     List saved conversations and disk usage
+  clean    Delete old or specific saved conversations
+  compact  Shrink idle conversations, keeping the originals as backups
 
 Run "agy conversations <subcommand> --help" for flags and examples.
 ===END===
@@ -120,6 +122,22 @@ Flags:
   --older-than   Match conversations older than duration (e.g. 30d, 2w, 24h)
   -y             Short alias for --yes
   --yes          Skip confirmation prompt
+===END===
+===BEGIN agy conversations compact --help stdout===
+===END===
+===BEGIN agy conversations compact --help stderr===
+Usage: agy conversations compact [flags] [id...]
+
+Shrink idle conversations, keeping the originals as backups
+
+Flags:
+  --delete-backups  Delete pre-compact backups (all, or only the given IDs)
+  --dry-run         Preview matched conversations without modifying disk
+  -h                Show help
+  --help            Show help
+  --undo            Restore the given conversations from their pre-compact backups
+  -y                Short alias for --yes
+  --yes             Skip confirmation prompt
 ===END===
 ===BEGIN agy help --help stdout===
 ===END===
@@ -231,4 +249,17 @@ Run "agy remote-control <subcommand> --help" for flags.
 ===END===
 ===BEGIN agy update --help stderr===
 Usage of update:
+===END===
+===BEGIN agy usage --help stdout===
+===END===
+===BEGIN agy usage --help stderr===
+Usage: agy usage [flags]
+
+Show account quota usage
+
+Flags:
+  -h               Show help
+  --help           Show help
+  --json           Shorthand for --output-format json
+  --output-format  Output format (text, json, stream-json)
 ===END===

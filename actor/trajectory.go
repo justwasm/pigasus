@@ -470,7 +470,7 @@ func (t *Trajectory) CheckpointView() CheckpointView {
 		if turn.ColdStored && len(turn.Steps) == 0 && t.coldDir != "" {
 			turn = t.hydrateColdTurn(ti, turn)
 		}
-		keepTurnInput := boundary < 0 || ti > cpTurn || (ti == cpTurn && cpKeepInput)
+		keepTurnInput := keepCheckpointTurnInput(turn, ti, boundary, cpTurn, cpKeepInput)
 		if len(turn.Steps) == 0 {
 			if boundary >= 0 && turn.StartStep <= boundary {
 				continue
@@ -541,6 +541,13 @@ func (t *Trajectory) recordCheckpoint(cp Checkpoint) Checkpoint {
 func cloneCheckpoint(cp Checkpoint) Checkpoint {
 	cp.UserRequests = append([]string(nil), cp.UserRequests...)
 	return cp
+}
+
+// keepCheckpointTurnInput preserves the question for every wholly retained turn,
+// even when a later turn applied the checkpoint that folded older history.
+func keepCheckpointTurnInput(turn *TurnRecord, turnIndex, boundary, checkpointTurn int, keepInput bool) bool {
+	return boundary < 0 || turn.StartStep > boundary || turnIndex > checkpointTurn ||
+		(turnIndex == checkpointTurn && keepInput)
 }
 
 func stepConversationMessages(step Step, input string, inputImages []ImagePart) []ConversationMessage {
@@ -700,7 +707,7 @@ func (t *Trajectory) ToConversationMessages() []ConversationMessage {
 		limit--
 	}
 	for ti, turn := range t.turns[:limit] {
-		keepTurnInput := boundary < 0 || ti > cpTurn || (ti == cpTurn && cpKeepInput)
+		keepTurnInput := keepCheckpointTurnInput(turn, ti, boundary, cpTurn, cpKeepInput)
 		if turn.ColdStored && len(turn.Steps) == 0 && (boundary < 0 || turn.StartStep > boundary) && t.coldDir != "" {
 			turn = t.hydrateColdTurn(ti, turn)
 		}

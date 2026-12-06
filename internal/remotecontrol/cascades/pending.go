@@ -207,7 +207,11 @@ func (p *PendingInteractions) GetByStep(trajectoryID string, stepIndex int) (*Pe
 		if intr.StepIndex != stepIndex {
 			continue
 		}
-		if trajectoryID != "" && intr.TrajectoryID != "" && intr.TrajectoryID != trajectoryID {
+		// Both ids must name the same trajectory. An empty id is not a
+		// wildcard: it is an answer that names no step, and resolving it
+		// against some other prompt is how a decision lands on the wrong
+		// question.
+		if trajectoryID == "" || intr.TrajectoryID != trajectoryID {
 			continue
 		}
 		return intr, true

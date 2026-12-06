@@ -100,14 +100,12 @@ func (p *Panel) HandleKey(key tea.Key) (bool, tea.Cmd) {
 func (p *Panel) handleSubmenuKey(key tea.Key) (bool, tea.Cmd) {
 	rows := p.Rows()
 	if p.cursor < 0 || p.cursor >= len(rows) {
-		p.submenu = false
-		return true, nil
+		return true, p.closeSubmenu(true)
 	}
 	row := rows[p.cursor]
 	valCount := len(row.Values)
 	if valCount <= 0 {
-		p.submenu = false
-		return true, nil
+		return true, p.closeSubmenu(true)
 	}
 	var cmd tea.Cmd
 	switch key.Code {
@@ -117,19 +115,16 @@ func (p *Panel) handleSubmenuKey(key tea.Key) (bool, tea.Cmd) {
 		} else {
 			p.submenuCursor = valCount - 1
 		}
-		// A move inside the submenu redraws the panel and nothing else.
-		// The Color Scheme preview is the card beside the option rows,
-		// which BuildPreviewLines draws from the hovered scheme on its
-		// own; the frame around it is not a preview.
-		return true, nil
+		return true, p.previewHovered(row)
 	case tea.KeyDown:
 		if p.submenuCursor < valCount-1 {
 			p.submenuCursor++
 		} else {
 			p.submenuCursor = 0
 		}
-		return true, nil
+		return true, p.previewHovered(row)
 	case tea.KeyEnter:
+		p.previewingTheme = false
 		if p.submenuCursor >= 0 && p.submenuCursor < valCount {
 			p.applyValue(row, row.Values[p.submenuCursor])
 		}
@@ -139,10 +134,47 @@ func (p *Panel) handleSubmenuKey(key tea.Key) (bool, tea.Cmd) {
 		}
 		return true, cmd
 	case tea.KeyEsc:
-		p.submenu = false
-		return true, nil
+		return true, p.closeSubmenu(true)
 	}
 	return true, nil
+}
+
+// previewHovered repaints the interface in the hovered option.
+//
+// Only the Color Scheme row previews: the reference repaints the whole
+// prompt, transcript and markdown renderer as the option moves, and Esc
+// puts the entry scheme back. Every other row's options are just text.
+func (p *Panel) previewHovered(row Row) tea.Cmd {
+	if row.SettingsKey != "colorScheme" {
+		return nil
+	}
+	if p.submenuCursor < 0 || p.submenuCursor >= len(row.Values) {
+		return nil
+	}
+	return p.applyTheme(row.Values[p.submenuCursor].Display)
+}
+
+// closeSubmenu closes the option picker, restoring the entry scheme when
+// the open picker was the theme preview.
+//
+// A preview must not outlive the picker: Esc (and a picker that lost its
+// row) both land here, so the palette the user had before opening the
+// submenu is the one they are left with.
+func (p *Panel) closeSubmenu(restoreTheme bool) tea.Cmd {
+	p.submenu = false
+	if !p.previewingTheme {
+		return nil
+	}
+	p.previewingTheme = false
+	if !restoreTheme {
+		return nil
+	}
+	from := p.previewFrom
+	p.previewFrom = ""
+	if from == "" {
+		return nil
+	}
+	return p.applyTheme(from)
 }
 
 // openSubmenu opens the inline option selection submenu for the row
@@ -160,6 +192,15 @@ func (p *Panel) openSubmenu(rows []Row) {
 			p.submenuCursor = i
 			break
 		}
+	}
+	// The Color Scheme picker previews on the whole interface. Remember
+	// what was in effect, so Esc can put it back.
+	if row.SettingsKey == "colorScheme" {
+		p.previewFrom = currentVal
+		p.previewingTheme = true
+	} else {
+		p.previewingTheme = false
+		p.previewFrom = ""
 	}
 }
 

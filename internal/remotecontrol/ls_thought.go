@@ -261,6 +261,51 @@ func (s *lsThoughtSink) OnUserInteraction(cascade *cascades.Cascade, intr *casca
 	}
 }
 
+// OnThinkingDelta forwards streamed reasoning to the wrapped sink.
+//
+// The sink is the thing that owns the trajectory, so the optional halves of
+// EventSink have to be forwarded explicitly: the backend type-asserts the sink
+// it was handed, and this wrapper is what it was handed. A missing forwarder is
+// silent — the event is produced, asserted against the wrapper, and dropped.
+func (s *lsThoughtSink) OnThinkingDelta(cascade *cascades.Cascade, delta string) {
+	if t, ok := s.inner.(thinkingSink); ok {
+		t.OnThinkingDelta(cascade, delta)
+	}
+}
+
+// OnUsage forwards the turn's token accounting.
+func (s *lsThoughtSink) OnUsage(u *cascades.Usage) {
+	if t, ok := s.inner.(usageSink); ok {
+		t.OnUsage(u)
+	}
+}
+
+// OnNotice forwards a user-facing notice.
+func (s *lsThoughtSink) OnNotice(text string) {
+	if t, ok := s.inner.(noticeSink); ok {
+		t.OnNotice(text)
+	}
+}
+
+// OnApproval forwards a tool call waiting on the user.
+//
+// This is the forwarder whose absence parked every permission prompt: the
+// actor asked, the session published the approval event, the backend asserted
+// `approvalSink` against this wrapper, and the wrapper did not implement it —
+// so no card was written and the turn sat in RUNNING with a tool step at
+// status 2 for ever. Measured 2026-12-02.
+func (s *lsThoughtSink) OnApproval(a SessionApproval) {
+	if t, ok := s.inner.(approvalSink); ok {
+		t.OnApproval(a)
+		return
+	}
+	// Nobody can render the prompt, so nothing must wait on it: answer the
+	// parked call rather than leave the turn hanging.
+	if a.Answer != nil {
+		a.Answer(false, "the host cannot render a permission prompt; the call was denied")
+	}
+}
+
 // Flush forwards the text the scanner held back at the end of the stream.
 func (s *lsThoughtSink) Flush(cascade *cascades.Cascade) {
 	if s.inner == nil {

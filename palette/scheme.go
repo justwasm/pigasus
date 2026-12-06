@@ -1,6 +1,9 @@
 package palette
 
-import "strconv"
+import (
+	"sort"
+	"strconv"
+)
 
 // The reference's colour schemes.
 //
@@ -403,6 +406,18 @@ var Schemes = map[string]SchemeColors{
 func SchemeByName(name string) (SchemeColors, bool) {
 	scheme, ok := Schemes[name]
 	return scheme, ok
+}
+
+// SchemeNameList returns all scheme names in sorted order for completion
+// and unknown-scheme diagnostics. The order is deterministic; it is not a
+// captured reference ordering.
+func SchemeNameList() []string {
+	names := make([]string, 0, len(Schemes))
+	for name := range Schemes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // The four styles the reference's task row paints its marker and its

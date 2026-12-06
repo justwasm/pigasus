@@ -154,6 +154,9 @@ func RenderModelDetail(w io.Writer, m Model) {
 	if m.CompactThreshold > 0 {
 		fmt.Fprintf(w, "  compact threshold: %d\n", m.CompactThreshold)
 	}
+	if m.CompactAssistantMessageThreshold > 0 {
+		fmt.Fprintf(w, "  compact assistant message threshold: %d active assistant messages\n", m.CompactAssistantMessageThreshold)
+	}
 	if m.ReasoningEffort != "" {
 		fmt.Fprintf(w, "  effort:       %s\n", m.ReasoningEffort)
 	}

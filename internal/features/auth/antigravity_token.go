@@ -34,6 +34,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/justwasm/pigasus/internal/core/netproxy"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -116,7 +117,7 @@ func EffectiveUserEmail() string {
 			req, err := http.NewRequest("GET", endpoints.Current().UserInfo, nil)
 			if err == nil {
 				req.Header.Set("Authorization", "Bearer "+tok.Token.AccessToken)
-				client := &http.Client{Timeout: 2 * time.Second}
+				client := netproxy.Client(2 * time.Second)
 				resp, err := client.Do(req)
 				if err == nil && resp.StatusCode == http.StatusOK {
 					defer resp.Body.Close()

@@ -27,6 +27,26 @@ func (m *RootModel) terminalService() TerminalService {
 			return NewRemoteAgentTerminalService(engine)
 		}
 	}
+	// --remote-host: /terminal runs on another machine over the mesh, on the
+	// same session the turn engine uses. A second handshake to the same host
+	// would be refused ("Precondition check failed"), so the connection is
+	// shared rather than dialed here.
+	if m.session.remoteHost != "" {
+		if m.remote.termService == nil {
+			svc, err := m.meshTerminalService()
+			if err != nil {
+				// Report and fall back to local rather than leaving /terminal
+				// broken: a user who asked for a remote host and gets a clear
+				// error can still work locally.
+				m.noteMeshTerminalFailure(err)
+			} else {
+				m.remote.termService = svc
+			}
+		}
+		if m.remote.termService != nil {
+			return m.remote.termService
+		}
+	}
 	if m.remote.termService == nil {
 		ws := m.session.cwd
 		if ws == "" {

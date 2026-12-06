@@ -11,6 +11,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -296,6 +297,28 @@ type ImageGenerator interface {
 // echoes the last user message back, broken into 12-char chunks to exercise the
 // SSE framing path in both shims.
 func NewMock() Client { return &mockClient{} }
+
+// NewFailing returns a client whose every turn fails with err.
+//
+// It is what a caller uses when it already knows the turn cannot run — a model
+// that is not configured, a provider that is not signed in — and wants the
+// failure to reach the user as a turn error. The alternative it replaces is the
+// mock, whose plausible "mock reply from model=…" looks exactly like an answer.
+func NewFailing(err error) Client {
+	if err == nil {
+		err = errors.New("backend: the turn cannot run")
+	}
+	return &failingClient{err: err}
+}
+
+// failingClient answers every turn with the error it was built with.
+type failingClient struct{ err error }
+
+// Stream reports the failure immediately. It closes its channel like every other
+// client, so a caller that ranges over it terminates.
+func (c *failingClient) Stream(ctx context.Context, req StreamRequest) (<-chan StreamChunk, error) {
+	return nil, c.err
+}
 
 type unwrapper interface {
 	Unwrap() Client

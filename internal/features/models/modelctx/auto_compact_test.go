@@ -53,12 +53,15 @@ func TestAutoCompactWindow(t *testing.T) {
 	if tok, spec := AutoCompactWindow("gemini-3.8-flash-high"); tok != 800_000 || spec != "800K" {
 		t.Fatalf("gemini 800K AutoCompactWindow = (%d, %q), want (800000, \"800K\")", tok, spec)
 	}
-	// 800K exceeds Claude's 250k window, so it falls back to server default.
+	// 800K fits inside Claude's 250k-token *checkpoint* window only if the
+	// window were larger; at 1.5.21 the family (M400) compacts at 256 000, so
+	// 800K is still rejected and falls back to the server default.
 	if tok, spec := AutoCompactWindow("claude-sonnet-4-6"); tok != 0 || spec != "" {
 		t.Fatalf("claude 800K AutoCompactWindow = (%d, %q), want (0, \"\")", tok, spec)
 	}
 
 	t.Setenv(EnvAutoCompactOverride, "80%")
+	// 80% of 250 000 (the model's own input limit) is 200 000.
 	if tok, spec := AutoCompactWindow("claude-sonnet-4-6"); tok != 200_000 || spec != "80%" {
 		t.Fatalf("claude 80%% AutoCompactWindow = (%d, %q), want (200000, \"80%%\")", tok, spec)
 	}

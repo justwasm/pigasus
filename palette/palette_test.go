@@ -25,16 +25,15 @@ func TestRule(t *testing.T) {
 
 // TestStatusModeColor pins the status-row prefixes.
 //
-// Every real mode draws: a stop in the shift+tab cycle that renders nothing
-// is indistinguishable from a dropped row, so auto takes the dim foreground
-// and the other two keep their own colours. The stored-empty value draws
-// nothing because it is the absence of a choice, not a mode.
+// Each mode takes one of the scheme's slots: auto the warning foreground,
+// plan the accent, accept-edits the agent foreground. The stored-empty value
+// draws nothing because it is the absence of a choice, not a mode.
 func TestStatusModeColor(t *testing.T) {
 	cases := []struct {
 		mode string
 		want string
 	}{
-		{"auto", palette.DimGrayBoldOpen},
+		{"auto", palette.WarningOpen},
 		{"plan", palette.BlueOpen},
 		{"accept-edits", palette.AgentFgOpen},
 		{"default", ""},
@@ -76,12 +75,18 @@ func TestStatusModePrefixFollowsTheScheme(t *testing.T) {
 	prev, _ := palette.CurrentScheme()
 	defer palette.SetScheme(prev)
 
-	seen := map[string]string{}
+	seen := map[string]map[string]string{}
 	for _, name := range []string{"light", "dark"} {
 		palette.SetScheme(name)
-		seen[name] = palette.StatusModeColor("plan")
+		seen[name] = map[string]string{}
+		for _, mode := range []string{"auto", "plan", "accept-edits"} {
+			seen[name][mode] = palette.StatusModeColor(mode)
+		}
 	}
-	if seen["light"] == seen["dark"] {
-		t.Errorf("plan's prefix colour is %q under both schemes: it is not a slot", seen["light"])
+	for _, mode := range []string{"auto", "plan", "accept-edits"} {
+		if seen["light"][mode] == seen["dark"][mode] {
+			t.Errorf("%s's prefix colour is %q under both schemes: it is not a slot",
+				mode, seen["light"][mode])
+		}
 	}
 }

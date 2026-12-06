@@ -137,3 +137,27 @@ func TestCaptureLiftsUsageFromAFramedResponse(t *testing.T) {
 		t.Errorf("ResponseBytes = %d, want the real %d", rec.ResponseBytes, len(raw))
 	}
 }
+
+// TestExchangePromptIncludesAnthropicCache keeps single-request occupancy separate from billing.
+func TestExchangePromptIncludesAnthropicCache(t *testing.T) {
+	cases := []struct {
+		name, body            string
+		prompt, output, total int
+	}{
+		{"anthropic", `{"usage":{"input_tokens":100,"cache_read_input_tokens":3000,"cache_creation_input_tokens":200,"output_tokens":50}}`, 3300, 50, 3350},
+		{"anthropic streaming zeros", "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":3000,\"cache_creation_input_tokens\":200,\"output_tokens\":1}}}\ndata: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":0,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0,\"output_tokens\":50}}", 3300, 50, 3350},
+		{"anthropic fully cached", `{"usage":{"input_tokens":0,"cache_read_input_tokens":3000,"cache_creation_input_tokens":200,"output_tokens":50}}`, 3200, 50, 3250},
+		{"anthropic replacement snapshot", "data: {\"usage\":{\"input_tokens\":100,\"cache_read_input_tokens\":3000,\"cache_creation_input_tokens\":200}}\ndata: {\"usage\":{\"input_tokens\":120,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0,\"output_tokens\":50}}", 120, 50, 170},
+		{"openai cache already included", `{"usage":{"prompt_tokens":3300,"prompt_tokens_details":{"cached_tokens":3000},"completion_tokens":50,"total_tokens":3350}}`, 3300, 50, 3350},
+		{"responses final zero", "data: {\"usage\":{\"input_tokens\":3300,\"output_tokens\":1}}\ndata: {\"usage\":{\"input_tokens\":0,\"output_tokens\":50}}", 0, 50, 50},
+		{"responses", `{"usage":{"input_tokens":3300,"input_tokens_details":{"cached_tokens":3000},"output_tokens":50,"total_tokens":3350}}`, 3300, 50, 3350},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, c, total, found := ExtractUsage(tc.body)
+			if !found || p != tc.prompt || c != tc.output || total != tc.total {
+				t.Fatalf("usage = (%d, %d, %d, %v), want (%d, %d, %d, true)", p, c, total, found, tc.prompt, tc.output, tc.total)
+			}
+		})
+	}
+}

@@ -205,17 +205,6 @@ type panelFrames struct {
 	// unchanged ring at an unchanged width is a slice rather than a
 	// rebuild.
 	reqKey reqRowsKey
-	// ctxKey is the same for the Context rows.
-	ctxKey ctxRowsKey
-}
-
-// ctxRowsKey is everything that changes the Context rows.
-type ctxRowsKey struct {
-	used         int
-	window       int
-	requestBytes int64
-	messages     int
-	width        int
 }
 
 // reqRowsKey is everything that changes the Requests rows.
@@ -275,7 +264,7 @@ func (p *Panel) Invalidate() {
 // typed would silently change what is on screen, which is a difference no
 // user can see in the command they wrote.
 func New(seams Seams) *Panel {
-	return &Panel{seams: seams, sortByBytes: true, barRow: -1}
+	return &Panel{seams: seams, barRow: -1}
 }
 
 // View reports the visible view.
@@ -559,24 +548,25 @@ func clipMemoStore(row string, width int, out string) {
 	clipMemo.m[clipKey{row: row, width: width}] = out
 }
 
-// clipRows cuts every row to width columns, leaving the rows alone when
-// the width is unknown.
+// frameRowWhitespace keeps each frame entry on one physical terminal row.
+var frameRowWhitespace = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ", "\v", " ", "\f", " ")
+
+// clipRows cuts every row to width columns, leaving widths alone when
+// the width is unknown. Embedded layout controls are flattened even then:
+// headings and summaries are rows, not unaccounted multiline documents.
 //
 // ansi.Truncate is used rather than a rune count so a styled row is cut
 // at a cell boundary and its escape sequences are closed: a row cut
 // mid-sequence would leave the colour on for everything below it.
 func clipRows(rows []string, width int) []string {
-	if width <= 0 {
-		return rows
-	}
 	for i, r := range rows {
 		if clipped, ok := clipMemoLookup(r, width); ok {
 			rows[i] = clipped
 			continue
 		}
-		out := r
-		if ansi.StringWidth(r) > width {
-			out = ansi.Truncate(r, width, "…")
+		out := frameRowWhitespace.Replace(r)
+		if width > 0 && ansi.StringWidth(out) > width {
+			out = ansi.Truncate(out, width, "…")
 		}
 		clipMemoStore(r, width, out)
 		rows[i] = out
@@ -754,7 +744,7 @@ func (p *Panel) syncRequests() {
 // requestsFrame renders the Requests view.
 func (p *Panel) requestsFrame() []string {
 	p.syncRequests()
-	heading := RequestHeaderLines(p.reqState)
+	heading := fitRequestHeading(RequestHeaderLines(p.reqState), p.height())
 	p.reqHeadingRows = len(heading)
 	lay := p.layoutFor(p.height(), len(heading))
 
@@ -790,22 +780,10 @@ func (p *Panel) syncContext() {
 	p.ctxState = cs
 	p.frames.ctx = cs
 
-	key := ctxRowsKey{used: cs.LastPromptTokens, window: cs.WindowTokens,
-		requestBytes: ctxRequestBytes(cs), messages: cs.Messages, width: cs.Width}
-	if p.frames.ctxKey != key || len(p.frames.ctxRows) == 0 {
-		p.frames.ctxRows = ContextRows(cs)
-		p.frames.ctxKey = key
-	}
+	// These few rows include independent recorder and trajectory snapshots.
+	// Rebuild them together so a changed count cannot reuse an old value.
+	p.frames.ctxRows = ContextRows(cs)
 	p.context.reset(p.frames.ctxRows)
-}
-
-// ctxRequestBytes is the recorded request size the Context rows were built
-// from, or 0 when nothing was recorded.
-func ctxRequestBytes(cs ContextState) int64 {
-	if cs.Wire == nil {
-		return 0
-	}
-	return cs.Wire.RequestBytes
 }
 
 // contextFrame renders the Context view.
@@ -1438,6 +1416,7 @@ func (p *Panel) clickPlace(l *foldList, row, start int) bool {
 	if idx >= len(lines) {
 		return false
 	}
+	l.manualScroll = lines[idx].detail
 	l.cursor = lines[idx].row
 	return true
 }

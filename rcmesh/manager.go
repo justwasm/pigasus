@@ -30,6 +30,17 @@ type Manager struct {
 	// IdlePollInterval is the cadence used while no mesh session is live.
 	// Zero means the reference's own idle cadence.
 	IdlePollInterval time.Duration
+	// Logf, when set, receives one line per notable mesh event (offer seen,
+	// handshake done, peer closed). It is called from the poll loop, so it
+	// must not block. Nil discards everything.
+	Logf func(format string, args ...any)
+}
+
+func (m *Manager) logf(format string, args ...any) {
+	if m == nil || m.Logf == nil {
+		return
+	}
+	m.Logf(format, args...)
 }
 
 // Run stops and closes every peer on cancellation or any signaling failure.
@@ -81,6 +92,7 @@ func (m *Manager) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			m.logf("mesh: poll failed: %v", err)
 			// 【反编译】 a failed poll is not fatal in the reference: its own words
 			// are "Signaling poll failed: %v" and the loop keeps running. The
 			// wait doubles on every failure and is capped at 30s.
@@ -91,6 +103,22 @@ func (m *Manager) Run(ctx context.Context) error {
 			continue
 		}
 		backoff = 0
+		// Advance the cursor to the newest message this poll returned. Without
+		// this the poll replays the same window forever: the host re-answered
+		// the same offer every second, and — because an offer that cannot be
+		// negotiated leaves a staged session behind — the target's single mesh
+		// slot stayed occupied, so every later InitiateMeshSession failed with
+		// "Precondition check failed".
+		//
+		// The advance happens for every message, including ones this loop
+		// ignores, because the cursor is a delivery watermark and not a
+		// "handled" marker.
+		for _, detail := range response.Messages {
+			if detail.CreatedAt > cursor {
+				cursor = detail.CreatedAt
+			}
+		}
+		m.logf("mesh: polled %d message(s), cursor=%q", len(response.Messages), cursor)
 		if bundle := response.AuthorizedKeyBundle; bundle != nil && bundle.Delivered {
 			var normalized []string
 			for _, key := range bundle.WebCryptoPubKeys {
@@ -141,10 +169,22 @@ func (m *Manager) Run(ctx context.Context) error {
 			if signal.SenderID != "" && signal.SenderID == m.InstanceID {
 				continue
 			}
-			// If message is explicitly addressed to another recipient, reject misdirected offer/signal.
+			// A message addressed to another instance is somebody else's:
+			// the account can hold several daemons and the cloud fans a
+			// poll out to them. Dropping it is right; ending the manager is
+			// not.
+			//
+			// 【一手】 measured 2026-12-01: this used to `return`, and one
+			// misdirected envelope left the daemon alive, its tunnel healthy
+			// and its instance listed CONNECTED — while it never answered
+			// another dial. Nothing was logged unless PIGASUS_DEBUG_FORWARD
+			// was set (the wrong switch), so the host simply went silent.
 			if signal.RecipientID != "" && signal.RecipientID != m.InstanceID {
-				return errors.New("rcmesh: invalid signaling identity")
+				m.logf("mesh: dropping message for another instance (%s), session=%s type=%q",
+					signal.RecipientID, detail.SessionID, signal.PayloadType)
+				continue
 			}
+			m.logf("mesh: message type=%q session=%s from=%s to=%s", signal.PayloadType, detail.SessionID, signal.SenderID, signal.RecipientID)
 			// Resolve session ID from envelope or detail
 			sessionID := detail.SessionID
 			if sessionID == "" {
@@ -178,8 +218,24 @@ func (m *Manager) Run(ctx context.Context) error {
 					continue
 				}
 				if len(keys) == 0 && len(pendingPins[sessionID].keys) == 0 {
-					return ErrAuthentication
+					// An offer with no vouchable key cannot be
+					// authenticated, so this session cannot be answered.
+					// That is one session's problem, not the manager's: the
+					// cloud delivers the session's authorized_key ahead of
+					// its offer in the same batch (measured:
+					// authorized_key, ice_config, offer), so a missing key
+					// is a session that was refused rather than a manager
+					// that must stop.
+					//
+					// 【一手】 measured 2026-12-01: this used to `return
+					// ErrAuthentication`, which killed mesh answering for
+					// the whole daemon — tunnel healthy, instance
+					// CONNECTED, every later dial timing out with "no
+					// answer". The session is dropped; the manager serves on.
+					m.logf("mesh: offer for session %s from %s with no authorized keys; dropping the session", sessionID, signal.SenderID)
+					continue
 				}
+				m.logf("mesh: offer received (session %s, from %s)", sessionID, signal.SenderID)
 				if peers[sessionID] != nil {
 					continue
 				}
@@ -252,6 +308,11 @@ func (m *Manager) Run(ctx context.Context) error {
 
 				peer, err := m.Answer(ctx, offer.SDP, config)
 				if err != nil || peer == nil {
+					// Silence here is expensive: a failed negotiation still
+					// consumes the target's one mesh session slot on the cloud
+					// side, so the next dial fails with "Precondition check
+					// failed" and nothing in the log says why.
+					m.logf("mesh: answer failed (session %s): peer=%v err=%v", sessionID, peer != nil, err)
 					continue
 				}
 				peers[sessionID] = peer

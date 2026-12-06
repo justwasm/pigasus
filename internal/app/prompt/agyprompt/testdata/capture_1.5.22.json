@@ -1,0 +1,19 @@
+{
+  "os_version": "mac",
+  "workspaces": [
+    "/tmp/capws"
+  ],
+  "cwd": "/tmp/capws",
+  "app_data_dir": "/Users/gear/.gemini/antigravity-cli",
+  "conversation_id": "6ba733e9-4644-4c25-af9c-1dbeafc7070e",
+  "artifact_dir": "/Users/gear/.gemini/antigravity-cli/brain/6ba733e9-4644-4c25-af9c-1dbeafc7070e",
+  "subagents": [],
+  "skills": [],
+  "user_rules": [
+    {
+      "Path": "/tmp/capws/AGENTS.md",
+      "Label": "AGENTS.md",
+      "Content": "# AGENTS.md\n\n> test rule file.\n\n- Rule one: keep it short.\n"
+    }
+  ]
+}

@@ -56,6 +56,18 @@ type Step struct {
 	// the model produced, e.g. {"CommandLine":"ls","Cwd":"/tmp"}.
 	ToolName string
 	ToolArgs string
+	// BatchSize and BatchIndex say how many tool calls shared this one's
+	// execution batch, and where this one sat in it.
+	//
+	// The executor overlaps a step's tool calls; without this the stored step
+	// looks identical whether it ran alone or alongside three siblings. Not
+	// persisted in the reference's blob — it is the clone's own accounting, so
+	// a step read back from a database the reference wrote carries zeros.
+	BatchSize  int
+	BatchIndex int
+	// StartedAt and FinishedAt bracket the call's own execution.
+	StartedAt  time.Time
+	FinishedAt time.Time
 	// ToolResult holds the captured tool-call output for StepToolCall. It is
 	// the text inside step_payload.field_140.field_2.field_1 — recovered
 	// by inspecting real convstore databases; pre-cycle-163 the clone ignored

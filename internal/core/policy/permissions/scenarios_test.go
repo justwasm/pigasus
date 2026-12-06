@@ -107,14 +107,30 @@ func TestScenario_RulePrecedence(t *testing.T) {
 
 // TestScenario_PlanModeBlocksWrites covers plan mode: reads are auto-approved
 // but writes (and commands) are not, so they fall through to the strict ask.
+//
+// Strict is part of the scenario on purpose. "Plan blocks a write" is a claim
+// about what happens when an undecided call reaches the strict fallback; without
+// strict the same call is ALLOWED by the clone's documented allow-by-default
+// (R9), and "plan mode blocks writes" would simply be false. Keeping strict here
+// is what makes the sentence true, so it is set explicitly rather than inherited.
 func TestScenario_PlanModeBlocksWrites(t *testing.T) {
 	cases := []scenario{
 		{
 			name:   "plan mode allows a read",
-			policy: Policy{Mode: ModePlan, Strict: true},
+			policy: Policy{Mode: ModePlan},
 			target: "src/main.go", names: []string{"view_file"},
 			want:   Allow,
 			reason: "plan mode auto-approves a read (research is allowed)",
+		},
+		{
+			// The combination the model forced: strict outranks the mode, so
+			// plan's read approval no longer survives it. Asserting this here
+			// keeps the two claims from being conflated again.
+			name:   "plan mode + strict: the read approval does not survive strict",
+			policy: Policy{Mode: ModePlan, Strict: true},
+			target: "src/main.go", names: []string{"view_file"},
+			want:   Ask,
+			reason: "strict asks before every call, including one plan mode would auto-approve",
 		},
 		{
 			name:   "plan mode blocks a write",
@@ -164,19 +180,40 @@ func TestScenario_StrictFallbackAndDefault(t *testing.T) {
 			want:   Allow,
 			reason: "accept-edits only auto-approves edits; an undecided command falls through to allow-by-default",
 		},
+		// These two used to assert Allow with the reason "… before strict can
+		// turn it into ask". That was the BUG, not the contract: it made
+		// OPENAGY_PERMISSION_POLICY=strict a no-op for exactly the calls the
+		// mode covers, while docs/guide/permissions.md says strict "asks before
+		// **every** tool call". tla/Permissions.tla (P10_StrictPrompts) produced
+		// the counterexample and the order was fixed; these cases now pin the
+		// corrected behaviour.
 		{
-			name:   "accept-edits mode: a file edit is auto-approved",
+			name:   "accept-edits + strict: strict still asks for a file edit",
 			policy: Policy{Mode: ModeAcceptEdits, Strict: true},
 			target: "a.txt", names: []string{"write_to_file"},
-			want:   Allow,
-			reason: "accept-edits auto-approves a file edit before strict can turn it into ask",
+			want:   Ask,
+			reason: "strict outranks the mode: it asks before every call, including one the mode would auto-approve",
 		},
 		{
-			name:   "auto mode: a safe command is auto-approved",
+			name:   "auto mode + strict: strict still asks for a safe command",
 			policy: Policy{Mode: ModeAuto, Strict: true},
 			target: "date", names: []string{"run_command"},
+			want:   Ask,
+			reason: "strict outranks the mode: it asks before every call, including one auto mode would approve",
+		},
+		{
+			name:   "accept-edits + strict: strict asks for a read",
+			policy: Policy{Mode: ModeAuto, Strict: true},
+			target: "/tmp/x", names: []string{"read_file"},
+			want:   Ask,
+			reason: "auto approves reads, so this is the case the model found: strict must still ask",
+		},
+		{
+			name:   "accept-edits without strict: a file edit is still auto-approved",
+			policy: Policy{Mode: ModeAcceptEdits},
+			target: "a.txt", names: []string{"write_to_file"},
 			want:   Allow,
-			reason: "auto mode auto-approves a command before strict can turn it into ask",
+			reason: "the mode's approval is untouched when strict is off",
 		},
 	}
 	for _, s := range cases {

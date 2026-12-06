@@ -8,6 +8,7 @@
 package models
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -63,5 +64,46 @@ func TestRenderModelDetailShowsTheAttributes(t *testing.T) {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("a model that says nothing carries %q:\n%s", unwanted, body)
 		}
+	}
+}
+
+// TestRenderModelDetailCompactAssistantMessageThreshold keeps the count separate from tokens.
+func TestRenderModelDetailCompactAssistantMessageThreshold(t *testing.T) {
+	cases := []struct {
+		name      string
+		threshold int
+		tokens    int
+	}{
+		{"enabled with tokens", 80, 32000},
+		{"enabled without tokens", 80, 0},
+		{"disabled", 0, 32000},
+		{"negative", -1, 32000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out strings.Builder
+			RenderModelDetail(&out, Model{
+				Name:                             "custom-qwen",
+				CompactThreshold:                 tc.tokens,
+				CompactAssistantMessageThreshold: tc.threshold,
+			})
+			body := out.String()
+			if tc.threshold > 0 {
+				want := fmt.Sprintf("  compact assistant message threshold: %d active assistant messages\n", tc.threshold)
+				if !strings.Contains(body, want) {
+					t.Errorf("detail missing %q:\n%s", want, body)
+				}
+			} else if strings.Contains(body, "compact assistant message threshold:") {
+				t.Errorf("nonpositive threshold rendered as active:\n%s", body)
+			}
+			if tc.tokens > 0 {
+				want := fmt.Sprintf("  compact threshold: %d\n", tc.tokens)
+				if !strings.Contains(body, want) {
+					t.Errorf("token threshold render changed:\n%s", body)
+				}
+			} else if strings.Contains(body, "compact threshold:") {
+				t.Errorf("assistant threshold enabled the token threshold:\n%s", body)
+			}
+		})
 	}
 }

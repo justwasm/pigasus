@@ -105,6 +105,14 @@ type Result struct {
 	// backend returned no textual response (e.g. the model
 	// hit a tool_use loop and surfaced a structured result).
 	Reply string
+	// Reasoning is the assistant's thinking for the turn, when the
+	// model produced any. It is carried out to a client that draws
+	// the reasoning row; a backend that does not report it leaves it
+	// empty, which is what a transcript shows as "no thinking".
+	Reasoning string
+	// Usage is the turn's token accounting, when the backend
+	// reported it. Nil means the backend does not count tokens.
+	Usage *Usage
 	// ToolCalls is the list of tool invocations the
 	// assistant produced during the turn. May be empty.
 	// The Cycle rc-cascade-stream (next) will stream these
@@ -120,6 +128,19 @@ type Result struct {
 	// Prompt.ConversationID (the backend reused the
 	// existing conversation) or be a fresh id (first turn).
 	NewConversationID string
+}
+
+// Usage is a turn's token accounting.
+//
+// The numbers are the provider's own; a backend that does not count reports
+// nil rather than zeros, so a client can tell "no usage reported" from "a turn
+// that cost nothing".
+type Usage struct {
+	PromptTokens     int
+	CompletionTokens int
+	TotalTokens      int
+	ReasoningTokens  int
+	CachedTokens     int
 }
 
 // ToolCall is one tool invocation the model produced. Args is

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"uuid"
 )
 
 // Default history caps when loading a conversation.
@@ -134,29 +133,44 @@ func LookupMetadataConversation(dir string) string {
 	}
 }
 
-// ResolveSelection decides what a run continues, printing warning on warn
-// when an explicitly named conversation is missing.
+// ResolveSelection decides what a run continues.
+//
+// A named conversation that does not exist prints ONE warning line and
+// resolves to an empty selection. That is the whole of the reference's
+// behaviour, measured on 1.5.20 in both surfaces:
+//
+//	$ agy -p "hi" --conversation cafe0000
+//	warning: conversation "cafe0000" not found
+//
+//	$ agy -p "hi" --conversation 00196fc9        # a real conversation's prefix
+//	warning: conversation "00196fc9" not found
+//
+// 【一手】 Two things this deliberately does NOT do, both of which the clone
+// used to do and the reference does not:
+//
+//  1. It does not print a UUID-shape diagnostic or a did-you-mean hint. The
+//     reference prints the single warning above for a truncated id, for a
+//     well-formed id that is missing, and for an 8-character prefix, with no
+//     extra text.
+//  2. It does not resolve a prefix. `00196fc9` names a conversation that
+//     exists, and the reference still reports it not found — prefixes are
+//     accepted only by `agy conversations` subcommands (`selectByID`), never
+//     by `--conversation`.
+//
+// What the caller does with the empty selection is the caller's business, and
+// it differs by surface: print mode turns it into a fatal error (see
+// printmode's refusion), while the TUI warns and starts a new conversation —
+// also measured, and also what the reference does.
+//
+// The returned selection is empty, not an error, because the interactive path
+// must keep running. Print mode is where "not found" is fatal, and it decides
+// that from the flags rather than from this return value.
 func ResolveSelection(convID string, continueFlag bool, cwd string, warn io.Writer) Selection {
 	if id := strings.TrimSpace(convID); id != "" {
 		if path := FindConversation(id); path != "" {
 			return LoadSelection(id, "flag", path)
 		}
 		fmt.Fprintf(warn, "warning: conversation %q not found\n", id)
-		if _, err := uuid.Parse(id); err != nil {
-			if len(id) < 36 {
-				fmt.Fprintf(warn, "warning: %q is not a complete UUID (length is %d, expected 36 characters; check for copy-paste truncation)\n", id, len(id))
-			} else {
-				fmt.Fprintf(warn, "warning: %q is not a valid 36-character UUID (expected 8-4-4-4-12 hex format)\n", id)
-			}
-		}
-		if matches := FindPrefixMatches(id); len(matches) > 0 {
-			if len(matches) == 1 {
-				fmt.Fprintf(warn, "hint: did you mean --conversation=%s ?\n", matches[0])
-			} else {
-				limit := min(3, len(matches))
-				fmt.Fprintf(warn, "hint: found %d conversations matching prefix %q: %s\n", len(matches), id, strings.Join(matches[:limit], ", "))
-			}
-		}
 		return Selection{}
 	}
 	if continueFlag {

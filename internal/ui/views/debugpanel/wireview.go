@@ -1,4 +1,4 @@
-// wireview.go — the panel's Wire view: what the next turn puts on the wire.
+// wireview.go — the panel's Prompt view: the host-side prompt/history projection.
 //
 // # What it answers
 //
@@ -35,6 +35,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/justwasm/pigasus/internal/core/tokenfmt"
+	"github.com/justwasm/pigasus/internal/core/wirelog"
 	"github.com/justwasm/pigasus/palette"
 )
 
@@ -75,7 +76,7 @@ type WireMessage struct {
 	Preview string
 }
 
-// WireState is everything the Wire view prints.
+// WireState is everything the Prompt view prints (Wire is the legacy name).
 type WireState struct {
 	// Model and Engine name what will serve the request.
 	Model  string
@@ -84,6 +85,10 @@ type WireState struct {
 	Sections []WireSection
 	Tools    []WireTool
 	Messages []WireMessage
+
+	// LatestRequest is the newest retained completed exchange in the process
+	// ring, not necessarily from this conversation. Only its metadata is shown.
+	LatestRequest *wirelog.Record
 
 	// Images counts the attached pictures, which ride outside the text
 	// sizes and are worth naming when they are there.
@@ -94,8 +99,7 @@ type WireState struct {
 	Note string
 
 	// SortByBytes orders each group by size, largest first, instead of
-	// by request order. The view's default, because "what is big" is
-	// the question.
+	// the default request order. The panel's s key toggles this option.
 	SortByBytes bool
 
 	// Width is the terminal width, for truncating the previews.
@@ -127,17 +131,36 @@ func WireHeaderLines(st WireState) []string {
 	if engine == "" {
 		engine = "pigasus"
 	}
-	head := "\x1b[1m" + palette.SubtleOpen + "└ Wire request" + "\x1b[0m"
+	head := "\x1b[1m" + palette.SubtleOpen + "└ Prompt" + "\x1b[0m"
 	head += palette.DimGrayOpen + "  ·  " + engine
 	if st.Model != "" {
 		head += "  ·  " + st.Model
 	}
-	head += fmt.Sprintf("  ·  %d msgs", len(st.Messages))
 	if st.Images > 0 {
 		head += fmt.Sprintf("  ·  %d image(s)", st.Images)
 	}
 	head += palette.DimGrayClose
-	lines := []string{head}
+	lines := []string{head, palette.DimGrayOpen +
+		"   current host prompt projection · not the actual HTTP request; Requests: captured HTTP" + palette.DimGrayClose, palette.DimGrayOpen +
+		fmt.Sprintf("   host/history message count: %d (client observed)", len(st.Messages)) + palette.DimGrayClose}
+	if r := st.LatestRequest; r != nil {
+		lines = append(lines, palette.DimGrayOpen+
+			fmt.Sprintf("   latest completed #%d · process ring (not conversation-filtered)", r.Seq)+palette.DimGrayClose,
+			palette.DimGrayOpen+fmt.Sprintf("   endpoint: %s %s%s", r.Method, r.Host, r.Path)+palette.DimGrayClose)
+		if r.PayloadStats.Protocol == "responses" {
+			stats := r.PayloadStats
+			lines = append(lines,
+				palette.DimGrayOpen+fmt.Sprintf("   Responses input[]: %d items (client observed)", stats.InputItems)+palette.DimGrayClose,
+				palette.DimGrayOpen+fmt.Sprintf("   message=%d · function_call=%d · function_call_output=%d",
+					stats.Messages, stats.FunctionCalls, stats.FunctionCallOutputs)+palette.DimGrayClose)
+		} else {
+			lines = append(lines, palette.DimGrayOpen+
+				"   Responses input[]: unavailable for the latest recorded request"+palette.DimGrayClose)
+		}
+	} else {
+		lines = append(lines, palette.DimGrayOpen+
+			"   Responses input[]: unavailable (no completed exchange retained)"+palette.DimGrayClose)
+	}
 
 	total := palette.DimGrayOpen + "   total  " +
 		padLeft(HumanBytes(bytes), 9) + "  " +

@@ -250,6 +250,54 @@ func TestMergeHookArgs(t *testing.T) {
 	}
 }
 
+// TestMergeHookArgsNullPayload pins the 1.5.25 null fix: a `null` argument
+// payload is legal JSON and decodes into a nil map; assigning into it used to
+// panic. The merge must treat it as empty arguments.
+func TestMergeHookArgsNullPayload(t *testing.T) {
+	got := mergeHookArgs(json.RawMessage(`null`), map[string]json.RawMessage{
+		"CommandLine": json.RawMessage(`"ls -la"`),
+	})
+	var obj map[string]any
+	if err := json.Unmarshal(got, &obj); err != nil {
+		t.Fatalf("null args: merged value is not a JSON object: %s (%v)", got, err)
+	}
+	if obj["CommandLine"] != "ls -la" {
+		t.Errorf("null args: CommandLine = %v, want the hook's replacement", obj["CommandLine"])
+	}
+}
+
+// TestMergeHookArgsPreservesLargeIntegers pins the other half of the 1.5.25
+// fix: an integer above 2^53 (such as a 64-bit ID) must survive the merge
+// without being rounded through float64.
+func TestMergeHookArgsPreservesLargeIntegers(t *testing.T) {
+	// Both the call's own argument and the hook's replacement are large.
+	got := mergeHookArgs(
+		json.RawMessage(`{"id":9007199254740993,"keep":9007199254740995}`),
+		map[string]json.RawMessage{"id": json.RawMessage(`9007199254740997`)},
+	)
+	if !strings.Contains(string(got), `"id":9007199254740997`) {
+		t.Errorf("merged id lost precision: %s", got)
+	}
+	if !strings.Contains(string(got), `"keep":9007199254740995`) {
+		t.Errorf("untouched large integer lost precision: %s", got)
+	}
+	if strings.Contains(string(got), "9.00719925474099") {
+		t.Errorf("a large integer was rounded to a float: %s", got)
+	}
+}
+
+// TestMergeHookArgsSetsNull pins that a hook can overwrite a field with JSON
+// null, and the null reaches the tool call.
+func TestMergeHookArgsSetsNull(t *testing.T) {
+	got := mergeHookArgs(
+		json.RawMessage(`{"a":1}`),
+		map[string]json.RawMessage{"a": json.RawMessage(`null`)},
+	)
+	if !strings.Contains(string(got), `"a":null`) {
+		t.Errorf("overwriting with null = %s, want a:null", got)
+	}
+}
+
 // TestHookSessionStartFiresOnce pins the SessionStart event: it fires
 // once per session.
 func TestHookSessionStartFiresOnce(t *testing.T) {

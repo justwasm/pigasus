@@ -209,6 +209,12 @@ The commands the clone answers itself: `help`, `changelog`, `feature-diff`
 `agents`, `agents-dirs`, `permissions`, `skills`, `usage`, `credits`,
 `accounts`, `pool`.
 
+`/usage` has a subcommand twin: `agy usage` (1.5.22) prints the same answer
+without starting a conversation, with `--output-format text|json|stream-json`
+and `--json`. The release notes name the equivalence ("matching `agy -p
+\"/usage\"`"), and the clone shares one payload between the two — see
+[`reference-drift.md`](reference-drift.md#the-1521--1522-delta).
+
 `/plugin` is **rejected** in print mode — it is a panel, and the print mode
 has no panel.
 

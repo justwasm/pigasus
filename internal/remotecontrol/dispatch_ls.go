@@ -122,6 +122,8 @@ func (d *Dispatcher) routeLanguageServerCascadeMethods(ctx context.Context, meth
 		return d.handleLSStartCascade(params)
 	case "SendUserCascadeMessage":
 		return d.handleLSSendUserCascadeMessage(ctx, params)
+	case "CancelCascade":
+		return d.handleLSCancelCascade(params)
 	case "SendAllQueuedMessages":
 		return d.handleLSSendAllQueuedMessages(params)
 	case "DeleteQueuedUserInputStep":
@@ -291,6 +293,16 @@ func (d *Dispatcher) buildLSCascadeOpts(req *lsStartCascadeParams) cascades.Opts
 		opts.Model = id
 	}
 	if opts.Model == "" {
+		// The daemon was started long before a model was chosen, so
+		// Session.Model is usually empty. Falling straight to a compiled-in
+		// default meant the user's own selection was ignored: settings.json
+		// held "DeepSeek V4.1 Flash (1017)" and every turn still asked for
+		// gemini — measured, and the turn came back with an empty reply.
+		if configured := d.cfg.DefaultModel; configured != "" {
+			opts.Model = configured
+		}
+	}
+	if opts.Model == "" {
 		opts.Model = "gemini-3.8-flash-high"
 	}
 	opts.ProjectID = req.ProjectEnvConfig.ProjectID
@@ -339,14 +351,60 @@ func (d *Dispatcher) handleLSSendUserCascadeMessage(ctx context.Context, params 
 	} else if model := d.lsCascadeConfigModel(req.CascadeConfig); model != "" {
 		c.Model = model
 	}
+	// The client's own copy of the conversation, when it sent one: the host's
+	// store is only as good as its reach, and the client ran the conversation.
+	if turns := lsHistoryFromRequest(req.CascadeConfig); len(turns) > 0 {
+		c.HistoryTurns = turns
+	}
 	if !ok {
 		return nil, &rpc.ErrorBody{Code: rpc.ErrCodeCascadeNotFound, Message: "Cascade not found", Data: cascadeID}, true
 	}
 	return d.admitLSCascadeMessage(ctx, c, text, images, req.DeliveryStrategy)
 }
 
-// admitLSCascadeMessage puts a message into the conversation.
+// lsGRPCStatusInternal is codes.Internal (13): the gRPC status a failed turn
+// carries to the transport, which maps it to HTTP 500.
 //
+// The number is spelled here rather than imported because `rpc` is this
+// package's own error envelope and its ErrorBody carries the value as an int.
+const lsGRPCStatusInternal = 13
+
+// handleLSCancelCascade stops the conversation's running turn.
+//
+// Before this the daemon had no CancelCascade arm at all, so a client that
+// pressed Esc stopped locally and left the host running the turn — burning the
+// model and the tools' side effects while the UI said it was cancelled.
+// Measured: the Web UI's stop button called it and the dispatch table answered
+// "method not found".
+//
+// A conversation with nothing in flight answers cancelled=false rather than an
+// error: the request is "make sure this is not running", and an idle
+// conversation already satisfies it.
+func (d *Dispatcher) handleLSCancelCascade(params json.RawMessage) (any, *rpc.ErrorBody, bool) {
+	var req struct {
+		CascadeID string `json:"cascadeId"`
+		Reason    string `json:"reason"`
+	}
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, &rpc.ErrorBody{Code: -32602, Message: "Invalid params", Data: err.Error()}, true
+		}
+	}
+	cascadeID := strings.TrimSpace(req.CascadeID)
+	if cascadeID == "" {
+		return nil, &rpc.ErrorBody{Code: -32602, Message: "Invalid params", Data: "cascadeId is required"}, true
+	}
+	traj := d.trajectories.Get(cascadeID)
+	cancelled := traj.Interrupt()
+	if cancelled {
+		log.Printf("remotecontrol: conversation %s: turn cancelled (%s)", cascadeID, strings.TrimSpace(req.Reason))
+	}
+	return map[string]any{
+		"cancelled": cancelled,
+		"at":        time.Now().UTC().Format("2006-01-02T15:04:05.000000Z"),
+	}, nil, true
+}
+
 // A conversation runs one turn at a time. A message that arrives while
 // a turn is in flight waits for it, and it waits at the **back** of
 // the queue.
@@ -429,7 +487,17 @@ func (d *Dispatcher) runLSTurnQueue(ctx context.Context, c *cascades.Cascade, ms
 		msg = next
 	}
 	if firstErr != nil {
-		return nil, &rpc.ErrorBody{Code: -32603, Message: "Internal error", Data: firstErr.Error()}, true
+		// Status is what the RPC transport maps to an HTTP/gRPC code. Leaving
+		// it zero made the failure unmappable, and the transport's fallback for
+		// an unmappable error is HTTP 200 with `{}` — so a failed turn looked
+		// like an empty one. Measured 2026-12-01: the host logged the model's
+		// name, the client got `Send err = <nil>` and no text.
+		return nil, &rpc.ErrorBody{
+			Code:    -32603,
+			Message: "Internal error",
+			Data:    firstErr.Error(),
+			Status:  lsGRPCStatusInternal,
+		}, true
 	}
 	return map[string]any{}, nil, true
 }
@@ -468,7 +536,13 @@ func (d *Dispatcher) runLSTurn(ctx context.Context, c *cascades.Cascade, msg lsQ
 	// one conversation, not one context per message. The store is the
 	// source of truth — the same file the sidebar reads — and the turn
 	// that runs now is appended to it when it ends.
-	prompt.History = lsConversationHistory(c.ID)
+	turns := lsConversationHistory(c.ID)
+	if sent := c.HistoryTurns; len(sent) > 0 {
+		// The client that ran the conversation is the better source: its copy
+		// does not depend on this host's store reach.
+		turns = sent
+	}
+	prompt.History = turns
 	opts := buildSendOptions(p)
 	connSink := NewConnNotifierSink(d, connIDFromContext(ctx), c)
 	// The trajectory sink publishes the turn's steps as the model
@@ -478,6 +552,13 @@ func (d *Dispatcher) runLSTurn(ctx context.Context, c *cascades.Cascade, msg lsQ
 	// trajectory sink as it arrives.
 	trajSink := newLSTrajectorySink(traj, connSink)
 	thoughtSink := newLSThoughtSink(trajSink)
+	// The approval transport is what makes a permission card answerable: the
+	// client's answer names the trajectory and the step, and this is the
+	// registry that resolves it back to the parked actor. Without it the host
+	// published a card nobody could answer and the turn hung.
+	if c != nil && traj != nil {
+		trajSink.SetApprovalTransport(turnCtx, &lsInteractionHost{cascade: c, traj: traj, sink: thoughtSink})
+	}
 	res, err := d.cascades.SendStream(turnCtx, c.ID, prompt, thoughtSink, opts)
 	thoughtSink.Flush(c)
 	_, thinkingDuration := thoughtSink.Thought()

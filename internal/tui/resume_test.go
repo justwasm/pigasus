@@ -944,8 +944,14 @@ func TestPermissionRunner_AllowRuleAllowsUnderStrict(t *testing.T) {
 // "edits & safe commands auto-approved".
 func TestPermissionRunner_ModeAutoAllowsCommands(t *testing.T) {
 	inner := &recordingRunner{}
+	// No Strict: this test is about auto mode approving a command. With strict
+	// on (as it used to be, harmlessly, while strict sat below the mode) every
+	// call now asks, and the answer depends on a prompt seam this test does not
+	// install — which is how it surfaced: it hung instead of failing, because a
+	// nil `ask` seam falls through to the interactive prompt and waits for a
+	// user who is not there.
 	gate := &permissionRunner{inner: inner, policy: &permissions.Policy{
-		Mode: permissions.ModeAuto, Strict: true,
+		Mode: permissions.ModeAuto,
 	}}
 	if _, err := gate.Run(context.Background(), backend.ToolCall{
 		Name: "run_command", Arguments: json.RawMessage(`{"command":"date"}`),

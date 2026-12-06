@@ -21,6 +21,39 @@ type drainState struct {
 	err        error
 	hasErr     bool
 	cancelled  bool
+	// lastUsage is the newest token count the session reported. The last one
+	// wins: the actor reports per step, and the turn's cost is the sum it
+	// carries at the end.
+	lastUsage *SessionUsage
+	// notices are the turn's user-facing notices (retries, recovery). They
+	// are not part of the answer, so they travel beside it.
+	notices []string
+}
+
+// thinkingSink is the optional half of EventSink a sink implements to receive
+// streamed reasoning. It is separate because EventSink has implementations
+// outside this package (and in tests) that predate thinking: breaking them to
+// add a method nobody calls yet would be a churn for no gain.
+type thinkingSink interface {
+	OnThinkingDelta(cascade *cascades.Cascade, delta string)
+}
+
+// usageSink is the optional half of EventSink a sink implements to receive the
+// turn's token accounting. Separate for the same reason as thinkingSink.
+type usageSink interface {
+	OnUsage(u *cascades.Usage)
+}
+
+// noticeSink is the optional half of EventSink a sink implements to receive
+// the turn's notices (retries, recovery).
+type noticeSink interface {
+	OnNotice(text string)
+}
+
+// approvalSink is the optional half of EventSink a sink implements to publish a
+// tool call that is waiting for the user's approval.
+type approvalSink interface {
+	OnApproval(a SessionApproval)
 }
 
 func deriveTurnCtx(ctx context.Context, opts cascades.SendOptions) (context.Context, context.CancelFunc) {
@@ -90,6 +123,47 @@ func applyEvent(ev SessionEvent, state *drainState, sink cascades.EventSink) {
 				sink.OnTextDelta(nil, ev.Delta)
 			}
 		}
+	case SessionEventThought:
+		// Thinking is streamed, not summarised: the local engine forwards
+		// deltas and the client draws them as they arrive.
+		if ev.Delta != "" {
+			state.result.Reasoning += ev.Delta
+			if ts, ok := sink.(thinkingSink); ok {
+				ts.OnThinkingDelta(nil, ev.Delta)
+			}
+		}
+	case SessionEventUsage:
+		if ev.Usage != nil {
+			state.lastUsage = ev.Usage
+			// The sink writes it onto the trajectory so a client that shows
+			// cost has something to read. Without this the host knew the
+			// numbers and dropped them.
+			if us, ok := sink.(usageSink); ok {
+				us.OnUsage(&cascades.Usage{
+					PromptTokens:     ev.Usage.PromptTokens,
+					CompletionTokens: ev.Usage.CompletionTokens,
+					TotalTokens:      ev.Usage.TotalTokens,
+					ReasoningTokens:  ev.Usage.ReasoningTokens,
+					CachedTokens:     ev.Usage.CachedTokens,
+				})
+			}
+		}
+	case SessionEventNotice:
+		if ev.Notice != "" {
+			state.notices = append(state.notices, ev.Notice)
+			if ns, ok := sink.(noticeSink); ok {
+				ns.OnNotice(ev.Notice)
+			}
+		}
+	case SessionEventApproval:
+		// The actor is parked until somebody answers. The sink publishes the
+		// question as a waiting step and registers the answer channel, which
+		// is what a client's reply resolves.
+		if ev.Approval != nil {
+			if as, ok := sink.(approvalSink); ok {
+				as.OnApproval(*ev.Approval)
+			}
+		}
 	case SessionEventToolStart:
 		if sink != nil {
 			sink.OnToolCallStart(nil, ev.ToolCall)
@@ -157,27 +231,39 @@ func assembleStreamResult(state drainState, turn turnResult, turnCtx context.Con
 	if state.cancelled && !state.hasDone && !state.hasErr {
 		return state.result, turnCtx.Err()
 	}
+	// The turn's own failure wins over every "done" signal. A backend that
+	// cannot run sends SessionEventError and then completes its channel, which
+	// marks the drain done — and a done-with-no-error answers nil, turning a
+	// failed turn into an empty one. Measured 2026-12-01: a host with no
+	// providers.json reported "the turn produced no text" instead of the
+	// model's name.
+	if turn.err != nil {
+		return state.result, turn.err
+	}
+	if failure := actorTurnFailure(turn.msgs); failure != nil {
+		return state.result, failure
+	}
+	if state.hasErr {
+		return state.result, state.err
+	}
+	if state.result.Usage == nil && state.lastUsage != nil {
+		// The turn's accounting rides out with its result: the sink had the
+		// deltas live, and the result is what a stored turn keeps.
+		state.result.Usage = &cascades.Usage{
+			PromptTokens:     state.lastUsage.PromptTokens,
+			CompletionTokens: state.lastUsage.CompletionTokens,
+			TotalTokens:      state.lastUsage.TotalTokens,
+			ReasoningTokens:  state.lastUsage.ReasoningTokens,
+			CachedTokens:     state.lastUsage.CachedTokens,
+		}
+	}
 	switch {
 	case state.hasDone:
-		if turn.err != nil {
-			return state.result, turn.err
-		}
-		if failure := actorTurnFailure(turn.msgs); failure != nil {
-			return state.result, failure
-		}
 		if state.result.Reply == "" && len(turn.msgs) > 0 {
 			state.result.Reply = extractAssistantText(turn.msgs)
 		}
 		return state.result, nil
-	case state.hasErr:
-		return state.result, state.err
 	default:
-		if turn.err != nil {
-			return state.result, turn.err
-		}
-		if failure := actorTurnFailure(turn.msgs); failure != nil {
-			return state.result, failure
-		}
 		if len(turn.msgs) > 0 {
 			return state.result, nil
 		}

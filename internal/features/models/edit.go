@@ -279,6 +279,9 @@ func updateModelFields(raw []byte, target string, m ProviderModel) ([]byte, erro
 	if raw, err = setOrDeleteInt(raw, target+".compact_threshold", m.CompactThreshold); err != nil {
 		return nil, err
 	}
+	if raw, err = setOrDeleteInt(raw, target+".compact_assistant_message_threshold", m.CompactAssistantMessageThreshold); err != nil {
+		return nil, err
+	}
 	if raw, err = setOrDeleteBool(raw, target+".supports_images", m.SupportsImages); err != nil {
 		return nil, err
 	}
@@ -341,6 +344,9 @@ func modelToMap(m ProviderModel) map[string]any {
 	}
 	if m.CompactThreshold != 0 {
 		out["compact_threshold"] = m.CompactThreshold
+	}
+	if m.CompactAssistantMessageThreshold != 0 {
+		out["compact_assistant_message_threshold"] = m.CompactAssistantMessageThreshold
 	}
 	if m.ReasoningEffort != "" {
 		out["reasoning_effort"] = m.ReasoningEffort

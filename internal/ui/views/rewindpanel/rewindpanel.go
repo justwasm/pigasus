@@ -18,25 +18,38 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/justwasm/pigasus/internal/app/session/rewind"
 )
 
-// snippetCap is the number of runes a step row's snippet may hold.
+// snippetCap is the number of display cells a step row's snippet may hold.
 //
-// The cap is the row's business: the snippet is the turn's first line,
-// cut to fit the row.
+// It is measured in terminal cells, not runes: a CJK glyph or an emoji is two
+// cells, and a row that counted runes overflowed the terminal on wide
+// characters. 【一手】 agy 1.5.25: "Fixed /rewind message previews corrupting
+// multi-byte UTF-8 characters (such as CJK text and emoji), overflowing line
+// widths on wide characters, or leaking raw terminal escape sequences."
 const snippetCap = 30
 
-// firstRow takes the first non-empty line of s and caps it at max
-// runes.
+// firstRow takes the first non-empty line of s, strips any terminal escape
+// sequences and control characters it carries, and caps what remains at max
+// display cells.
+//
+// Three 1.5.25 defects are answered here:
+//   - bytes were split mid-rune and produced invalid UTF-8; the cap now counts
+//     runes (via ansi.Truncate) so a glyph is never cut in half;
+//   - a CJK or emoji glyph is two cells wide, so a rune-counted row overflowed;
+//     ansi.Truncate counts display width, not runes;
+//   - a turn whose text held a raw escape sequence leaked it into the picker;
+//     ansi.Strip removes SGR and other sequences first.
 func firstRow(s string, max int) string {
 	for _, line := range strings.SplitN(s, "\n", 2) {
-		line = strings.TrimSpace(line)
+		line = strings.TrimSpace(ansi.Strip(line))
 		if line != "" {
-			if r := []rune(line); len(r) > max {
-				return string(r[:max-1]) + "…"
+			if max <= 0 {
+				return line
 			}
-			return line
+			return ansi.Truncate(line, max, "…")
 		}
 	}
 	return ""

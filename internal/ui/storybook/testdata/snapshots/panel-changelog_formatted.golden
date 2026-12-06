@@ -5,23 +5,23 @@
 02: |  The terminal-first surface to interact with Pigasus agents. Stay in your flow |
 03: |without context switching.                                                      |
 04: |                                                                                |
-05: |  ## 1.5.19                                                                     |
+05: |  ## 1.5.25                                                                     |
 06: |                                                                                |
-07: |  • Added agy conversations list to show saved conversations and their disk     |
-08: |  usage, and agy conversations clean (with --dry-run, --older-than, --keep-     |
-09: |  --min-size, or explicit conversation IDs) to delete old or oversized          |
-10: |  conversations together with their subagents.                                  |
-11: |  • Added transcript mode: press Esc twice on an empty prompt in full-screen    |
-12: |  mode to browse the conversation, search it with /, and jump between your      |
-13: |  prompts with [ and ].                                                         |
-14: |  • Added a quick way to rewind the conversation: in transcript mode, press r   |
-15: |  to go back to a prompt and load it into the input box to edit and resend,     |
-16: |  leaving your files untouched. In inline mode, pressing Esc twice on an empty  |
-17: |  prompt opens the same chat-only rewind picker.                                |
-18: |  • Improved /rename so it works before you send your first message: it         |
-19: |  creates an empty conversation and names it instead of failing with "no        |
-20: |  active conversation".                                                         |
-21: |  (0–20 of 4520 lines)                                                          |
+07: |  • Added opt-in Kitty graphics protocol passthrough inside tmux (3.3+ with     |
+08: |  set -g allow-passthrough on) when AGY_CLI_GRAPHICS=kitty is set, enabling     |
+09: |  inline artifact images, diagrams, math, and /swarm board images locally and   |
+10: |  over SSH.                                                                     |
+11: |  • Added an optional Setup Script step when creating or editing cloud          |
+12: |  projects in /projects during --remote-agent sessions, letting you preview,    |
+13: |  edit setup.sh in your configured editor, or clear the script while keeping    |
+14: |  existing project settings intact.                                             |
+15: |  • Added autoReview metadata in agy acp (advertised via                        |
+16: |  agentCapabilities._meta.antigravity.autoReview in initialize and attached to  |
+17: |  tool_call notifications and session/request_permission requests in auto and   |
+18: |  accept-edits modes) so ACP clients can distinguish auto-approved tool calls   |
+19: |  from escalated ones and inspect the escalation trigger.                       |
+20: |  • Changed the terminal graphics override environment variable from            |
+21: |  (0–20 of 5018 lines)                                                          |
 22: |                                                                                |
 23: |  ↑/↓ Navigate · esc Cancel                                                     |
 --- ATTRIBUTE MATRIX ---
@@ -35,17 +35,17 @@
 07: [2:78] fg=#e8eaed
 08: [2:78] fg=#e8eaed
 09: [2:78] fg=#e8eaed
-10: [2:46] fg=#e8eaed
+10: [2:11] fg=#e8eaed
 11: [2:78] fg=#e8eaed
 12: [2:78] fg=#e8eaed
-13: [2:23] fg=#e8eaed
-14: [2:78] fg=#e8eaed
-15: [2:78] fg=#e8eaed
+13: [2:78] fg=#e8eaed
+14: [2:35] fg=#e8eaed
+15: [2:56] fg=#e8eaed
 16: [2:78] fg=#e8eaed
-17: [2:48] fg=#e8eaed
+17: [2:78] fg=#e8eaed
 18: [2:78] fg=#e8eaed
-19: [2:78] fg=#e8eaed
-20: [2:23] fg=#e8eaed
+19: [2:57] fg=#e8eaed
+20: [2:78] fg=#e8eaed
 21: [0:22] fg=#657b83
 22: (plain)
 23: [2:5] fg=#268bd2,bold | [5:17] fg=#657b83 | [17:20] fg=#268bd2,bold | [20:27] fg=#657b83

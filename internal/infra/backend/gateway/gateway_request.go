@@ -11,6 +11,7 @@ import (
 
 	"github.com/justwasm/pigasus/geminicode"
 	"github.com/justwasm/pigasus/internal/core/backend"
+	"github.com/justwasm/pigasus/internal/core/wirelog"
 )
 
 // gatewayRequestBody is the OpenAI-compatible shape we POST.
@@ -75,16 +76,21 @@ type gatewayToolCall struct {
 	} `json:"function"`
 }
 
-// buildRequest renders the wire-neutral request in the configured protocol.
-func (c *GatewayClient) buildRequest(req backend.StreamRequest, externalModel string) ([]byte, error) {
-	switch c.cfg.protocol() {
-	case GatewayProtocolAnthropic:
-		return c.buildAnthropicRequest(req, externalModel)
-	case GatewayProtocolResponses:
-		return c.buildResponsesRequest(req, externalModel)
-	default:
-		return c.buildOpenAIRequest(req, externalModel)
+// buildRequest renders the wire-neutral request with content-free diagnostics.
+func (c *GatewayClient) buildRequest(req backend.StreamRequest, externalModel string) ([]byte, wirelog.PayloadStats, error) {
+	protocol := c.cfg.protocol()
+	if protocol == GatewayProtocolResponses {
+		return c.buildResponsesRequestWithStats(req, externalModel)
 	}
+	var raw []byte
+	var err error
+	switch protocol {
+	case GatewayProtocolAnthropic:
+		raw, err = c.buildAnthropicRequest(req, externalModel)
+	default:
+		raw, err = c.buildOpenAIRequest(req, externalModel)
+	}
+	return raw, wirelog.PayloadStats{Protocol: protocol}, err
 }
 
 // buildOpenAIRequest renders the Chat Completions body.

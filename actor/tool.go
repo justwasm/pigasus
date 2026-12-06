@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // ToolDefinition describes a callable capability for the LLM.
@@ -30,6 +31,26 @@ type ToolResult struct {
 	Error      string      `json:"error,omitempty"`
 	Terminate  bool        `json:"terminate,omitempty"`
 	ColdStored bool        `json:"cold_stored,omitempty"`
+
+	// StartedAt and FinishedAt bracket the call's own execution.
+	//
+	// They exist so two calls that ran together can be *seen* to have run
+	// together: the executor overlaps the calls of one step, and without a
+	// bracket the only visible trace is that they all report before the next
+	// model turn. A view can draw them as a timeline, and a reader can tell
+	// "this one waited for the other" from "these two overlapped".
+	//
+	// Zero on a result a caller built by hand (a fixture, a denial the
+	// executor synthesised without running anything).
+	StartedAt  time.Time `json:"started_at,omitempty"`
+	FinishedAt time.Time `json:"finished_at,omitempty"`
+
+	// BatchIndex and BatchSize say which concurrent batch the call belonged
+	// to and how many calls shared it. BatchSize 1 is the sequential case: the
+	// call had no siblings, either because the step had one call or because it
+	// needed approval and therefore ran alone.
+	BatchIndex int `json:"batch_index,omitempty"`
+	BatchSize  int `json:"batch_size,omitempty"`
 }
 
 type toolCallIDKey struct{}

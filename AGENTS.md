@@ -7,7 +7,7 @@
 ## 1. System Identity & Mission
 
 `pigasus` (repo: `openagy`) is a dual-capability agent engine:
-1. **Clean-room Reference Compatibility**: High-fidelity reimplementation of the Antigravity agent CLI/backend (`jetski/cortex`, reference version **1.5.19** / `internal/cli.ReferenceVersion`).
+1. **Clean-room Reference Compatibility**: High-fidelity reimplementation of the Antigravity agent CLI/backend (`jetski/cortex`, reference version **1.5.20** / `internal/cli.ReferenceVersion`).
 2. **Modern Agent Runtime**: An extensible agent harness supporting multiple providers (CloudCode, OpenAI, Anthropic, ACP, Gateway), plugins, tools, sandboxed execution, and headless/server orchestration.
 
 > **Single Source of Truth Notice**: Always consult [`docs/guide/`](docs/guide/) for active subsystem facts. Historical reports under [`docs/cycles/`](docs/cycles/) represent exploratory or past iterations and are secondary to [`docs/guide/`](docs/guide/).
@@ -173,9 +173,11 @@ When working on specific subsystems, refer to the focused manuals under `docs/gu
 |---|---|---|
 | Agent Loop & Turn Engines | [`docs/guide/agent-loop.md`](docs/guide/agent-loop.md) | `internal/app/agentturn`, `actor`, `internal/tui/bridge.go` |
 | Headless CLI & Envelope | [`docs/guide/headless.md`](docs/guide/headless.md) | `internal/printmode` |
+| Hidden Hub Server (`--hub`) | [`docs/guide/hub-mode.md`](docs/guide/hub-mode.md) | `internal/rchost/hub.go`, `remotetransport` |
 | TUI Panels & Elm Architecture | [`docs/guide/tui.md`](docs/guide/tui.md) | `internal/tui`, `internal/ui/views/*`, `internal/ui/transcript` |
 | Client / Server Architecture | [`docs/guide/agent-server.md`](docs/guide/agent-server.md) | `agentlink/`, `internal/app/agentturn`, `internal/app/agentserver` |
 | Tools & Capability Registry | [`docs/guide/tools.md`](docs/guide/tools.md) | `internal/app/tools`, `internal/app/tools/surface` |
+| Performance & Measurement | [`docs/guide/performance.md`](docs/guide/performance.md) | `actor/step_run.go`, `devutils/condemo`, `devutils/rcbench` |
 | Permissions & Sandbox Rules | [`docs/guide/permissions.md`](docs/guide/permissions.md) | `internal/core/policy/permissions`, `internal/core/policy/hooks` |
 | Models & Provider Routing | [`docs/guide/models.md`](docs/guide/models.md) | `internal/features/models`, `internal/infra/backend` |
 | Endpoints & Service Resolvers | [`docs/guide/endpoints.md`](docs/guide/endpoints.md) | `endpoints/`, `configdir/` |
@@ -184,7 +186,7 @@ When working on specific subsystems, refer to the focused manuals under `docs/gu
 | Plugins & Marketplace | [`docs/guide/plugins.md`](docs/guide/plugins.md) | `internal/features/plugins/*`, `internal/ui/views/pluginsui` |
 | Localharness SDK Wire | [`docs/guide/localharness.md`](docs/guide/localharness.md) | `localharness/`, `cmd/harness`, `budget/`, `lifecyclehooks/` |
 | Remote Control & Web UI Wire | [`docs/guide/remote-control.md`](docs/guide/remote-control.md) | `internal/remotecontrol/*`, `remotetransport/`, `rcmesh/` |
-| Remote Agents Protocol & Mock | [`docs/guide/remote-agents.md`](docs/guide/remote-agents.md) | `internal/infra/mockremoteagent`, `cmd/mock-remote-agent`, `out/extracted-1.5.19/` |
+| Remote Agents Protocol & Mock | [`docs/guide/remote-agents.md`](docs/guide/remote-agents.md) | `internal/infra/mockremoteagent`, `cmd/mock-remote-agent`, `out/extracted-1.5.22/` |
 | pigasus-only surfaces (index) | [`docs/guide/pigasus-extensions.md`](docs/guide/pigasus-extensions.md) | `internal/tui/remote_*.go`, `internal/infra/remoteagentclient`, `internal/rchost/agentserver` |
 | Knowledge Work & Personas | [`docs/guide/knowledge-work.md`](docs/guide/knowledge-work.md) | `internal/features/personas`, `internal/app/prompt/agyprompt`, `internal/tui` |
 | Architecture Tier Ledger | [`docs/guide/architecture-tiers.md`](docs/guide/architecture-tiers.md) | `internal/core/architecture` |

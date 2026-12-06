@@ -28,6 +28,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/justwasm/pigasus/internal/core/tokenfmt"
 	"github.com/justwasm/pigasus/internal/core/wirelog"
 	"github.com/justwasm/pigasus/palette"
 )
@@ -54,12 +55,17 @@ const (
 	reqStatusWidth = 4 // " 200", " 503", "   —"
 	reqDurWidth    = 8 // "999.9 ms", " 1.23 s"
 	reqSizeWidth   = 9 // "12.3 KB"
+	reqRateWidth   = 9 // "~1234.5"
+	reqTokenWidth  = 9 // "123.4 K"
 	reqGap         = "  "
 
-	// slowThreshold is when a response counts as slow to start. A first
-	// token that takes a second is the top of normal for a large prompt;
-	// past that the endpoint is thinking before it streams, which is what
-	// a reader wants flagged.
+	// reqRowPrefix is what the fold list draws before a row's Text: a
+	// two-cell cursor gutter and a two-cell fold marker. It is not part of
+	// the row text, but it takes terminal cells, so the width arithmetic
+	// below has to reserve it or the last column is clipped off the edge.
+	reqRowPrefix = 4
+
+	// slowThreshold flags header latency, not time to first generated output.
 	slowThreshold = time.Second
 )
 
@@ -72,19 +78,7 @@ func RequestRows(st RequestState) []FoldRow {
 	recs := append([]wirelog.Record(nil), st.Records...)
 	sort.SliceStable(recs, func(i, j int) bool { return recs[i].Seq > recs[j].Seq })
 
-	width := st.Width
-	if width <= 0 {
-		width = 100
-	}
-	// The endpoint column takes what is left after the fixed ones. The
-	// floor keeps a narrow terminal from collapsing it to nothing: at
-	// that point the row is mostly numbers, and the path is the part a
-	// reader needs.
-	endpointWidth := width - (2 + reqMethodWidth + 1 + reqStatusWidth + len(reqGap) +
-		reqDurWidth + len(reqGap) + reqSizeWidth + len(reqGap))
-	if endpointWidth < 16 {
-		endpointWidth = 16
-	}
+	layout := requestColumnsLayout(st)
 
 	// The host column is only worth its cells when the session talked to
 	// more than one: a single-endpoint session would repeat the same name
@@ -93,13 +87,56 @@ func RequestRows(st RequestState) []FoldRow {
 
 	rows := make([]FoldRow, 0, len(recs))
 	for _, r := range recs {
-		rows = append(rows, requestRow(r, endpointWidth, showHost))
+		rows = append(rows, requestRow(r, layout, showHost))
 	}
 	return rows
 }
 
+// requestTableLayout shares the responsive columns between the table and its heading.
+type requestTableLayout struct {
+	seqWidth, endpointWidth              int
+	showPerformance, showSize, showUsage bool
+}
+
+// requestColumnsLayout gives performance priority over request size in medium terminals.
+func requestColumnsLayout(st RequestState) requestTableLayout {
+	width := st.Width
+	if width <= 0 {
+		width = 100
+	}
+	layout := requestTableLayout{
+		seqWidth:        requestSeqWidth(st.Records),
+		showPerformance: width >= 80,
+		showSize:        width >= 110 || (width >= 60 && width < 80),
+		showUsage:       width >= 100,
+	}
+	layout.endpointWidth = width - (reqRowPrefix + layout.seqWidth + 1 + reqMethodWidth + 1 + reqStatusWidth + 2*len(reqGap) + reqDurWidth)
+	if layout.showPerformance {
+		layout.endpointWidth -= reqDurWidth + reqRateWidth + 2*len(reqGap)
+	}
+	if layout.showUsage {
+		layout.endpointWidth -= 2 * (reqTokenWidth + len(reqGap))
+	}
+	if layout.showSize {
+		layout.endpointWidth -= reqSizeWidth + len(reqGap)
+	}
+	layout.endpointWidth = max(1, layout.endpointWidth)
+	return layout
+}
+
+// requestSeqWidth reserves the actual sequence-number width so fixed metrics stay visible.
+func requestSeqWidth(recs []wirelog.Record) int {
+	width := len("seq")
+	for _, r := range recs {
+		if n := len(fmt.Sprintf("#%d", r.Seq)); n > width {
+			width = n
+		}
+	}
+	return width
+}
+
 // requestRow renders one exchange.
-func requestRow(r wirelog.Record, endpointWidth int, showHost bool) FoldRow {
+func requestRow(r wirelog.Record, layout requestTableLayout, showHost bool) FoldRow {
 	status := palette.DimGrayOpen + "   —" + palette.DimGrayClose
 	switch {
 	case r.Err != "" && r.Status == 0:
@@ -119,16 +156,25 @@ func requestRow(r wirelog.Record, endpointWidth int, showHost bool) FoldRow {
 	size := palette.DimGrayOpen + padLeft(HumanBytes64(r.RequestBytes), reqSizeWidth) + palette.DimGrayClose
 
 	endpoint := requestEndpoint(r, showHost)
-	if ansi.StringWidth(endpoint) > endpointWidth {
-		endpoint = ansi.Truncate(endpoint, endpointWidth, "…")
+	if ansi.StringWidth(endpoint) > layout.endpointWidth {
+		endpoint = ansi.Truncate(endpoint, layout.endpointWidth, "…")
 	}
 
-	line := palette.DimGrayOpen + fmt.Sprintf("#%d", r.Seq) + palette.DimGrayClose + " " +
+	line := palette.DimGrayOpen + padRight(fmt.Sprintf("#%d", r.Seq), layout.seqWidth) + palette.DimGrayClose + " " +
 		palette.SubtleOpen + padRight(r.Method, reqMethodWidth) + palette.DimGrayClose + " " +
 		status + reqGap +
-		endpoint + reqGap +
-		dur + reqGap +
-		size
+		padRight(endpoint, layout.endpointWidth) + reqGap +
+		dur
+	if layout.showPerformance {
+		latency, rate := requestPerformanceCells(r)
+		line += reqGap + palette.DimGrayOpen + padLeft(latency, reqDurWidth) + reqGap + padLeft(rate, reqRateWidth) + palette.DimGrayClose
+	}
+	if layout.showUsage {
+		line += reqGap + palette.DimGrayOpen + padLeft(requestTokenCount(r.PromptTokens), reqTokenWidth) + reqGap + padLeft(requestTokenCount(r.CompletionTokens), reqTokenWidth) + palette.DimGrayClose
+	}
+	if layout.showSize {
+		line += reqGap + size
+	}
 
 	// The row is a leaf: it carries no Detail, so Enter does not fold it
 	// and the reader opens on the first press. That is the difference
@@ -142,6 +188,26 @@ func requestRow(r wirelog.Record, endpointWidth int, showHost bool) FoldRow {
 		Text: line,
 		Flat: true,
 	}
+}
+
+// requestTokenCount formats reported positive usage without substituting estimates.
+func requestTokenCount(tokens int) string {
+	if tokens <= 0 {
+		return "—"
+	}
+	value := tokenfmt.K(tokens)
+	if len(value) > reqTokenWidth {
+		return fmt.Sprintf("%.2g", float64(tokens))
+	}
+	return value
+}
+
+// requestExactTokenCount keeps the provider's full count in the exchange reader.
+func requestExactTokenCount(tokens int) string {
+	if tokens <= 0 {
+		return "—"
+	}
+	return strconv.Itoa(tokens)
 }
 
 // requestEndpoint is the path, prefixed with the host when the session
@@ -174,30 +240,29 @@ func requestFacts(r wirelog.Record) string {
 		if value == "" {
 			return
 		}
-		// Twelve cells, because "first byte" is the longest label and a
-		// column that resized as records arrived would let the block's
-		// two halves disagree about where the values begin.
+		// Twelve cells keep the exchange labels aligned as records arrive.
 		fmt.Fprintf(&b, "%s%s\n", padRight(label, 12), value)
 	}
 	add("host", r.Host)
 	add("started", r.Started.Format("15:04:05.000"))
 	add("took", formatDuration(r.Duration))
+	latency, rate := requestPerformanceCells(r)
+	add("TTFT", latency+" (first model output; includes reasoning/tool deltas)")
+	add("output tok/s", rate+" (provider completion tokens / (took - TTFT); approximate)")
 	if r.TTFB > 0 && r.TTFB != r.Duration {
 		// Only for a stream, where the two differ: repeating the total
 		// under a second name would be one number printed twice.
-		add("first byte", formatDuration(r.TTFB))
+		add("first byte", formatDuration(r.TTFB)+" (HTTP headers; not TTFT)")
 	}
 	add("sent", HumanBytes64(r.RequestBytes)+"  ("+wirelog.Fingerprint(r.RequestBody)+")")
 	add("recv", HumanBytes64(r.ResponseBytes))
-	if r.PromptTokens > 0 || r.CompletionTokens > 0 {
-		usageStr := fmt.Sprintf("%d prompt", r.PromptTokens)
-		if r.CompletionTokens > 0 {
-			usageStr += fmt.Sprintf(" · %d completion", r.CompletionTokens)
-		}
-		if r.TotalTokens > 0 {
-			usageStr += fmt.Sprintf(" · %d total", r.TotalTokens)
-		}
-		add("tokens", usageStr)
+	if r.PayloadStats.Protocol == "responses" {
+		add("input[]", responsesInputFacts(r.PayloadStats)+" (client observed)")
+	}
+	if r.PromptTokens > 0 || r.CompletionTokens > 0 || r.TotalTokens > 0 {
+		usageStr := fmt.Sprintf("%s prompt · %s completion · %s total",
+			requestExactTokenCount(r.PromptTokens), requestExactTokenCount(r.CompletionTokens), requestExactTokenCount(r.TotalTokens))
+		add("tokens", usageStr+" (provider-reported; — = unavailable)")
 
 		if r.PromptTokens > 0 && r.RequestBytes > 0 {
 			// The ratio is a diagnostic, so it must not label a value
@@ -229,6 +294,8 @@ func requestFacts(r wirelog.Record) string {
 			}
 			add("ratio", ratioStr)
 		}
+	} else {
+		add("tokens", "— (provider usage unavailable)")
 	}
 	if r.Err != "" {
 		add("error", r.Err)
@@ -245,11 +312,8 @@ func RequestHeaderLines(st RequestState) []string {
 		if r.Err != "" || r.Status >= 400 {
 			failed++
 		}
-		// "Slow" is slow to *start*, not slow to finish. A streamed
-		// answer that took nine seconds to arrive steadily is not the
-		// same complaint as one that sat silent for nine seconds before
-		// its first frame, and only the second is worth counting: the
-		// first is the answer's length, which the size column shows.
+		// Keep the existing slow count scoped to response headers; TTFT is
+		// observed separately and may arrive much later during reasoning.
 		if r.TTFB > slowThreshold {
 			slow++
 		}
@@ -261,10 +325,10 @@ func RequestHeaderLines(st RequestState) []string {
 		head += "  ·  " + logErrorOpen + fmt.Sprintf("%d failed", failed) + logColourClose + palette.DimGrayOpen + palette.DimGrayOpen
 	}
 	if slow > 0 {
-		head += "  ·  " + logRetryOpen + fmt.Sprintf("%d slow", slow) + logColourClose + palette.DimGrayOpen + palette.DimGrayOpen
+		head += "  ·  " + logRetryOpen + fmt.Sprintf("%d slow headers", slow) + logColourClose + palette.DimGrayOpen + palette.DimGrayOpen
 	}
 	if len(recs) > 0 {
-		head += fmt.Sprintf("  ·  avg %s", formatDuration(total/time.Duration(len(recs))))
+		head += fmt.Sprintf("  ·  avg total %s", formatDuration(total/time.Duration(len(recs))))
 	}
 	head += palette.DimGrayClose
 
@@ -279,7 +343,48 @@ func RequestHeaderLines(st RequestState) []string {
 		sub += strings.Join(hosts, "  ·  ")
 	}
 	sub += palette.DimGrayClose
-	return []string{head, sub}
+	lines := []string{head, sub}
+	for _, line := range requestPerformanceLines(recs) {
+		lines = append(lines, "   "+palette.DimGrayOpen+line+palette.DimGrayClose)
+	}
+	layout := requestColumnsLayout(st)
+	columns := strings.Repeat(" ", reqRowPrefix) + padRight("seq", layout.seqWidth) + " " + padRight("verb", reqMethodWidth) + " " + padLeft("code", reqStatusWidth) + reqGap +
+		padRight("endpoint", layout.endpointWidth) + reqGap + padLeft("took", reqDurWidth)
+	if layout.showPerformance {
+		columns += reqGap + padLeft("TTFT", reqDurWidth) + reqGap + padLeft("~tok/s", reqRateWidth)
+	}
+	if layout.showUsage {
+		columns += reqGap + padLeft("in tok", reqTokenWidth) + reqGap + padLeft("out tok", reqTokenWidth)
+	}
+	if layout.showSize {
+		columns += reqGap + padLeft("sent", reqSizeWidth)
+	}
+	return append(lines, palette.DimGrayOpen+columns+palette.DimGrayClose)
+}
+
+// fitRequestHeading drops the performance summary when the terminal cannot
+// spare the rows. The summary is all or nothing: its last row names the
+// sample scope (retained ring, first model output), so printing two of the
+// three rows would leave the numbers without the caveat that makes them
+// honest. The column row outlives it by one row because the numeric cells
+// below it have no other label; the title and host rows are the last to go.
+func fitRequestHeading(lines []string, height int) []string {
+	if height <= 0 || len(lines) <= 3 {
+		return lines
+	}
+	// One body row is always drawn, and frameChrome counts everything else
+	// the frame spends outside the heading. layoutFor clamps the body to at
+	// least one row, so a heading longer than this budget would push the
+	// frame past the terminal and clip the view bar off the top.
+	budget := height - frameChrome - 1
+	if budget >= len(lines) {
+		return lines
+	}
+	title := lines[:2]
+	if budget >= 3 {
+		return append(append([]string{}, title...), lines[len(lines)-1])
+	}
+	return title
 }
 
 // requestHosts summarises the endpoints: host and how many exchanges went
@@ -516,10 +621,14 @@ func RequestsBody(r wirelog.Record) Body {
 	}
 	parts = append(parts, ReaderPart{Label: "response headers", Text: strings.TrimRight(respHead.String(), "\n")})
 	if r.ResponseBody != "" {
-		parts = append(parts, ReaderPart{Label: responseBodyLabel(r), Text: r.ResponseBody})
+		parts = append(parts, ReaderPart{Label: responseBodyLabel(r) + " · provider-reported", Text: r.ResponseBody})
 	}
 
-	return Body{Title: r.Label(), Parts: parts}
+	return Body{
+		Title: r.Label(),
+		Note:  "p pretty/raw · y copies displayed text; c/C export stored exchange (not reformatted)",
+		Parts: parts,
+	}
 }
 
 // requestBodyLabel names the request body's kind, and says when the cap cut

@@ -10,6 +10,7 @@ import (
 
 	"github.com/justwasm/pigasus/geminicode"
 	"github.com/justwasm/pigasus/internal/core/backend"
+	"github.com/justwasm/pigasus/internal/core/wirelog"
 	"github.com/justwasm/pigasus/internal/infra/backend/retry"
 	"github.com/justwasm/pigasus/internal/infra/backend/streampipe"
 )
@@ -57,6 +58,12 @@ type responsesContentPart struct {
 
 // buildResponsesRequest renders the OpenAI Responses API body.
 func (c *GatewayClient) buildResponsesRequest(req backend.StreamRequest, externalModel string) ([]byte, error) {
+	raw, _, err := c.buildResponsesRequestWithStats(req, externalModel)
+	return raw, err
+}
+
+// buildResponsesRequestWithStats counts the exact input slice being serialized.
+func (c *GatewayClient) buildResponsesRequestWithStats(req backend.StreamRequest, externalModel string) ([]byte, wirelog.PayloadStats, error) {
 	maxTokens := req.MaxTokens
 	if maxTokens == 0 {
 		maxTokens = c.cfg.DefaultMaxTokens
@@ -165,9 +172,13 @@ func (c *GatewayClient) buildResponsesRequest(req backend.StreamRequest, externa
 
 	raw, err := json.Marshal(body)
 	if err != nil {
-		return nil, fmt.Errorf("gateway: responses marshal: %w", err)
+		return nil, wirelog.PayloadStats{}, fmt.Errorf("gateway: responses marshal: %w", err)
 	}
-	return raw, nil
+	stats := wirelog.PayloadStats{Protocol: GatewayProtocolResponses}
+	for _, item := range body.Input {
+		stats.AddResponsesInput(item.Type)
+	}
+	return raw, stats, nil
 }
 
 func formatResponsesTools(req backend.StreamRequest) []responsesToolDef {

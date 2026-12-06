@@ -6,8 +6,9 @@ frontend bundle the clone already embeds
 
 Regenerate with:
 
-    python3 out/ide-language-server/extract_ls_protoset.py \
-        internal/lsproto/descriptor/language_server.protoset
+    python3 scripts/re/extract_ls.py            # writes out/ide-language-server-<ver>/protos/
+    cp out/ide-language-server-2.36.0/protos/language_server.protoset \
+        lsproto/descriptor/language_server.protoset
 
 The bytes are the ones the shipped Antigravity web UI parses — the
 bundle embeds every FileDescriptorProto it needs as a base64 blob

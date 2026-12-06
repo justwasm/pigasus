@@ -1,11 +1,15 @@
 // status_close_test.go — the mode word's close restores the row's baseline.
 //
-// The bug this pins: auto's word is opened with the dim foreground *and* bold,
-// and the row closed it with DimGrayOpen, which sets a colour and leaves the
-// intensity alone. The bold therefore ran on through the " · " separator and
-// the model behind it, so the row rendered the model bold in auto mode and
-// plain in plan and accept-edits — switching mode appeared to restyle the
-// model, which never moved. The row also ended with the terminal still bold.
+// The bug this pins, found when auto's word was opened with the dim foreground
+// *and* bold: the row closed it with DimGrayOpen, which sets a colour and
+// leaves the intensity alone. The bold therefore ran on through the " · "
+// separator and the model behind it, so the row rendered the model bold in auto
+// mode and plain in plan and accept-edits — switching mode appeared to restyle
+// the model, which never moved. The row also ended with the terminal still bold.
+//
+// No mode opens an intensity today, so the bug is latent rather than live. The
+// tests stay because the close is what makes "latent" possible: without them
+// the next mode that adds bold reintroduces exactly the same symptom.
 //
 // These tests are about the escape pair, not the row: they apply a mode's open
 // and its close to a running SGR state and check that the state afterwards is

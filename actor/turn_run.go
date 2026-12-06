@@ -33,6 +33,9 @@ type turnRun struct {
 	err       error
 	stepIndex int
 	depth     int // how many times this turn has recovered so far
+	// rejectedRetry reports that a provider rejection was already answered
+	// with a checkpoint in this turn.
+	rejectedRetry bool
 }
 
 // beginTurn arms a turn: it rejects one cancelled while queued, builds the turn
@@ -192,15 +195,7 @@ func (r *turnRun) checkpoint() bool {
 	if r.cfg.Checkpoint == nil {
 		return true
 	}
-	probe := CheckpointProbe{
-		TurnID:          r.rec.ID,
-		StepIndex:       r.stepIndex,
-		GlobalStepIndex: r.rec.StartStep + len(r.rec.Steps),
-		Model:           r.cfg.Model,
-		LastStep:        lastStepCopy(r.rec.Steps),
-		TurnUsage:       r.usage,
-	}
-	decision, err := r.cfg.Checkpoint(r.ctx, probe)
+	decision, err := r.cfg.Checkpoint(r.ctx, r.checkpointProbe(nil))
 	switch {
 	case err != nil && (r.ctx.Err() != nil || errors.Is(err, context.Canceled)):
 		r.status = TurnCancelled
@@ -214,28 +209,72 @@ func (r *turnRun) checkpoint() bool {
 		// call may still fit, and a hard failure surfaces as
 		// ErrCheckpointRequired.
 	case decision.Apply && decision.ResumeText != "":
-		cp := r.act.trajectory.recordCheckpoint(Checkpoint{
-			TurnID:              r.rec.ID,
-			IncludedThroughStep: decision.IncludedThroughStep,
-			KeepRecent:          decision.KeepRecent,
-			KeepInput:           decision.KeepInput,
-			ResumeText:          decision.ResumeText,
-			Summary:             decision.Summary,
-			Model:               decision.Model,
-			Strategy:            decision.Strategy,
-			TokensBefore:        decision.TokensBefore,
-			TokensAfter:         decision.TokensAfter,
-			StepsSummarized:     decision.StepsSummarized,
-			Sync:                decision.Sync,
-		})
-		r.h.emit(Event{
-			Type:       EventCheckpoint,
-			ActorID:    r.act.id,
-			Timestamp:  r.act.now(),
-			Checkpoint: &cp,
-		})
+		r.applyCheckpoint(decision)
 	}
 	return r.err == nil
+}
+
+// checkpointProbe builds the question the policy answers. rejected is the
+// error a model call failed with, or nil before a call.
+func (r *turnRun) checkpointProbe(rejected error) CheckpointProbe {
+	return CheckpointProbe{
+		TurnID:          r.rec.ID,
+		StepIndex:       r.stepIndex,
+		GlobalStepIndex: r.rec.StartStep + len(r.rec.Steps),
+		Model:           r.cfg.Model,
+		LastStep:        lastStepCopy(r.rec.Steps),
+		TurnUsage:       r.usage,
+		Rejected:        rejected,
+	}
+}
+
+// applyCheckpoint records a checkpoint boundary and tells the host about it.
+func (r *turnRun) applyCheckpoint(decision CheckpointDecision) {
+	cp := r.act.trajectory.recordCheckpoint(Checkpoint{
+		TurnID:              r.rec.ID,
+		IncludedThroughStep: decision.IncludedThroughStep,
+		KeepRecent:          decision.KeepRecent,
+		KeepInput:           decision.KeepInput,
+		ResumeText:          decision.ResumeText,
+		Summary:             decision.Summary,
+		UserRequests:        append([]string(nil), decision.UserRequests...),
+		Model:               decision.Model,
+		Strategy:            decision.Strategy,
+		TokensBefore:        decision.TokensBefore,
+		TokensAfter:         decision.TokensAfter,
+		StepsSummarized:     decision.StepsSummarized,
+		Sync:                decision.Sync,
+	})
+	r.h.emit(Event{
+		Type:       EventCheckpoint,
+		ActorID:    r.act.id,
+		Timestamp:  r.act.now(),
+		Checkpoint: &cp,
+	})
+}
+
+// recoverRejectedCall offers a failed model call to the checkpoint seam.
+//
+// A provider that refuses a request because the conversation history is too
+// long ends the turn unless something shrinks the context first. The policy is
+// the only part that knows which rejections mean that, so it receives the
+// error and may answer with a checkpoint; when it does, the step is retried on
+// the new context.
+//
+// It is tried once per turn. A second rejection after a successful fold means
+// the retained context is not the problem, and retrying would only produce the
+// same answer.
+func (r *turnRun) recoverRejectedCall(err error) bool {
+	if r.cfg.Checkpoint == nil || r.rejectedRetry {
+		return false
+	}
+	decision, cerr := r.cfg.Checkpoint(r.ctx, r.checkpointProbe(err))
+	if cerr != nil || !decision.Apply || decision.ResumeText == "" {
+		return false
+	}
+	r.rejectedRetry = true
+	r.applyCheckpoint(decision)
+	return true
 }
 
 // buildRequest materializes the conversation for the next model call. The

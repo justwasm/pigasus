@@ -12,6 +12,7 @@ import (
 	"github.com/justwasm/pigasus/internal/app/session/convstore"
 	"github.com/justwasm/pigasus/internal/cli"
 	"github.com/justwasm/pigasus/internal/core/backend"
+	"github.com/justwasm/pigasus/internal/core/settings"
 	"github.com/justwasm/pigasus/internal/features/auth"
 	"github.com/justwasm/pigasus/internal/features/models"
 	"github.com/justwasm/pigasus/internal/features/models/catalog"
@@ -23,6 +24,19 @@ import (
 // for a given model. Defaults to backend.NewMock().
 var BackendPicker = func(modelName string) backend.Client {
 	return backend.NewMock()
+}
+
+// BackendPickerErr is BackendPicker with the error a missing model carries.
+//
+// The daemon path prefers it: a model that is not configured used to come back
+// as the deterministic mock, so every turn answered "mock reply from model=…"
+// and read exactly like a real answer. A turn that fails with the model's name
+// and the providers file to fix is the only honest outcome.
+//
+// Nil means "the old behaviour": a host that has not injected a picker keeps
+// working, because its tests and shims rely on the mock.
+var BackendPickerErr = func(modelName string) (backend.Client, error) {
+	return BackendPicker(modelName), nil
 }
 
 // buildHostMessageBackend returns the production `remotecontrol.MessageBackend`
@@ -39,13 +53,24 @@ var BackendPicker = func(modelName string) backend.Client {
 // (the Web UI's window) and the agent half (the turn's
 // `webview_browser` tool) meet in one place.
 func buildHostMessageBackend(workspace, modelName string, broker *agentbrowser.Broker) cascades.Backend {
-	be := BackendPicker(resolveModelName(modelName))
+	// A model that cannot be served is reported to the turn, not papered over
+	// with the mock. The error is carried on a client whose Turn fails with it,
+	// so the user sees the model's name in the turn's error rather than a
+	// plausible-looking "mock reply".
+	be, beErr := BackendPickerErr(resolveModelName(modelName))
+	if beErr != nil {
+		be = backend.NewFailing(beErr)
+	}
 	return &remotecontrol.ActorBackend{
 		SessionFactory: NewRemoteCascadeSession(
 			RemoteCascadeOptions{
 				Backend: be,
 				BackendFactory: func(m string) backend.Client {
-					return BackendPicker(resolveModelName(m))
+					c, err := BackendPickerErr(resolveModelName(m))
+					if err != nil {
+						return backend.NewFailing(err)
+					}
+					return c
 				},
 				Workspace: workspace,
 				AgentDir:  auth.AntigravityHome(),
@@ -66,18 +91,41 @@ func resolveModelName(modelName string) string {
 	if env := strings.TrimSpace(os.Getenv("OPENAGY_MODEL")); env != "" {
 		return env
 	}
+	// The user's configured model, before the compiled-in default. Without
+	// this the daemon ran every turn on "gemini-3.8-flash-high" whatever the
+	// user had selected — measured: settings.json held "DeepSeek V4.1 Flash
+	// (1017)", the daemon still asked for gemini, and the turn came back with
+	// replyLen=0 after 87s.
+	if configured := defaultConfiguredModel(); configured != "" {
+		return configured
+	}
 	return "gemini-3.8-flash-high"
 }
 
-// defaultConfiguredModel returns the first model the user's provider
-// configuration serves, or "" when nothing is configured.
+// defaultConfiguredModel returns the model the user selected in settings.json,
+// resolved to a catalogue slug a turn can run on.
+//
+// It is the value the picker persisted — "DeepSeek V4.1 Flash (1017)" in one
+// real settings file — mapped to its slug ("deepseek-v4.1-flash-1017"). An
+// unreadable or unset value yields "", and the caller falls back to the
+// compiled-in default.
+//
+// The mapping lives here rather than in modelpicker.ResolveCatalogueID because
+// rchost is Tier 3 and may not import Tier 5; the catalogue is Tier 2 and
+// carries the same id/label pairs.
 func defaultConfiguredModel() string {
-	for _, m := range models.CachedRegistry().List() {
-		if name := strings.TrimSpace(m.Name); name != "" {
-			return name
+	raw := strings.TrimSpace(settings.String("model"))
+	if raw == "" {
+		return ""
+	}
+	for _, e := range catalog.ModelCatalogue() {
+		if e.ID == raw || e.Label == raw {
+			return e.ID
 		}
 	}
-	return ""
+	// A configured provider model the catalogue does not list: its own name is
+	// what `--model` takes, so it is usable as it stands.
+	return raw
 }
 
 // hostListModels returns models supported by reference, filtered by backend.

@@ -72,11 +72,11 @@ func changelogReferencePath(t *testing.T) string {
 // introduced: the loaded /changelog source starts with a version header,
 // and that header is the highest version the file contains.
 //
-// At 1.5.19 that header is the binary's OWN release. The "one release
+// At 1.5.24 that header is the binary's OWN release. The "one release
 // behind" reading recorded here earlier was the cold-cache path: with the
 // vendor's CHANGELOG.md already cached the reference prints its own
 // section, and with a fresh $HOME it drops it. The fixture is the warm
-// capture, so the newest block is 1.5.19 while the binary reports 1.5.19.
+// capture, so the newest block is 1.5.24 while the binary reports 1.5.24.
 func TestChangelogReference_TopsOutAt142(t *testing.T) {
 	path := changelogReferencePath(t)
 	if path == "" {
@@ -150,7 +150,7 @@ func TestChangelogReference_NewestBulletIsUpstream(t *testing.T) {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	text := string(data)
-	const want = "1.5.19:\n\u00b7 Added `agy conversations list` to show saved conversations and their disk usage, and `agy conversations clean` (with `--dry-run`, `--older-than`, `--keep-recent`, `--min-size`, or explicit conversation IDs) to delete old or oversized conversations together with their subagents."
+	const want = "1.5.25:\n· Added opt-in Kitty graphics protocol passthrough inside `tmux` (3.3+ with `set -g allow-passthrough on`) when `AGY_CLI_GRAPHICS=kitty` is set, enabling inline artifact images, diagrams, math, and `/swarm board` images locally and over SSH."
 	if !strings.HasPrefix(text, want) {
 		t.Errorf("newest section is not the upstream capture:\n  want prefix: %q\n  file head: %.200q\u2026", want, text)
 	}

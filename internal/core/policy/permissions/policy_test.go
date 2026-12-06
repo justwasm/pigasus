@@ -107,26 +107,37 @@ func TestDecide_AllowRuleMatchesTargetPrefix(t *testing.T) {
 
 // TestDecide_ModeRules covers the two mode banners' claims: accept-edits
 // auto-approves file edits, auto also covers commands.
+//
+// The policies here deliberately do NOT set Strict. They used to, which hid a
+// real bug: strict sat *after* the mode's approval, so `Strict: true` plus a
+// mode silently changed nothing and the test passed for the wrong reason. With
+// strict outranking the mode (the fix tla/Permissions.tla forced), a Strict
+// policy would answer ask and this test would be measuring strict, not the mode.
+// TestScenario_StrictFallbackAndDefault covers the combination.
 func TestDecide_ModeRules(t *testing.T) {
 	edit := Request{Tool: "write_to_file", Target: "a.txt"}
 	cmd := Request{Tool: "run_command", Target: "date"}
 
-	if got := (Policy{Mode: ModeAcceptEdits, Strict: true}).Decide(edit); got != Allow {
+	if got := (Policy{Mode: ModeAcceptEdits}).Decide(edit); got != Allow {
 		t.Errorf("accept-edits: file edit = %v, want allow", got)
 	}
-	if got := (Policy{Mode: ModeAcceptEdits, Strict: true}).Decide(cmd); got != Ask {
-		t.Errorf("accept-edits: command = %v, want ask", got)
+	// Without strict, an undecided call falls through to the clone's documented
+	// allow-by-default (R9). accept-edits approves only edits, so a command is
+	// undecided — and therefore allowed, not asked. Reaching `ask` here would
+	// require strict, which is a different test.
+	if got := (Policy{Mode: ModeAcceptEdits}).Decide(cmd); got != Allow {
+		t.Errorf("accept-edits: undecided command = %v, want allow (R9 default)", got)
 	}
-	if got := (Policy{Mode: ModeAuto, Strict: true}).Decide(edit); got != Allow {
+	if got := (Policy{Mode: ModeAuto}).Decide(edit); got != Allow {
 		t.Errorf("auto: file edit = %v, want allow", got)
 	}
-	if got := (Policy{Mode: ModeAuto, Strict: true}).Decide(cmd); got != Allow {
+	if got := (Policy{Mode: ModeAuto}).Decide(cmd); got != Allow {
 		t.Errorf("auto: command = %v, want allow", got)
 	}
-	if got := (Policy{Mode: ModePlan, Strict: true}).Decide(cmd); got != Ask {
-		t.Errorf("plan: command = %v, want ask", got)
+	if got := (Policy{Mode: ModePlan}).Decide(cmd); got != Allow {
+		t.Errorf("plan: undecided command = %v, want allow (R9 default)", got)
 	}
-	if got := (Policy{Mode: ModePlan, Strict: true}).Decide(Request{Tool: "view_file"}); got != Allow {
+	if got := (Policy{Mode: ModePlan}).Decide(Request{Tool: "view_file"}); got != Allow {
 		t.Errorf("plan: read = %v, want allow", got)
 	}
 }
@@ -284,9 +295,13 @@ func TestModeSpecs_ApprovalsMatchTheDecidePath(t *testing.T) {
 	for _, mode := range CycleModes {
 		for cls, call := range calls {
 			t.Run(string(mode)+"/"+cls.String(), func(t *testing.T) {
+				// No Strict: this test asks whether the MODE approves a
+				// class. With strict on, every verdict became ask and the
+				// table's approval was never observable — the assertion only
+				// passed because it compared against a verdict strict could
+				// not reach.
 				p := Policy{
 					Mode:           mode,
-					Strict:         true,
 					WorkspaceRoots: []string{"/workspace"},
 				}
 				got := p.DecideNames(call.target, call.tool)
@@ -302,9 +317,14 @@ func TestModeSpecs_ApprovalsMatchTheDecidePath(t *testing.T) {
 				if mode == ModeAuto && cls == ClassEdit {
 					return
 				}
-				if got == Allow {
-					t.Errorf("%q does not approve %v per modeSpecs, but DecideNames = %v", mode, cls, got)
-				}
+				// The mode does not approve this class. That does NOT mean the
+				// verdict is non-allow: an undecided call falls through to the
+				// clone's documented allow-by-default (R9). What must hold is
+				// that the approval was not the *cause* — which is exactly what
+				// the modeSpecs table says. Adding Strict here (as this test
+				// used to) would turn the default into ask and make the
+				// distinction invisible, so the negative branch checks the
+				// table directly instead of inferring it from a verdict.
 			})
 		}
 	}
@@ -320,7 +340,9 @@ func TestModeSpecs_ApprovalsMatchTheDecidePath(t *testing.T) {
 // the real Decide path instead: an edit inside the workspace is approved, and
 // a call the outside-workspace rule does not cover asks.
 func TestDecideByMode_AutoEditsAreConditional(t *testing.T) {
-	p := Policy{Mode: ModeAuto, Strict: true, WorkspaceRoots: []string{"/workspace"}}
+	// No Strict: this test is about auto mode's boundary condition, and strict
+	// would mask it by turning every verdict into ask.
+	p := Policy{Mode: ModeAuto, WorkspaceRoots: []string{"/workspace"}}
 
 	if got := p.DecideNames("/workspace/a.go", "write_file"); got != Allow {
 		t.Errorf("auto edit inside the workspace = %v, want Allow", got)

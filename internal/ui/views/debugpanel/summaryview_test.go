@@ -178,3 +178,27 @@ func TestTheSummaryFitsTheHeight(t *testing.T) {
 		}
 	}
 }
+
+// TestSummaryOccupancyDoesNotUseTurnTotals reproduces a multi-request 2.4M-token turn.
+func TestSummaryOccupancyDoesNotUseTurnTotals(t *testing.T) {
+	ctx, req := summaryFixture()
+	active := 90000
+	ctx.ActiveTokens = &active
+	ctx.WindowTokens = 1100000
+	ctx.LastPromptTokens = 2400000
+	ctx.LastCompletionTokens = 13700
+	p := New(Seams{
+		Context:  func() ContextState { return ctx },
+		Requests: func() RequestState { return req },
+		Width:    func() int { return 200 }, Height: func() int { return 40 },
+	})
+	frame := strings.Join(plain(p.Lines()), "\n")
+	for _, want := range []string{"90 K / 1.1 M (8.2%)", "local estimate / configured window", "2.4 M in", "turn total, not occupancy"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("Summary missing %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "228.0%") || strings.Contains(frame, "2.4 M / 1.1 M") {
+		t.Fatalf("turn billing still treated as occupancy:\n%s", frame)
+	}
+}

@@ -78,7 +78,7 @@ the help stops matching.
 
 ## The hidden root flags
 
-### The reference's own hidden flags (7)
+### The reference's own hidden flags (9)
 
 These are part of the reference's surface. Their names, types, defaults
 and usage strings are the reference's own — recovered from the binary's
@@ -94,11 +94,23 @@ reference hides them.
 | `--print-partial-response` | bool | `false` | Stream each chunk of the model's output to stdout in headless mode as it arrives instead of buffering until the turn completes |
 | `-v` | int | — | The recovered hidden `-v N` int flag (cycle 101) |
 | `--verbose` | bool | `false` | Print extra stream-json events (`assistant_message`) in `--output-format stream-json` |
+| `--hub` | bool | `false` | Start the built-in Antigravity hub web server (agy 1.5.22's hidden local server mode) |
+| `--hub-port` | int | `0` | Port for the hub web UI. 0 means the default: 4400 in `--hub` mode |
 
 The first four are the reference's **local-Chrome CDP control**
 (【一手】 + 【反编译】, `out/local-macos/FINDINGS.md` §2, items 4–7): the
 binary carries their usage strings but never lists them, and the clone's
 browser client reads them (`browsercdp.Config`).
+
+`--hub` / `--hub-port` are the reference's **hub mode** (【一手】, agy
+1.5.22): `agy --hub --hub-port=<p>` boots a local web server that serves the
+Antigravity web UI and the LanguageServerService over Connect-RPC, so the CLI
+is reachable from a browser on the LAN with nothing but a port-forward to
+Google. The flag is hidden (absent from `--help`); its usage string
+("Port for the hub web UI. 0 means the default: %d in --hub mode, a random
+free port in remote-control mode.") is the binary's own. `AGY_ENABLE_HUB`
+does **not** gate the server — it gates only whether the web UI page is
+served. See `docs/guide/hub-mode.md` and `internal/rchost/hub.go`.
 
 `--print-partial-response` and `--verbose` are the other way round: the
 reference has **no** such flag. The 1.4.7 binary carries no

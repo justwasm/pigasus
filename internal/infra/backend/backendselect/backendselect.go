@@ -54,6 +54,34 @@ func Pick(fs *flag.FlagSet, modelName string, catalogueID CatalogueIDFunc) backe
 
 // PickWithLog is the underlying dispatch with a caller-supplied log writer.
 func PickWithLog(fs *flag.FlagSet, modelName string, logWriter io.Writer, gatewayTimeout int, catalogueID CatalogueIDFunc) backend.Client {
+	client, err := PickOrErr(fs, modelName, logWriter, gatewayTimeout, catalogueID)
+	if err != nil {
+		// The signature has no error arm; the caller that needs to know must
+		// use PickOrErr. Returning the mock here is the historical behaviour
+		// and stays, because a menu that lists models must still draw.
+		//
+		// The reason is still logged: a menu that quietly draws the mock is
+		// exactly the failure this warning names.
+		if logWriter != nil {
+			writeLog(logWriter, "[warn] %v\n", err)
+		}
+		return backend.NewMock()
+	}
+	return client
+}
+
+// PickOrErr is PickWithLog with the error the dispatch already knows about.
+//
+// A model that names a provider in the user's configuration but is not there —
+// or names no catalogue model and no configured one — cannot be served. The
+// historical answer was the deterministic mock, which *looks* like a working
+// turn: the daemon answered "mock reply from model=…" and nobody could tell it
+// from an answer. The daemon path uses this instead, so the turn fails with the
+// model's name and the file to fix.
+//
+// A reference model is never an error: the catalogue models run on CloudCode and
+// need no provider entry.
+func PickOrErr(fs *flag.FlagSet, modelName string, logWriter io.Writer, gatewayTimeout int, catalogueID CatalogueIDFunc) (backend.Client, error) {
 	if logWriter == nil {
 		logWriter = io.Discard
 	}
@@ -62,18 +90,21 @@ func PickWithLog(fs *flag.FlagSet, modelName string, logWriter io.Writer, gatewa
 	switch resolved {
 	case "cloudcode":
 		primary := newOfficialBackend(modelName, logWriter, catalogueID)
-		return buildFailoverChain(fs, modelName, primary, "cloudcode", gatewayTimeout, logWriter, catalogueID)
+		return buildFailoverChain(fs, modelName, primary, "cloudcode", gatewayTimeout, logWriter, catalogueID), nil
 	case "gateway":
 		if !explicit && IsReferenceModel(modelName, catalogueID) {
 			primary := newOfficialBackend(modelName, logWriter, catalogueID)
-			return buildFailoverChain(fs, modelName, primary, "cloudcode", gatewayTimeout, logWriter, catalogueID)
+			return buildFailoverChain(fs, modelName, primary, "cloudcode", gatewayTimeout, logWriter, catalogueID), nil
 		}
-		primary := newConfiguredBackend(modelName, gatewayTimeout, logWriter, catalogueID)
-		return buildFailoverChain(fs, modelName, primary, "configured:"+modelName, gatewayTimeout, logWriter, catalogueID)
+		primary, err := newConfiguredBackendOrErr(modelName, gatewayTimeout, logWriter, catalogueID)
+		if err != nil {
+			return nil, err
+		}
+		return buildFailoverChain(fs, modelName, primary, "configured:"+modelName, gatewayTimeout, logWriter, catalogueID), nil
 	case "shim":
-		return backend.NewMock()
+		return backend.NewMock(), nil
 	}
-	return backend.NewMock()
+	return nil, fmt.Errorf("backendselect: %q names no backend (resolved %q)", modelName, resolved)
 }
 
 // buildFailoverChain constructs an ordered failover.Client whenever secondary fallback
@@ -355,16 +386,31 @@ func gatewayAccountsFromModel(m models.Model) []gateway.KeyAccount {
 }
 
 func newConfiguredBackend(modelName string, timeoutSeconds int, logWriter io.Writer, catalogueID CatalogueIDFunc) backend.Client {
+	client, err := newConfiguredBackendOrErr(modelName, timeoutSeconds, logWriter, catalogueID)
+	if err != nil {
+		writeLog(logWriter, "[warn] %v\n", err)
+		return backend.NewMock()
+	}
+	return client
+}
+
+// newConfiguredBackendOrErr builds the transport for a model the user
+// configured, and says why when the model is not there.
+//
+// The error is what the daemon turns into a failed turn. The mock that used to
+// be returned instead answered every message with "mock reply from model=…" —
+// a turn that looks like it worked and is not.
+func newConfiguredBackendOrErr(modelName string, timeoutSeconds int, logWriter io.Writer, catalogueID CatalogueIDFunc) (backend.Client, error) {
 	m, ok := resolveConfigured(modelName, catalogueID)
 	if !ok {
-		writeLog(logWriter, "[warn] model %q is not configured: add it under a provider in %s\n", modelName, models.ProvidersPath())
-		return backend.NewMock()
+		return nil, fmt.Errorf("model %q is not configured: add it under a provider in %s",
+			modelName, models.ProvidersPath())
 	}
 	timeout := timeoutSeconds
 	if m.TimeoutSeconds > 0 {
 		timeout = m.TimeoutSeconds
 	}
-	return newGatewayClientForModel(m, timeout)
+	return newGatewayClientForModel(m, timeout), nil
 }
 
 // fallbackConfiguredBackend checks if a configured fallback backend exists for a reference model.

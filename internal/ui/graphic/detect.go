@@ -4,7 +4,6 @@
 package graphic
 
 import (
-	"fmt"
 	"os"
 	"strings"
 )
@@ -52,13 +51,17 @@ func DetectEnv() Capabilities {
 // variables provided by getenv.
 //
 // Precedence:
-//  1. CLI_GRAPHICS override ("kitty", "iterm2", "none"/"off"/"ascii").
+//  1. AGY_CLI_GRAPHICS override ("kitty", "iterm2", "none"/"off"/"ascii").
 //  2. Multiplexer guard (TMUX, STY, ZELLIJ, or TERM starting with screen/tmux)
-//     suppresses native graphics unless CLI_GRAPHICS explicitly overrides.
+//     suppresses native graphics unless AGY_CLI_GRAPHICS explicitly overrides.
 //  3. Explicit non-Kitty TERM_PROGRAM exclusions (vscode, WezTerm, Apple_Terminal).
 //  4. Known terminal identifiers (iTerm.app -> ProtocolITerm2;
 //     ghostty/GHOSTTY_RESOURCES_DIR/xterm-ghostty and
 //     kitty/KITTY_WINDOW_ID/xterm-kitty -> ProtocolKitty).
+//
+// 【一手】 agy 1.5.25 renamed the override: "Changed the terminal graphics
+// override environment variable from CLI_GRAPHICS to AGY_CLI_GRAPHICS ...
+// CLI_GRAPHICS is no longer read." The old name is deliberately not honoured.
 func Detect(getenv func(string) string) Capabilities {
 	if getenv == nil {
 		getenv = func(string) string { return "" }
@@ -75,8 +78,13 @@ func Detect(getenv func(string) string) Capabilities {
 		Term:          term,
 	}
 
-	// 1. Explicit CLI_GRAPHICS override takes highest precedence.
-	switch strings.ToLower(strings.TrimSpace(getenv("CLI_GRAPHICS"))) {
+	// 1. Explicit AGY_CLI_GRAPHICS override takes highest precedence.
+	//
+	// 【一手】 agy 1.5.25 names the accepted values: "AGY_CLI_GRAPHICS
+	// (kitty, iterm2, or off/none/false/0)". `ascii` is not in that list
+	// but has meant the same thing since the variable existed, so it is
+	// kept as an alias for "off" rather than silently becoming unknown.
+	switch strings.ToLower(strings.TrimSpace(getenv("AGY_CLI_GRAPHICS"))) {
 	case "kitty":
 		caps.Protocol = ProtocolKitty
 		caps.Forced = true
@@ -85,14 +93,14 @@ func Detect(getenv func(string) string) Capabilities {
 		caps.Protocol = ProtocolITerm2
 		caps.Forced = true
 		return caps
-	case "none", "off", "ascii":
+	case "none", "off", "false", "0", "ascii":
 		caps.Protocol = ProtocolNone
 		caps.Forced = true
 		return caps
 	}
 
 	// 2. Multiplexer safety guard: never emit or probe native graphics inside
-	// tmux, GNU screen, or zellij unless explicitly forced via CLI_GRAPHICS.
+	// tmux, GNU screen, or zellij unless explicitly forced via AGY_CLI_GRAPHICS.
 	if inMux {
 		return caps
 	}
@@ -139,7 +147,7 @@ func isMultiplexer(getenv func(string) string, term string) bool {
 
 // ShouldProbe reports whether it is safe to send a Kitty graphics query
 // sequence to the terminal. It returns false inside multiplexers (unless
-// CLI_GRAPHICS=kitty explicitly forces Kitty mode) and false for terminals
+// AGY_CLI_GRAPHICS=kitty explicitly forces Kitty mode) and false for terminals
 // known not to support Kitty graphics (e.g. WezTerm, VS Code, Apple Terminal,
 // iTerm2).
 func ShouldProbe(getenv func(string) string) bool {
@@ -161,8 +169,9 @@ func KittyProbeSequence(id uint32) string {
 // KittyProbeSequenceWithEnv builds the safe 1x1 RGBA Kitty graphics query
 // sequence using the supplied getenv function.
 func KittyProbeSequenceWithEnv(id uint32, getenv func(string) string) string {
+	caps := Detect(getenv)
 	if !ShouldProbe(getenv) {
 		return ""
 	}
-	return fmt.Sprintf("\x1b_Ga=q,i=%d,s=1,v=1,f=32,t=d;AAAA\x1b\\", id)
+	return wrapKittyForTerminal(fmtKittyProbe(id), caps)
 }

@@ -31,6 +31,7 @@ package debugpanel
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/justwasm/pigasus/internal/core/tokenfmt"
 	"github.com/justwasm/pigasus/palette"
@@ -70,6 +71,23 @@ type TrajStep struct {
 	// Folded marks a step a checkpoint already summarized: it is no
 	// longer in the context window, and saying so is the point.
 	Folded bool
+
+	// BatchSize is how many tool calls shared this call's execution batch, and
+	// BatchIndex is this one's place in it.
+	//
+	// The executor overlaps a step's tool calls, and without this the view
+	// showed N identical-looking tool rows for what was one concurrent batch —
+	// indistinguishable from a sequential run. BatchSize > 1 is the one thing
+	// that says "these ran together"; 1 means the call ran alone (a single-call
+	// step, or one that waited for approval).
+	BatchSize  int
+	BatchIndex int
+
+	// StartedAt and FinishedAt bracket this call's own execution. A timeline
+	// needs both: two calls whose brackets intersect overlapped, and two whose
+	// brackets are disjoint did not.
+	StartedAt  time.Time
+	FinishedAt time.Time
 }
 
 // TrajTurn groups the steps belonging to one user-model exchange.
@@ -272,6 +290,18 @@ func trajRow(s TrajStep, width int) FoldRow {
 		ID:   fmt.Sprintf("traj/%d", s.Index),
 		Text: idx + label + tokens,
 		Cold: s.Cold,
+	}
+
+	// A call that shared a concurrent batch says so, and says how long it
+	// took. "in 3" is the fact a reader cannot get from the step list: three
+	// tool rows look the same whether they ran together or one after another.
+	if s.Kind == TrajTool && s.BatchSize > 1 {
+		row.Text += "  " + palette.DimGrayOpen +
+			fmt.Sprintf("∥ %d/%d", s.BatchIndex+1, s.BatchSize) + palette.DimGrayClose
+	}
+	if s.Kind == TrajTool && !s.StartedAt.IsZero() && s.FinishedAt.After(s.StartedAt) {
+		row.Text += "  " + palette.DimGrayOpen +
+			"took " + s.FinishedAt.Sub(s.StartedAt).Round(time.Millisecond).String() + palette.DimGrayClose
 	}
 
 	// A folded step says so on its own line, once: the point of the

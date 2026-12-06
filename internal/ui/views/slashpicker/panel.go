@@ -100,6 +100,8 @@ type Panel struct {
 	// modelMode says the popup holds the model list rather than the
 	// command list — the buffer is "/model <query>".
 	modelMode bool
+	// themeMode says the popup holds color scheme names for /theme.
+	themeMode bool
 	// voiceMode says the popup holds voice subcommands or subarguments.
 	voiceMode bool
 	// voiceSubcmd is the current subcommand being completed ("" for root subcommands).
@@ -154,6 +156,7 @@ func (p *Panel) Reset() {
 	p.all = nil
 	p.idx = -1
 	p.modelMode = false
+	p.themeMode = false
 	p.voiceMode = false
 	p.voiceSubcmd = ""
 	p.terminalMode = false
@@ -280,6 +283,7 @@ func (p *Panel) Update(buffer []rune) bool {
 	}
 	prevVisible := p.visible
 	prevLen := len(p.all)
+	p.themeMode = false
 	if query, ok := modelQuery(buffer); ok {
 		p.modelMode = true
 		p.voiceMode = false
@@ -293,6 +297,20 @@ func (p *Panel) Update(buffer []rune) bool {
 		return true
 	}
 	p.modelMode = false
+
+	if query, ok := themeQuery(buffer); ok {
+		p.themeMode = true
+		p.voiceMode = false
+		p.voiceSubcmd = ""
+		p.terminalMode = false
+		p.terminalSubcmd = ""
+		p.resumeMode = false
+		p.query = query
+		p.all = filterSchemes(query)
+		p.visible = true
+		p.clampSelection()
+		return true
+	}
 
 	if subcmd, query, ok := voiceQuery(buffer); ok {
 		p.voiceMode = true

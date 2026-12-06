@@ -18,10 +18,15 @@
 // **The golden is no longer the reference's untouched output.** The
 // clone's own visible subcommands were added to it as they became
 // visible — `accounts`, `model` and `provider` in commit `78f4a3b9`,
-// `halloween` in `6bd0850c`. The reference's own twelve rows are still a
-// subset of the table, but the file as a whole now pins the *clone's*
-// sixteen parser-level rows; the binary adds `proxy` and `web` on top of
-// that, outside the parser.
+// `halloween` in `6bd0850c`. At 1.5.22 the reference itself added a
+// fifteenth row, `usage`, and that row (and its `usage --help` block) is
+// in the golden too. At 1.5.24 the reference's `--help` is BYTE-IDENTICAL
+// to 1.5.22 and 1.5.23 (testdata/help_reference_1.5.24.txt, 10,154 B,
+// 18 sections, same sha256 as the 1.5.23 capture it replaced), so the
+// golden needed no change at all — recaptured, diffed, and left alone.
+// The reference's own rows are still a subset of the table, but the file
+// as a whole now pins the *clone's* parser-level rows; the binary adds
+// `proxy` and `web` on top of that, outside the parser.
 //
 // The clone renders its help through a different program name
 // ("antigravity" in the test rig, "pigasus" in the binary), so the

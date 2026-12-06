@@ -421,7 +421,10 @@ func TestRealPTY_MidtermANSIRenderAndResumeOffset(t *testing.T) {
 	}
 	defer func() { _ = reg.Close(info.TerminalID, true) }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// The stream's own deadline has to outlast the readiness wait plus the
+	// marker wait below: 20s + 25s is 45s, and a cancelled stream reads as a
+	// closed channel.
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
 	defer cancel()
 
 	ch, err := reg.StreamChannelFrom(ctx, info.TerminalID, 0)
@@ -429,12 +432,33 @@ func TestRealPTY_MidtermANSIRenderAndResumeOffset(t *testing.T) {
 		t.Fatalf("StreamChannelFrom: %v", err)
 	}
 
+	vt := midterm.NewTerminal(24, 80)
+	var lastOffset int64
+	applyFrame := func(f Frame) {
+		if f.Kind == FrameOutput && len(f.Output) > 0 {
+			_, _ = vt.Write(f.Output)
+			if f.Offset > lastOffset {
+				lastOffset = f.Offset
+			}
+		}
+	}
+
+	// Wait for the login shell to finish starting before typing into it.
+	//
+	// The terminal runs `$SHELL -l`, so the user's profile runs first. On a
+	// machine whose profile invokes something slow — this one has
+	// `export JAVA_HOME=$(/usr/libexec/java_home -v 23)` in ~/.bash_profile, and
+	// macOS prints two "Unable to locate a Java Runtime" blocks when no JDK is
+	// installed — a command written into the pty while that is still running is
+	// echoed by the tty but never read by the shell, and the marker never
+	// renders. Waiting for the stream to go quiet removes the race; the same
+	// reason makes the deadline generous below.
+	waitQuiet(t, ch, applyFrame, 500*time.Millisecond, 20*time.Second)
+
 	if err := reg.Write(info.TerminalID, []byte("printf '\\033[32mGREEN_PTY\\033[0m\\n'\n")); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 
-	vt := midterm.NewTerminal(24, 80)
-	var lastOffset int64
 	var rendered bytes.Buffer
 	deadline := time.After(25 * time.Second)
 	for {
@@ -448,12 +472,7 @@ func TestRealPTY_MidtermANSIRenderAndResumeOffset(t *testing.T) {
 			if !ok {
 				t.Fatalf("stream closed before GREEN_PTY rendered; got:\n%s", rendered.String())
 			}
-			if f.Kind == FrameOutput && len(f.Output) > 0 {
-				_, _ = vt.Write(f.Output)
-				if f.Offset > lastOffset {
-					lastOffset = f.Offset
-				}
-			}
+			applyFrame(f)
 		case <-deadline:
 			t.Fatalf("timed out waiting for GREEN_PTY in midterm render; got:\n%q", rendered.String())
 		}
@@ -486,6 +505,36 @@ func TestRealPTY_MidtermANSIRenderAndResumeOffset(t *testing.T) {
 	}
 	if strings.Contains(resumed.String(), "GREEN_PTY") {
 		t.Fatalf("resumed stream replayed old output before offset %d: %q", lastOffset, resumed.String())
+	}
+}
+
+// waitQuiet drains frames until the stream has produced nothing for quiet, so a
+// caller can write into a shell that has finished starting. It gives up after
+// limit and lets the caller try anyway: the wait is a de-flaker, not a gate.
+func waitQuiet(t *testing.T, ch <-chan Frame, apply func(Frame), quiet, limit time.Duration) {
+	t.Helper()
+	idle := time.NewTimer(quiet)
+	defer idle.Stop()
+	giveUp := time.After(limit)
+	for {
+		select {
+		case f, ok := <-ch:
+			if !ok {
+				return
+			}
+			apply(f)
+			if !idle.Stop() {
+				select {
+				case <-idle.C:
+				default:
+				}
+			}
+			idle.Reset(quiet)
+		case <-idle.C:
+			return
+		case <-giveUp:
+			return
+		}
 	}
 }
 

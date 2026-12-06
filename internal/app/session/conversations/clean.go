@@ -3,6 +3,7 @@ package conversations
 import (
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -255,12 +256,21 @@ func RenderPlan(w io.Writer, p Plan, opts PlanOptions) {
 	}
 	// `ID` sits at column 2, not 0: the header carries the same two-space
 	// left margin the rows do.
-	fmt.Fprintf(w, "  %-44s%-10s%-10s  %-8s  %s\n", "ID", "SIZE", "MODIFIED", "ROLE", "TITLE")
+	//
+	// ID, SIZE and ROLE all size to the widest value PRINTED, floor the
+	// header word — the same rule `conversations list` and `compact` use.
+	// 【一手】 agy 1.5.20: a single-row plan with a `390.6 KB` conversation
+	// prints `ID … SIZE      MODIFIED    ROLE  TITLE`, i.e. an 8-wide SIZE and
+	// a 4-wide ROLE, while the clone used to hard-code 10 and 8 and printed
+	// two extra spaces in each.
+	col := planColumnWidths(p)
+	fmt.Fprintf(w, "  %-*s  %-*s  %-10s  %-*s  %s\n",
+		col.id, "ID", col.size, "SIZE", "MODIFIED", col.role, "ROLE", "TITLE")
 	for _, row := range p.Matched {
 		// The SIZE cell is the row's own footprint; the subtree total shows
 		// up only in the "(%s with subagents)" title suffix.
-		writePlanRow(w, row, "", row.SizeBytes)
-		writeSubagentRows(w, row.Subagents, "")
+		writePlanRow(w, row, "", row.SizeBytes, col)
+		writeSubagentRows(w, row.Subagents, "", col)
 	}
 	if opts.DryRun {
 		fmt.Fprintln(w, "\nDry run only; no changes made.")
@@ -271,7 +281,7 @@ func RenderPlan(w io.Writer, p Plan, opts PlanOptions) {
 // connectors: `├─` for every child but the last, `└─` for the last. Each
 // level adds three characters of indent, so a grandchild's connector starts
 // at column 5.
-func writeSubagentRows(w io.Writer, subs []Info, indent string) {
+func writeSubagentRows(w io.Writer, subs []Info, indent string, col planColumns) {
 	// Children print size-descending at EVERY depth, the same key the plan's
 	// top level uses.
 	//
@@ -286,26 +296,58 @@ func writeSubagentRows(w io.Writer, subs []Info, indent string) {
 		if i == len(subs)-1 {
 			conn = "└─"
 		}
-		writePlanRow(w, s, indent+conn+" ", s.SizeBytes)
-		writeSubagentRows(w, s.Subagents, indent+"   ")
+		writePlanRow(w, s, indent+conn+" ", s.SizeBytes, col)
+		writeSubagentRows(w, s.Subagents, indent+"   ", col)
 	}
 }
 
 // writePlanRow writes one row. The ID field is 44 wide including the prefix,
 // so the prefix is padded into the same field the bare id would occupy.
-func writePlanRow(w io.Writer, row Info, prefix string, size int64) {
+func writePlanRow(w io.Writer, row Info, prefix string, size int64, col planColumns) {
 	title := row.PlanTitle()
 	if row.Role == RoleMain && row.HasSubagents() {
 		title = fmt.Sprintf("%s (%s with subagents)", title, FormatBytes(row.TotalBytes()))
 	}
 	idField := prefix + row.ID
-	fmt.Fprintf(w, "  %-44s%-10s%-10s  %-8s  %s\n",
-		idField,
-		FormatBytes(size),
+	fmt.Fprintf(w, "  %-*s  %-*s  %-10s  %-*s  %s\n",
+		col.id, idField,
+		col.size, FormatBytes(size),
 		row.ModTime.Format("2006-01-02"),
-		string(row.Role),
+		col.role, string(row.Role),
 		title,
 	)
+}
+
+// planColumns are the three adaptive column widths `RenderPlan` uses.
+type planColumns struct {
+	id, size, role int
+}
+
+// planColumnWidths measures the widest value each adaptive column will print,
+// over the whole tree, with the header word as the floor.
+func planColumnWidths(p Plan) planColumns {
+	col := planColumns{id: 2, size: 4, role: 4} // "ID", "SIZE", "ROLE"
+	var walk func(rows []Info)
+	walk = func(rows []Info) {
+		for _, row := range rows {
+			// The ID column measures the bare id only: the tree connectors
+			// live INSIDE that field for subagent rows, they do not widen it.
+			// 【一手】 a plan whose ids are all 36 characters prints a 36-wide
+			// ID column whether or not the plan has a subagent tree under it.
+			if n := len(row.ID); n > col.id {
+				col.id = n
+			}
+			if n := len(FormatBytes(row.SizeBytes)); n > col.size {
+				col.size = n
+			}
+			if n := len(string(row.Role)); n > col.role {
+				col.role = n
+			}
+			walk(row.Subagents)
+		}
+	}
+	walk(p.Matched)
+	return col
 }
 
 // Execute removes every conversation in the plan.
@@ -332,7 +374,28 @@ func Execute(st Store, p Plan) (deleted int, bytes int64, err error) {
 	if err := walk(p.Matched); err != nil {
 		return deleted, bytes, err
 	}
+	// A deleted conversation's pre-compact backup goes with it.
+	//
+	// 【一手】 1.5.20's first release note: "`agy conversations clean` removes
+	// backups alongside deleted conversations." Measured: with a
+	// conversations_precompact/<id>.db beside a matching conversation, `clean
+	// --yes --min-size 1KB` leaves the backup directory EMPTY. The reference
+	// says nothing about it in the plan or the summary — the only evidence is
+	// the directory afterwards — so this deletes them quietly, and a missing
+	// backup is not an error.
+	for _, row := range p.Matched {
+		removeBackupTree(row)
+	}
 	return deleted, bytes, nil
+}
+
+// removeBackupTree drops the pre-compact backup for a conversation and, for a
+// main row, for every subagent beneath it.
+func removeBackupTree(row Info) {
+	_ = os.Remove(backupPath(storeRoot(), row.ID))
+	for _, sub := range row.Subagents {
+		removeBackupTree(sub)
+	}
 }
 
 // RenderDeleted writes the post-delete summary.

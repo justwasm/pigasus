@@ -25,7 +25,12 @@ import "testing"
 // grow past the point the reference compacts at.
 func TestProfilesDeltaFromThe153Document(t *testing.T) {
 	previous := loadDocumentAt(t, "model_profiles_1.5.3.json")
-	current := loadDocument(t)
+	// A historical record: this test is about the 1.5.3 → 1.5.19 delta, so it
+	// reads 1.5.19 explicitly rather than whatever the live baseline is. It
+	// used to call loadDocument, and stayed green through 1.5.20 only because
+	// those two releases happened to share a catalogue. 1.5.21 renamed the
+	// families, and a test of an older delta must not follow.
+	current := loadDocumentAt(t, "model_profiles_1.5.19.json")
 
 	// The families that arrived, and the two that retired.
 	added := []string{
@@ -68,15 +73,28 @@ func TestProfilesDeltaFromThe153Document(t *testing.T) {
 		t.Errorf("the 1.5.19 alias map has %d entries, want %d", got, want)
 	}
 
-	// The reserve raise, family by family.
+	// The reserve raise, family by family. Read from the DOCUMENTS, not from
+	// the live table: this is a claim about 1.5.19, and 1.5.21 retired two of
+	// these families outright.
+	familyProfile := func(d document, name string) (Profile, bool) {
+		raw, ok := d.ModelProfiles[name]["CASCADE_USE_EXPERIMENT_CHECKPOINTER"]
+		if !ok {
+			return Profile{}, false
+		}
+		text, ok := payloadString(raw)
+		if !ok {
+			return Profile{}, false
+		}
+		return parsePayload(t, text).asProfile(), true
+	}
 	for _, name := range []string{
 		"MODEL_PLACEHOLDER_M318", "MODEL_PLACEHOLDER_M400", "MODEL_PLACEHOLDER_M417",
 		"MODEL_PLACEHOLDER_M429", "MODEL_PLACEHOLDER_M432", "MODEL_PLACEHOLDER_M465",
 		"MODEL_PLACEHOLDER_M537", "MODEL_PLACEHOLDER_M667",
 	} {
-		got, ok := profiles[name]
+		got, ok := familyProfile(current, name)
 		if !ok {
-			t.Errorf("the clone has no profile %q", name)
+			t.Errorf("the 1.5.19 document has no checkpointer payload for %q", name)
 			continue
 		}
 		if got.Strategy != StrategySameModel {
@@ -90,12 +108,19 @@ func TestProfilesDeltaFromThe153Document(t *testing.T) {
 
 	// The SINGLE_PROMPT and UNSPECIFIED families kept their caps.
 	for _, name := range []string{"MODEL_GOOGLE_GEMINI_2_5_FLASH", "MODEL_PLACEHOLDER_M18"} {
-		if got := profiles[name].MaxOutputTokens; got != 16_384 {
-			t.Errorf("%s: max_output_tokens = %d, want 16384 (SINGLE_PROMPT families did not move)", name, got)
+		got, ok := familyProfile(current, name)
+		if !ok {
+			t.Errorf("the 1.5.19 document has no checkpointer payload for %q", name)
+			continue
+		}
+		if got.MaxOutputTokens != 16_384 {
+			t.Errorf("%s: max_output_tokens = %d, want 16384 (SINGLE_PROMPT families did not move)", name, got.MaxOutputTokens)
 		}
 	}
-	if got := profiles["MODEL_OPENAI_GPT_OSS_120B_MEDIUM"].MaxOutputTokens; got != 8_192 {
-		t.Errorf("gpt-oss: max_output_tokens = %d, want 8192", got)
+	if got, ok := familyProfile(current, "MODEL_OPENAI_GPT_OSS_120B_MEDIUM"); !ok {
+		t.Error("the 1.5.19 document has no checkpointer payload for MODEL_OPENAI_GPT_OSS_120B_MEDIUM")
+	} else if got.MaxOutputTokens != 8_192 {
+		t.Errorf("gpt-oss: max_output_tokens = %d, want 8192", got.MaxOutputTokens)
 	}
 
 	// The variant raised its cap too, keeping the window.

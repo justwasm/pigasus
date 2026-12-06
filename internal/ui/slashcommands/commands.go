@@ -272,7 +272,7 @@ func buildCatalogue() []Command {
 		{Name: "/permissions", Description: "Manage tool permissions", Dispatched: true},
 		{Name: "/plugin", Description: "Manage, discover, install, uninstall, enable, and disable plugins", Aliases: []string{"plugins"}, Dispatched: true},
 		{Name: "/projects", Description: "View and manage local projects", Panel: panelregistry.Projects, Dispatched: true},
-		{Name: "/remote-control", Description: "Turn on remote control for this session (off to disable)", Dispatched: true},
+		{Name: "/remote-control", Description: "connect <host> to run here on another machine · disconnect · on/off to let others drive this one", Dispatched: true},
 		{Name: "/rename", Description: "Rename the current conversation", Dispatched: true},
 		{Name: "/resume", Description: "Browse and resume past conversations", Aliases: []string{"switch", "conversation"}, Dispatched: true},
 		{Name: "/rewind", Description: "Rewind conversation to a previous message", Aliases: []string{"undo"}, Dispatched: true},
@@ -291,6 +291,9 @@ func buildCatalogue() []Command {
 			Panel:       panelregistry.Terminal,
 			Dispatched:  true,
 		},
+		// AGY 1.5.24's extracted changelog documents the picker and direct switch;
+		// this description summarizes it, rather than claiming a captured picker label.
+		{Name: "/theme", Description: "Open the color scheme picker or switch schemes", Dispatched: true},
 		{
 			Name:        "/thinking",
 			Description: "Toggle streaming the model's full thinking in the transcript",
@@ -391,7 +394,7 @@ func assignCommandScope(c *Command) {
 	switch name {
 	case "help", "clear", "exit", "copy", "codesearch", "keybindings",
 		"open", "statusline", "title", "diff", "artifact", "changelog",
-		"btw", "resume", "rename", "rewind", "feedback", "logout", "terminal", "debug", "logs":
+		"btw", "resume", "rename", "rewind", "feedback", "logout", "terminal", "theme", "debug", "logs":
 		c.Scope = ScopeHost
 	case "model":
 		c.Scope = ScopeCapability

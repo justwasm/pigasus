@@ -58,6 +58,150 @@ tool steps. The clone adds a **hard-limit override**: when the next call cannot
 fit, a checkpoint is taken regardless of step type. Without it a single-step
 turn or a pure-chat session could overflow before any tool step.
 
+## Opt-in assistant-history trigger
+
+A model in `providers.json` can set `compact_assistant_message_threshold`
+alongside `compact_threshold` (which remains a **token** threshold):
+
+```json
+{
+  "id": "your-model-id",
+  "compact_threshold": 32000,
+  "compact_assistant_message_threshold": 80
+}
+```
+
+This is a local active-context policy, **disabled when omitted or nonpositive**.
+The value `80` is an example early trigger, not an inferred provider allowance.
+It counts assistant-role messages in the actor's checkpoint view, including
+textless tool-call batches; parallel calls in one assistant message count once.
+It is not HTTP attempts, user turns, lifetime generations, or exact Responses
+`input[]` items. Protocol serialization can emit different counts.
+
+The count condition is ORed with the existing token policy and does not use the
+soft-token tool-step gate: pure-chat history can trigger it at the start of the
+next turn. It waits for a synchronous summary, retaining complete recent steps
+only while the remaining assistant history stays below the configured threshold.
+The pending user input remains outside the summary. A successful checkpoint
+replaces folded history with a resume block; durable history is not discarded.
+Progress events use reason `assistant_messages` for count-triggered jobs.
+
+A count-triggered summary is attempted once, without replaying the same history
+on failure. If summarization fails, no checkpoint is applied and the next normal model call
+is blocked with `ErrCheckpointRequired`; original history remains available.
+An already-running async summary is also checked against the latest retained
+history before it may be applied. Summary calls still use the existing profile's
+model/backend selection and carry their selected history: a provider may reject
+the summary too, especially if this option is enabled only after reaching a
+remote limit. This trigger does **not** reset a server counter or select another
+provider; the one reaction to a provider's own rejection is the measured one
+described below. Use a supported `/compact` or a new conversation when the
+provider rejects the summary itself.
+
+### The count is a step count, not the provider's item count
+
+The trigger counts assistant-role messages in the actor's checkpoint view: one
+per **step**, whether or not that step carried text. The wire is not that
+shape. `geminicode`/`gateway` serialise a step as:
+
+| step | local count | wire items |
+|---|---|---|
+| assistant with text | +1 | 1 `message` |
+| assistant, text + 3 calls | +1 | 1 `message` + 3 `function_call` |
+| assistant, calls only (textless) | +1 | **0** `message` + N `function_call` |
+| assistant, thought only | +1 | **0** items |
+| N tool results | 0 | N `function_call_output` |
+
+So the two counts are neither equal nor proportional: a textless tool batch is
+1 locally and N on the wire, a 40-way parallel batch is 1 locally and 81 items,
+and a thought-only step is 1 locally and 0. Only pure chat (one user, one
+assistant) makes them agree, which is exactly where the trigger is precise —
+and everywhere else it is a step budget wearing the name of a message budget.
+
+`devutils/xcwireprobe` measures this without the actor: `send` builds the exact
+message list and hands it to the product's own gateway encoder, and prints both
+the local shape and the upstream's `promptTokens`.
+
+### What the provider actually refuses (measured 2026-12-06)
+
+【一手】 the real xingchi Responses endpoint, through the product's encoder,
+with the local triggers removed from the config copy:
+
+| history | msgs | promptTokens | result |
+|---|---|---|---|
+| 100 assistant, 1 user | 101 | — | 200 |
+| 1 assistant, 300 users | 301 | — | 200 |
+| 99 / 100 alternating | 199 | 18898 | 200 |
+| 100 / 101 alternating | 201 | — | **200** |
+| 400 / 401 | 801 | — | 200 |
+| 2000 / 2001 | 4001 | 31303 | 200 |
+| 5000 / 5001 | 10001 | 52304 | 200 |
+| 1 assistant, 40 parallel calls | items 81 | — | 200 |
+| 2 assistant, 140 parallel calls | items 282 | — | 200 |
+
+`promptTokens` grows linearly with the message count (about 3.3 tokens each),
+which is what proves the whole history reached the model rather than being
+trimmed between the probe and the provider.
+
+Two consequences:
+
+- **The `400 session_turn_limit_exceeded` recorded in commit b18004e8 does not
+  reproduce on this endpoint today.** Neither the assistant count, the user
+  count, the message total nor the item total is refused up to 10 001 messages
+  and 282 items. Whatever produced that boundary then is not a property of the
+  request shape alone; it may be per-account state, and this measurement cannot
+  separate the two. Treat the number as historical, not as a provider constant.
+- **The count trigger is still worth keeping**, because it is the only local
+  signal that a pure-chat session is growing without bound — but it is a step
+  budget. Setting it to the provider's suspected turn cap would be a guess on a
+top of a guess.
+
+The rejection path described below stays as written: it reacts to the error if
+it ever arrives, and costs nothing when it does not.
+
+### The environment door
+
+`providers.json` only holds models the user configured, so a session on a
+catalogue model (Gemini / Claude / GPT through CloudCode) has nowhere to put the
+field. `OPENAGY_COMPACT_ASSISTANT_MESSAGE_THRESHOLD` is that door, mirroring
+`OPENAGY_COMPACT_TOKEN_THRESHOLD`:
+
+```sh
+OPENAGY_COMPACT_ASSISTANT_MESSAGE_THRESHOLD=95 pigasus
+```
+
+The environment value wins over the model's own field; zero or an unparsable
+value means off.
+
+### When the provider refuses the request
+
+Both triggers are opt-in, so a session that reached a provider's cap before
+either was configured — or a provider whose cap is below the configured
+threshold — used to end the turn with the provider's 400. The actor now offers
+that failed call to the checkpoint seam (`CheckpointProbe.Rejected`), and the
+policy answers it once per turn:
+
+- only the measured rejection is recognised: 4xx carrying
+  `session_turn_limit_exceeded` (xingchi's Responses endpoint at 100 assistant
+  messages: 99 → 200, 100 and 101 → 400);
+- the history is folded as far as it goes, synchronously, **regardless of the
+  profile being enabled or the count trigger being set** — the user is already
+  at the wall, and a threshold that would fire later cannot help now;
+- the step is retried on the resume block. A second refusal after a successful
+  fold means the retained context is not the problem, so the turn keeps the
+  provider's error rather than folding again;
+- an unrelated 4xx, nothing left to fold, or a failed summary all leave the
+  provider's own error in place. No checkpoint is invented for those.
+
+What it does not do: it does not recognise other providers' spellings (only the
+one token is measured, and a wrong match would replace history on an unrelated
+failure), it does not react to a rejection that arrives mid-stream (the measured
+one is a request-validation failure, which arrives before the stream opens), and
+it does not reset a server-side counter.
+
+A rejection-triggered job emits its progress event with reason
+`history_rejected`.
+
 ## 2.1. Memory Reclamation (Post-Compaction Heap Release)
 
 Compaction across multi-turn sessions (100+ turns) generates temporary JSON buffers, token arrays, and candidate message blocks that leave large freed heap spans in the Go runtime. 
@@ -67,8 +211,8 @@ To prevent memory bloat:
 - **Step-Boundary Checkpoints**: `emitCheckpointEvent` in `internal/app/agentturn/actor_adapter.go` triggers `go memtrim.Release()` on `checkpoint.EventEnd` when the checkpoint finishes successfully without abort.
 - `memtrim.Release()` executes `runtime/debug.FreeOSMemory()`, returning unmapped virtual memory pages directly to the operating system.
 
-The current baseline is the 1.5.19 document,
-`internal/features/models/modelctx/testdata/model_profiles_1.5.19.json`
+The current baseline is the 1.5.20 document,
+`internal/features/models/modelctx/testdata/model_profiles_1.5.20.json`
 (98 668 bytes, 13 families, 56 aliases, one variant payload). It differs from
 the 1.5.3 document the table used to be pinned to in four ways that matter:
 
@@ -504,7 +648,7 @@ That is a brief-design constraint, not something the engine can fix:
   its observable surface, confidence, cost and next action.
 - `docs/guide/agent-loop.md` — the subagent's parent context, and why the two
   halves stay apart.
-- `out/extracted-1.5.19/seeds/funcs.txt` — `utils.CaptureParentMessages`,
+- `out/extracted-1.5.21/seeds/funcs.txt` — `utils.CaptureParentMessages`,
   `utils.FormatCheckpointParentMessages`.
-- `out/extracted-1.5.19/protos/cortex_1.5.19.txt` — `CortexStepCheckpoint`,
+- `out/extracted-1.5.21/protos/cortex_1.5.21.txt` — `CortexStepCheckpoint`,
   fields 30/31 (`captured_user_requests`, `captured_parent_messages`).

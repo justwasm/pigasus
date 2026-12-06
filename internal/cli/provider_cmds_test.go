@@ -291,6 +291,76 @@ func TestModelAdd_CompactThreshold(t *testing.T) {
 	}
 }
 
+// TestModelAdd_CompactAssistantMessageThreshold exercises both spellings and explicit clearing.
+func TestModelAdd_CompactAssistantMessageThreshold(t *testing.T) {
+	for _, flag := range []string{"--compact-assistant-message-threshold", "--compact_assistant_message_threshold"} {
+		t.Run(flag, func(t *testing.T) {
+			configtest.Isolate(t)
+			if _, _, err := runProviderCmd(t, runProviderAdd,
+				"gateway", "--base-url", "https://gw.example/v1"); err != nil {
+				t.Fatalf("provider add: %v", err)
+			}
+			steps := []struct {
+				name  string
+				flags []string
+				want  int
+			}{
+				{"create", []string{"--compact-threshold", "25000", flag, "80"}, 80},
+				{"unrelated edit", []string{"--name", "Renamed"}, 80},
+				{"update", []string{flag, "120"}, 120},
+				{"disable", []string{flag, "0"}, 0},
+				{"enable", []string{flag, "64"}, 64},
+			}
+			for _, step := range steps {
+				// Put the id after the flags to exercise the positional scan as well.
+				args := append([]string{"--provider", "gateway"}, step.flags...)
+				args = append(args, "custom-qwen")
+				if _, _, err := runProviderCmd(t, runModelAdd, args...); err != nil {
+					t.Fatalf("%s: model add: %v", step.name, err)
+				}
+				body := readProviders(t)
+				if !strings.Contains(body, `"compact_threshold": 25000`) {
+					t.Fatalf("%s: token threshold was changed:\n%s", step.name, body)
+				}
+				if step.want == 0 {
+					if strings.Contains(body, `"compact_assistant_message_threshold"`) {
+						t.Fatalf("%s: disabled threshold was not cleared:\n%s", step.name, body)
+					}
+				} else if want := fmt.Sprintf(`"compact_assistant_message_threshold": %d`, step.want); !strings.Contains(body, want) {
+					t.Fatalf("%s: missing %s:\n%s", step.name, want, body)
+				}
+				stdout, _, err := runProviderCmd(t, runModelShow, "custom-qwen")
+				if err != nil {
+					t.Fatalf("%s: model show: %v", step.name, err)
+				}
+				if !strings.Contains(stdout, "compact threshold: 25000\n") {
+					t.Errorf("%s: token threshold render changed:\n%s", step.name, stdout)
+				}
+				if step.want == 0 {
+					if strings.Contains(stdout, "compact assistant message threshold:") {
+						t.Errorf("%s: disabled threshold is rendered as active:\n%s", step.name, stdout)
+					}
+				} else if want := fmt.Sprintf("compact assistant message threshold: %d active assistant messages\n", step.want); !strings.Contains(stdout, want) {
+					t.Errorf("%s: model show missing %q:\n%s", step.name, want, stdout)
+				}
+			}
+		})
+	}
+}
+
+// TestModelAdd_CompactAssistantMessageThresholdHelp checks the user-facing option and units.
+func TestModelAdd_CompactAssistantMessageThresholdHelp(t *testing.T) {
+	_, stderr, err := runProviderCmd(t, runModelAdd)
+	if err == nil {
+		t.Fatal("model add without an id did not show usage")
+	}
+	for _, want := range []string{"--compact-assistant-message-threshold", "active assistant messages (0 = off)", "Soft auto-compaction trigger in tokens"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("model add help missing %q:\n%s", want, stderr)
+		}
+	}
+}
+
 // TestModelAdd_CarriesTheSupportsImagesMarker pins the per-model
 // marker that says a model takes pictures — the flag's three states:
 // unstated (no key at all), stated yes, stated no.

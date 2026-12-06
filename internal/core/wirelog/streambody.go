@@ -21,7 +21,8 @@
 // the elapsed time at that point is the time to first byte. A reader
 // asking "why was that turn slow" wants the total, so the record's
 // Duration is stamped at finalise time and the first-byte time is kept
-// separately as TTFB.
+// separately as TTFB. FirstToken observes the first generated stream output,
+// which may arrive much later than the headers or heartbeat frames.
 package wirelog
 
 import (
@@ -44,11 +45,14 @@ type recordingBody struct {
 	start   time.Time
 	now     func() time.Time
 
-	mu      sync.Mutex
-	head    []byte
-	tail    *tailBuffer
-	total   int64
-	readErr error
+	mu         sync.Mutex
+	head       []byte
+	tail       *tailBuffer
+	total      int64
+	readErr    error
+	observer   *outputObserver
+	outputRead time.Duration
+	firstToken time.Duration
 
 	once sync.Once
 }
@@ -63,21 +67,23 @@ func newRecordingBody(rc io.ReadCloser, store *Store, rec Record, reqBody Captur
 		return nil
 	}
 	return &recordingBody{
-		rc:      rc,
-		store:   store,
-		rec:     rec,
-		reqBody: reqBody,
-		start:   started,
-		now:     now,
-		tail:    newTailBuffer(TailBodyBytes),
+		rc:       rc,
+		store:    store,
+		rec:      rec,
+		reqBody:  reqBody,
+		start:    started,
+		now:      now,
+		tail:     newTailBuffer(TailBodyBytes),
+		observer: newOutputObserver(rec.ResponseHeaders.Get("Content-Type")),
 	}
 }
 
 // Read reads from the wrapped body and tees what it read into head and tail buffers.
 func (b *recordingBody) Read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
+	b.mu.Lock()
+	b.observeOutput(p[:n], errors.Is(err, io.EOF))
 	if n > 0 {
-		b.mu.Lock()
 		b.total += int64(n)
 		chunk := p[:n]
 		if len(b.head) < HeadBodyBytes {
@@ -92,18 +98,40 @@ func (b *recordingBody) Read(p []byte) (int, error) {
 		if len(chunk) > 0 {
 			b.tail.Write(chunk)
 		}
-		b.mu.Unlock()
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
-		b.mu.Lock()
 		b.readErr = err
-		b.mu.Unlock()
 	}
+	b.mu.Unlock()
 	if err != nil {
 		// EOF, a read error and an early close all end the exchange.
 		b.finish()
 	}
 	return n, err
+}
+
+// observeOutput stamps arrival before parsing; b.mu must be held by the caller.
+func (b *recordingBody) observeOutput(p []byte, eof bool) {
+	if b.observer == nil {
+		return
+	}
+	// Diagnostics must not interrupt streaming, even if an injected clock fails.
+	defer func() {
+		if recover() != nil {
+			b.observer = nil
+		}
+	}()
+	if len(p) > 0 {
+		b.outputRead = b.now().Sub(b.start)
+	}
+	// An unterminated final NDJSON line is validated at EOF, but arrived in
+	// the last non-empty Read, not in a possibly much later EOF-only Read.
+	if b.observer.observe(p, eof) && b.outputRead > 0 {
+		b.firstToken = b.outputRead
+	}
+	if b.observer.stopped {
+		b.observer = nil
+	}
 }
 
 // Close closes the wrapped body and finalises the record.
@@ -137,9 +165,11 @@ func (b *recordingBody) finish() {
 			tailBytes = nil
 		}
 		readErr := b.readErr
+		firstToken := b.firstToken
 		b.mu.Unlock()
 
 		rec := b.rec
+		rec.FirstToken = firstToken
 		rec.Duration = b.now().Sub(b.start)
 		// A stream that never yielded a byte still took the time to its
 		// close, and TTFB has no answer for it: leave it at the header

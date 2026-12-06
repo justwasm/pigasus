@@ -24,6 +24,24 @@ import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+REFERENCE_LOCK = REPO / "internal" / "infra" / "referencedrift" / "reference.lock.json"
+
+
+def pinned_reference_version() -> str:
+    """The version the tracked baseline was extracted from.
+
+    Reading the lock instead of a literal keeps the default baseline and its
+    `out/extracted-<version>` directory in step with a pin bump; a stale
+    literal silently compared one release's baseline against another's binary.
+    """
+    try:
+        with open(REFERENCE_LOCK, encoding="utf-8") as f:
+            version = json.load(f).get("version")
+    except (OSError, ValueError):
+        version = None
+    if not isinstance(version, str) or not version:
+        sys.exit(f"[-] Error: {REFERENCE_LOCK} does not pin a reference version")
+    return version
 
 # 1.5.14 Reference Specification Baselines
 BASELINE_CLI_FLAGS_1514 = [
@@ -143,7 +161,21 @@ def hash_file(path: pathlib.Path) -> str:
 
 
 def find_candidate_binary(specified: Optional[str] = None) -> Optional[pathlib.Path]:
-    """Locate candidate agy binary for inspection."""
+    """Locate candidate agy binary for inspection.
+
+    Preference order matters, and it is the lesson extract_agy.py already
+    learned (2026-12-02): `~/.openagy/bin/agy` is an unversioned SYMLINK whose
+    own name sorts before every `agy-<semver>` file, and on this machine it
+    points at a file whose *name* says 1.5.17 while the binary inside answers
+    `--version` 1.5.23. Returning it first made a drift run compare the current
+    baseline against a stale-looking, self-updated copy and label the candidate
+    with whatever the manifest happened to be.
+
+    So: resolve every candidate BEFORE choosing, prefer the vendor's own
+    install point (the auto-updater keeps `~/.local/bin/agy` current), skip
+    anything named `*.old`, and never treat the unversioned convenience
+    symlink as authoritative when a versioned file exists.
+    """
     if specified:
         p = pathlib.Path(specified).expanduser().resolve()
         if p.is_file() and os.access(p, os.X_OK):
@@ -157,13 +189,47 @@ def find_candidate_binary(specified: Optional[str] = None) -> Optional[pathlib.P
             if p.is_file() and os.access(p, os.X_OK):
                 return p
 
-    for standard_path in [
-        pathlib.Path.home() / ".openagy" / "bin" / "agy",
+    candidates: list[pathlib.Path] = []
+    for primary in [
         pathlib.Path.home() / ".local" / "bin" / "agy",
-        REPO / "out" / "extracted-1.5.19" / "reference-binaries" / "agy-darwin-arm64",
+        pathlib.Path.home() / ".openagy" / "bin" / "agy",
     ]:
-        if standard_path.is_file() and os.access(standard_path, os.X_OK):
-            return standard_path.resolve()
+        if primary.is_file() and os.access(primary, os.X_OK):
+            candidates.append(primary.resolve())
+    for pattern in ("agy-*", "agy"):
+        for p in sorted((pathlib.Path.home() / ".openagy" / "bin").glob(pattern)):
+            if not p.is_file() or not os.access(p, os.X_OK):
+                continue
+            if p.name.endswith(".old"):
+                continue
+            candidates.append(p.resolve())
+
+    # The FILENAME is not the version. `~/.openagy/bin/agy-1.5.17` answers
+    # `--version` 1.5.23 on this machine — the auto-updater rewrites a pinned
+    # file in place — so ranking by name picks a 1.5.17-LOOKING path and then
+    # reports whatever the binary really is, which is how a 1.5.22 baseline run
+    # came to be labelled "1.5.23". Ask each candidate instead.
+    def real_version(p: pathlib.Path) -> tuple[int, ...]:
+        try:
+            out = subprocess.run(
+                [str(p), "--version"], capture_output=True, text=True, timeout=30
+            )
+        except Exception:
+            return (0,)
+        text = (out.stdout or "").strip().splitlines()
+        if not text:
+            return (0,)
+        return version_tuple(text[0].strip().lstrip("v"))
+
+    ranked = sorted({p for p in candidates}, key=real_version, reverse=True)
+    if ranked and real_version(ranked[0]) != (0,):
+        return ranked[0]
+    for p in ranked:
+        return p
+
+    extracted = REPO / "out" / f"extracted-{pinned_reference_version()}" / "reference-binaries" / "agy-darwin-arm64"
+    if extracted.is_file() and os.access(extracted, os.X_OK):
+        return extracted.resolve()
 
     which_res = shutil.which("agy")
     if which_res:
@@ -172,6 +238,17 @@ def find_candidate_binary(specified: Optional[str] = None) -> Optional[pathlib.P
             return p
 
     return None
+
+
+def version_tuple(text: str) -> tuple[int, ...]:
+    """`1.5.23` -> (1, 5, 23); a non-numeric segment stops the parse."""
+    parts: list[int] = []
+    for seg in text.split("."):
+        digits = re.match(r"\d+", seg)
+        if not digits:
+            break
+        parts.append(int(digits.group(0)))
+    return tuple(parts) if parts else (0,)
 
 
 def extract_strings_from_binary(binary_path: pathlib.Path) -> set[str]:
@@ -873,8 +950,12 @@ def format_terminal_box(title: str, lines: list[str], status: str = "CLEAN") -> 
 def run_drift_check(args: argparse.Namespace) -> int:
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    baseline_dir = pathlib.Path(args.baseline_dir).resolve() if args.baseline_dir else REPO / "out" / "extracted-1.5.19"
-    baseline_version = args.baseline_version or "1.5.19"
+    baseline_version = args.baseline_version or pinned_reference_version()
+    baseline_dir = (
+        pathlib.Path(args.baseline_dir).resolve()
+        if args.baseline_dir
+        else REPO / "out" / f"extracted-{baseline_version}"
+    )
 
     # 1. Discover baseline data
     funcs_baseline = baseline_dir / "seeds" / "funcs.txt"
@@ -912,7 +993,7 @@ def run_drift_check(args: argparse.Namespace) -> int:
         canary_cmds = extract_candidate_slash_commands(raw_strings)
         canary_schemas = copy.deepcopy(base_schemas)
     elif args.simulate_canary:
-        canary_version = "1.5.19-canary"
+        canary_version = baseline_version + "-canary"
         canary_symbols, canary_flags, canary_cmds, canary_schemas = simulate_canary_state(
             base_symbols, base_flags, base_cmds, base_schemas
         )
@@ -1014,9 +1095,9 @@ def main():
         description="Automated upstream reference drift inspector (Reverse-Engineering SOP)",
     )
     parser.add_argument("--binary", help="Path to upstream candidate agy binary")
-    parser.add_argument("--baseline-dir", help="Baseline extracted directory (default: out/extracted-1.5.19)")
-    parser.add_argument("--baseline-version", help="Baseline version (default: 1.5.19)")
-    parser.add_argument("--simulate-canary", action="store_true", help="Simulate 1.5.19+ upstream canary drift for verification")
+    parser.add_argument("--baseline-dir", help="Baseline extracted directory (default: out/extracted-<pinned version>)")
+    parser.add_argument("--baseline-version", help="Baseline version (default: the tracked reference pin)")
+    parser.add_argument("--simulate-canary", action="store_true", help="Simulate 1.5.20+ upstream canary drift for verification")
     parser.add_argument("--update-docs", action="store_true", default=True, help="Update docs/guide/reference-drift.md")
     parser.add_argument("--no-update-docs", dest="update_docs", action="store_false", help="Do not update docs")
     parser.add_argument("--report-json", help="Path to write JSON report")

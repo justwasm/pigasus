@@ -326,6 +326,12 @@ func standardFlagsTail() []FlagSpec {
 		{Name: "r", Type: "string", Usage: "Short alias for --conversation"},
 		{Name: "remote-agent", Type: "bool", Usage: "Run this session's conversations using remote agents; --project then names a remote project by ID or name, otherwise they open in this machine's default remote project"},
 		{Name: "remote-control", Type: "bool", Usage: "Create a remote connection for the CLI session on start up"},
+		// --remote-host drives a *remote* machine instead of this one: the
+		// session's /terminal runs on the named instance over the mesh, and
+		// the turn engine keeps running locally. The name comes from
+		// `remote-control list`. Hidden from the reference-parity --help block
+		// for the same reason `run`/`rename`/`list` are.
+		{Name: "remote-host", Type: "string", Hidden: true, Def: "", Usage: "Drive this machine's /terminal on the named remote instance instead (see `remote-control list`)"},
 		{Name: "resume", Type: "string", Usage: "Alias for --conversation"},
 		{Name: "sandbox", Type: "bool", Usage: "Run in a sandbox with terminal restrictions enabled"},
 		{Name: "settings", Type: "string", Usage: "Settings for this session only, never saved: a JSON object of settings.json keys, inline or as a file path"},
@@ -357,6 +363,11 @@ func extraFlagsCore() []FlagSpec {
 		{Name: "debug-wire", Type: "bool", Def: "false", Hidden: true, Usage: "Show the live wire diagnostics HUD overlay on startup"},
 		{Name: "persona", Type: "string", Def: "", Hidden: true, Usage: "Persona profile for the session (engineering|knowledge-work|data|science|design)"},
 		{Name: "skin", Type: "string", Def: "", Hidden: true, Usage: "Product skin tier (developer|non-technical)"},
+		// The reference's hidden hub mode (agy 1.5.22). The usage string is
+		// the reference's own, byte for byte (【string】 "...Port for the
+		// hub web UI. 0 means the default: %d in --hub mode…").
+		{Name: "hub", Type: "bool", Def: "false", Hidden: true, Usage: "Start the built-in Antigravity hub web server (the reference's hidden local server mode; pair with --hub-port and AGY_ENABLE_HUB=1 to serve the web UI)"},
+		{Name: "hub-port", Type: "int", Def: "0", Hidden: true, Usage: "Port for the hub web UI. 0 means the default: 4400 in --hub mode"},
 	}
 }
 
@@ -490,6 +501,17 @@ func standardRCSubs() []SubSubSpec {
 		// reference's.
 		{Name: "rename", Short: "Set this machine's instance name shown in Remote Control",
 			RunJ: runRCRename, HelpFn: usageRCRename},
+		// `list` is the clone's own discovery half: it shows the machines
+		// registered to the account, which is what a user needs before
+		// driving one with --remote-host. Hidden for the same reason `run`
+		// and `rename` are: the reference's `remote-control --help` block is
+		// byte for byte the reference's.
+		{Name: "list", Short: "List the machines registered to this account",
+			RunJ: runRCList, HelpFn: usageRCList},
+		// `connect` is the clone's own: it opens a conversation on a remote
+		// host and drives it from here, which is what the web dashboard does.
+		{Name: "connect", Short: "Open a conversation on a remote host and drive it from here",
+			RunJ: runRCConnect, HelpFn: usageRCConnect},
 		{Name: "status", Short: "Show the daemon's status",
 			RunJ: runRCStatus, HelpFn: usageRCStatus},
 		{Name: "stop", Short: "Stop the daemon and unregister it",
@@ -550,7 +572,7 @@ func rcAndMediaSubcommands(rcSubs []SubSubSpec) []SubcommandSpec {
 		},
 		{
 			Name:   "remote-control",
-			Short:  "Manage the remote-control background daemon (start, status, stop)",
+			Short:  "Connect this machine to web/mobile Remote Control (start, status, stop)",
 			Subs:   rcSubs,
 			HelpFn: usageRemoteControl,
 			RunJ:   runRCParent,
@@ -602,6 +624,17 @@ func generalSubcommands() []SubcommandSpec {
 			Name:  "help",
 			Short: "Show help for subcommands",
 			RunJ:  runHelpCommand,
+		},
+		{
+			// 1.5.22 added exactly one row to the reference's --help:
+			// `usage`, "Show account quota usage". It is appended last so
+			// the index-based accessors above (ChangelogSubcommand,
+			// ModelsSubcommand, HelpSubcommand) keep their positions; the
+			// renderer sorts by name, so it still prints after `update`.
+			Name:   "usage",
+			Short:  "Show account quota usage",
+			HelpFn: usageBlock,
+			RunJ:   runUsage,
 		},
 	}
 }

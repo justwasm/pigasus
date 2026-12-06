@@ -317,7 +317,12 @@ func mergeHookArgs(args json.RawMessage, overwrite map[string]json.RawMessage) j
 	}
 	obj := map[string]json.RawMessage{}
 	if len(args) > 0 {
-		if err := json.Unmarshal(args, &obj); err != nil {
+		// A `null` argument payload is legal JSON and decodes into a nil map,
+		// not an empty one; assigning to it panics. Treat it as no arguments,
+		// which is what the tool call carries anyway. (agy 1.5.25 fixed the
+		// same crash: "PreToolUse hooks that overwrite tool arguments ...
+		// mishandling JSON null payloads".)
+		if err := json.Unmarshal(args, &obj); err != nil || obj == nil {
 			obj = map[string]json.RawMessage{}
 		}
 	}

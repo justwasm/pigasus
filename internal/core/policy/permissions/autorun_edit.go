@@ -45,6 +45,37 @@ var vcsMetadataComponents = map[string]bool{
 	".svn": true,
 }
 
+// protectedSubtreeComponents are the editor and tool configuration
+// directories whose *entire* subtree is protected, the way the VCS metadata
+// directories are.
+//
+// AGY 1.5.24 names `.vscode` among the sensitive workspace paths that
+// non-strict modes used to bypass. Only four of its files were covered
+// before, and only by accident: `settings.json` was already in
+// blockedWriteFilenames, so `.vscode/settings.json` asked while
+// `.vscode/tasks.json`, `.vscode/launch.json` and `.vscode/extensions.json`
+// were auto-approved. Those three are as load-bearing as settings.json — a
+// tasks.json entry runs on every build, and an extensions.json decides what
+// the editor installs — so the directory is protected as a unit rather than
+// file by file.
+var protectedSubtreeComponents = map[string]bool{
+	".vscode": true,
+}
+
+// configHomeComponents are the directories whose *home-anchored* instances
+// are the agent's own configuration home: `~/.gemini` is the reference's and
+// `~/.openagy` is this clone's. AGY 1.5.24 names `~/.gemini` explicitly.
+//
+// The anchor matters. A project may legitimately carry its own
+// `.gemini/rules/*.md`, and protecting every such directory would make the
+// agent ask about files it was invited to edit; what must not be reachable
+// without approval is the *user's* configuration home, where a write
+// rewrites hooks, settings and the permission rules themselves.
+var configHomeComponents = map[string]bool{
+	".gemini":  true,
+	".openagy": true,
+}
+
 // envFilePrefix matches the .env family: .env.local, .env.development,
 // .env.production.local, and so on. A bare ".env" is in blockedWriteFilenames;
 // the family is matched by prefix because the tools that read it (dotenv and
@@ -199,24 +230,109 @@ func isProtectedWriteTarget(target string) bool {
 // hasProtectedWriteComponent reports whether any component of path is a
 // protected name. It is case-insensitive because macOS and Windows
 // filesystems are: ".ENV" opens the same file as ".env".
+//
+// The home-anchored rule is the one exception to "any component": a
+// configuration-home directory only protects the instance directly under
+// $HOME, so a project's own `.gemini/` stays editable.
 func hasProtectedWriteComponent(path string) bool {
 	if strings.TrimSpace(path) == "" {
 		return false
 	}
-	parts := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
-	for _, part := range parts {
+	cleaned := filepath.Clean(path)
+	parts := strings.Split(filepath.ToSlash(cleaned), "/")
+	for i, part := range parts {
 		if part == "" || part == "." || part == ".." {
 			continue
 		}
 		lower := strings.ToLower(part)
-		if vcsMetadataComponents[lower] || blockedWriteFilenames[lower] {
+		if vcsMetadataComponents[lower] || protectedSubtreeComponents[lower] || blockedWriteFilenames[lower] {
 			return true
 		}
 		if strings.HasPrefix(lower, envFilePrefix) {
 			return true
 		}
+		if configHomeComponents[lower] && isFirstComponentAfterHome(parts, i) {
+			return true
+		}
 	}
 	return false
+}
+
+// isProtectedReadTarget reports whether reading target crosses the
+// reference's hardcoded system protection boundary.
+//
+// 【一手】 measured 2026-12-04 on agy 1.5.24, default mode, one probe turn each:
+//
+//	read .env                        → allowed (contents returned)
+//	read .vscode/settings.json       → allowed
+//	read ~/.gemini/antigravity-cli/config.json
+//	  → "Permission denied for read_file(…).
+//	     Matches hardcoded system protection boundary rule."
+//
+// So the read boundary is *narrower* than the write boundary: the
+// sensitive files a write must ask about (.env, .vscode) are readable, and
+// only the agent's own configuration home is refused outright. That
+// asymmetry is the point — reading .env is the agent doing its job, while
+// reading its own config home is how a prompt-injected instruction would
+// learn which accounts, hooks and permission rules to attack.
+//
+// The refusal is a Deny rather than an Ask because the reference words it
+// as a boundary, not a prompt: there is no user question to answer.
+func isProtectedReadTarget(target string) bool {
+	if strings.TrimSpace(target) == "" {
+		return false
+	}
+	if hasConfigHomeComponent(target) {
+		return true
+	}
+	if resolved, ok := resolveSymlinks(target); ok && resolved != target {
+		return hasConfigHomeComponent(resolved)
+	}
+	return false
+}
+
+// hasConfigHomeComponent reports whether path is inside a configuration
+// home directly under $HOME — the same anchor hasProtectedWriteComponent
+// uses, so a project's own .gemini stays readable.
+func hasConfigHomeComponent(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
+	for i, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			continue
+		}
+		if configHomeComponents[strings.ToLower(part)] && isFirstComponentAfterHome(parts, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// isFirstComponentAfterHome reports whether parts[i] is directly below the
+// lexical or resolved user home. Resolve only its parent so a symlink leaving
+// the configuration subtree cannot erase the lexical protection.
+func isFirstComponentAfterHome(parts []string, i int) bool {
+	if i <= 0 || i >= len(parts) {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return false
+	}
+	// Retain the root separator (including a Windows volume root) when
+	// reconstructing the parent from the target's original components.
+	parent := filepath.Clean(filepath.FromSlash(strings.Join(parts[:i], "/") + "/"))
+	if !filepath.IsAbs(parent) {
+		return false
+	}
+	if strings.EqualFold(parent, filepath.Clean(home)) {
+		return true
+	}
+	resolvedHome, homeOK := resolveSymlinks(home)
+	resolvedParent, parentOK := resolveSymlinks(parent)
+	return homeOK && parentOK && strings.EqualFold(resolvedParent, resolvedHome)
 }
 
 func resolveSymlinks(target string) (string, bool) {

@@ -494,6 +494,12 @@ var printSlashRejections = map[string]printSlashReject{
 		tail:   "; use --remote-control instead, or pass --disable-slash-commands to send /%s to the model as literal text",
 	},
 	"feedback": reject("it opens the interactive feedback form"),
+	// 【一手】 agy 1.5.24, measured 2026-12-04: `/theme`, `/theme light`,
+	// `/theme bogus` and `/theme tokyo night` all answer with this exact
+	// sentence, so the rejection is decided by the NAME alone — the
+	// argument is never validated, and no scheme list is printed in print
+	// mode.
+	"theme": reject("it configures the TUI color scheme"),
 }
 
 // printSlashPluginRejection is the reference's bespoke `/plugin` message.

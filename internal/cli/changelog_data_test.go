@@ -1,20 +1,22 @@
 // Tests for changelog_data.go: byte-level 1:1 of referenceChangelog against
-// the v1.5.19 binary's `antigravity changelog` output.
+// the v1.5.24 binary's `antigravity changelog` output.
 //
-// The v1.5.19 capture is 277,620 bytes / 1,430 lines holding 103 version
-// sections (1.5.19 down to 1.0.0). It is not an embedded blob at all: the
+// The v1.5.24 capture is 301,737 bytes / 1,551 lines holding 108 version
+// sections (1.5.24 down to 1.0.0). It is not an embedded blob at all: the
 // reference fetches the vendor's public CHANGELOG.md, caches it, and prints
 // it in its own shape (`## X.Y.Z` → `X.Y.Z:`, `- ` → `· `, one blank line
 // between sections).
 //
 // Whether the newest section survives depends on the CACHE, and this was
-// measured rather than assumed (2026-11-28, agy 1.5.19):
+// measured rather than assumed. Re-measured at 1.5.21 on 2026-12-02, and the
+// rule recorded at 1.5.19 still holds:
 //
 //   - warm cache (the vendor's CHANGELOG.md already fetched): the output
-//     starts at `1.5.19:`, i.e. the binary's own release. 1,430 lines.
+//     starts at `1.5.24:`, i.e. the binary's own release. 1,551 lines,
+//     301,737 B, sha256 669dd125….
 //   - cold cache (a throwaway $HOME, so the file is fetched fresh in the
-//     same run): the output starts at `1.5.18:` — the newest section is
-//     dropped. 1,416 lines.
+//     same run): the output starts one release behind — the newest section is
+//     dropped (at 1.5.21 that was 1.5.20, sha256 669aa638…).
 //
 // Seeding the throwaway HOME with the warm cache file reproduces the warm
 // output byte for byte, so the difference is the cache, not the network.
@@ -25,7 +27,7 @@
 // The gates below are hard equality checks, not contains-checks, so any
 // edit to a bullet line fails loudly:
 //
-//  1. exact byte length (273,878)
+//  1. exact byte length (301,737)
 //  2. exact SHA-256 of the embedded bytes
 //  3. the block shape (first/last version header, section and bullet
 //     counts, absence of a 1.4.0 section)
@@ -51,17 +53,17 @@ import (
 
 const (
 	// referenceChangelogByteLen is the size of the blob, a verbatim
-	// `agy changelog` capture from the v1.5.19 binary with a warm cache.
-	referenceChangelogByteLen = 277620
+	// `agy changelog` capture from the v1.5.25 binary with a warm cache.
+	referenceChangelogByteLen = 308648
 	// referenceChangelogLines is the blob's line count.
-	referenceChangelogLines = 1430
+	referenceChangelogLines = 1584
 	// referenceChangelogSections is the number of `X.Y.Z:` version headers
-	// (1.5.19 down to 1.0.0).
-	referenceChangelogSections = 103
+	// (1.5.25 down to 1.0.0).
+	referenceChangelogSections = 109
 	// referenceChangelogBullets is the number of `· ` top-level bullets.
-	referenceChangelogBullets = 1225
+	referenceChangelogBullets = 1367
 	// referenceChangelogSHA256 is the SHA-256 of the bytes.
-	referenceChangelogSHA256 = "1b57d60498f9ea2eb4c45db1445104f7c579e99a6b988382145013ece9881b61"
+	referenceChangelogSHA256 = "4c2338e3b8f6a79b5c6a72be29441f393ec1104e53756eada52eafc47e5d8d23"
 )
 
 // TestReferenceVersion_MatchesDriftLock pins cli.ReferenceVersion -- the
@@ -110,13 +112,13 @@ func TestChangelog_SHA256(t *testing.T) {
 }
 
 // TestChangelog_Shape asserts the release-notes structure: it starts at
-// 1.5.19 (the binary's own release, as a warm-cache run prints it), carries
-// 103 version headers and 1,225 top-level bullets, contains the 1.4.2, 1.4.1
+// 1.5.25 (the binary's own release, as a warm-cache run prints it), carries
+// 109 version headers and 1,367 top-level bullets, contains the 1.4.2, 1.4.1
 // and 1.4.0 sections from the capture, and ends at the 1.0.0
 // initial-release section.
 func TestChangelog_Shape(t *testing.T) {
-	if !strings.HasPrefix(referenceChangelog, "1.5.19:\n") {
-		t.Errorf("referenceChangelog must start with %q", "1.5.19:\n")
+	if !strings.HasPrefix(referenceChangelog, "1.5.25:\n") {
+		t.Errorf("referenceChangelog must start with %q", "1.5.25:\n")
 	}
 	if !strings.Contains(referenceChangelog, "\n1.4.1:\n") {
 		t.Errorf("referenceChangelog must contain a 1.4.1 section")

@@ -52,7 +52,7 @@ type printRunConfig struct {
 
 // runPrintMode streams a one-shot reply for prompt through the agent loop.
 func Run(w io.Writer, prompt string, fs *flag.FlagSet) error {
-	cfg, err := initPrintRunConfig(fs, prompt)
+	cfg, err := initPrintRunConfig(w, fs, prompt)
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,13 @@ func Run(w io.Writer, prompt string, fs *flag.FlagSet) error {
 	return executePrintModelTurn(w, fs, cfg)
 }
 
-func initPrintRunConfig(fs *flag.FlagSet, prompt string) (*printRunConfig, error) {
+func initPrintRunConfig(w io.Writer, fs *flag.FlagSet, prompt string) (*printRunConfig, error) {
+	// A named conversation that is not in the store is fatal here, before any
+	// session exists. The reference refuses instead of quietly starting a new
+	// conversation; see conversation_refusal.go for the three captures.
+	if missing := missingConversation(fs); missing != "" {
+		return nil, refuseMissingConversation(w, fs, missing)
+	}
 	modelName := flagStringValue(fs, "model")
 	if modelName == "" {
 		modelName = settings.ResolveModel("Gemini 3.8 Flash (High)")

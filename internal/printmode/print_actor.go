@@ -535,6 +535,14 @@ func savePrintConversation(cfg actorPrintConfig, act *actor.Actor, reply string)
 									} else {
 										toolStep.ToolResult = res.Output
 									}
+									// The bracket and the batch. This is the third
+									// place a tool step is built from an actor
+									// result (write.go, append.go, here), and the
+									// timestamps were dropped in all three.
+									toolStep.StartedAt = res.StartedAt
+									toolStep.FinishedAt = res.FinishedAt
+									toolStep.BatchSize = res.BatchSize
+									toolStep.BatchIndex = res.BatchIndex
 									break
 								}
 							}

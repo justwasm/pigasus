@@ -28,8 +28,9 @@ func usageConversations(n string) string {
 	return "Usage: " + n + " conversations <subcommand> [flags] [args]\n" +
 		"\n" +
 		"Available subcommands:\n" +
-		"  list   List saved conversations and disk usage\n" +
-		"  clean  Delete old or specific saved conversations\n" +
+		"  list     List saved conversations and disk usage\n" +
+		"  clean    Delete old or specific saved conversations\n" +
+		"  compact  Shrink idle conversations, keeping the originals as backups\n" +
 		"\n" +
 		"Run \"" + n + " conversations <subcommand> --help\" for flags and examples.\n"
 }
@@ -68,7 +69,7 @@ func usageConversationsClean(n string) string {
 func conversationsSubcommand() SubcommandSpec {
 	return SubcommandSpec{
 		Name:   "conversations",
-		Short:  "Manage saved conversations (list, clean)",
+		Short:  "Manage saved conversations (list, clean, compact)",
 		HelpFn: usageConversations,
 		RunJ:   runConversationsParent,
 		Subs: []SubSubSpec{
@@ -76,6 +77,8 @@ func conversationsSubcommand() SubcommandSpec {
 				RunJ: runConversationsList, HelpFn: usageConversationsList},
 			{Name: "clean", Short: "Delete old or specific saved conversations",
 				RunJ: runConversationsClean, HelpFn: usageConversationsClean},
+			{Name: "compact", Short: "Shrink idle conversations, keeping the originals as backups",
+				RunJ: runConversationsCompact, HelpFn: usageConversationsCompact},
 		},
 	}
 }
@@ -287,4 +290,120 @@ func nextArg(args []string, i *int) (string, bool) {
 	}
 	*i++
 	return args[*i], true
+}
+
+// usageConversationsCompact is the `compact` block.
+//
+// 【一手】 agy 1.5.20, `agy conversations compact --help`, byte for byte.
+func usageConversationsCompact(n string) string {
+	return "Usage: " + n + " conversations compact [flags] [id...]\n" +
+		"\n" +
+		"Shrink idle conversations, keeping the originals as backups\n" +
+		"\n" +
+		"Flags:\n" +
+		"  --delete-backups  Delete pre-compact backups (all, or only the given IDs)\n" +
+		"  --dry-run         Preview matched conversations without modifying disk\n" +
+		"  -h                Show help\n" +
+		"  --help            Show help\n" +
+		"  --undo            Restore the given conversations from their pre-compact backups\n" +
+		"  -y                Short alias for --yes\n" +
+		"  --yes             Skip confirmation prompt\n"
+}
+
+// runConversationsCompact implements `conversations compact`.
+func runConversationsCompact(j *JetskiCLI, args []string) error {
+	out := j.Out
+	if out == nil {
+		out = os.Stdout
+	}
+	var opts conversations.CompactOptions
+	yes, undo, deleteBackups := false, false, false
+	var ids []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-h", "--help":
+			fmt.Fprint(out, usageConversationsCompact(progName(j)))
+			return nil
+		case "--dry-run":
+			opts.DryRun = true
+		case "-y", "--yes":
+			yes = true
+		case "--undo":
+			undo = true
+		case "--delete-backups":
+			deleteBackups = true
+		default:
+			if strings.HasPrefix(args[i], "-") {
+				return fmt.Errorf("unknown flag %q", args[i])
+			}
+			ids = append(ids, args[i])
+		}
+	}
+	opts.IDs = ids
+
+	root := conversations.StoreRoot()
+
+	if deleteBackups {
+		n, err := conversations.DeleteBackups(root, ids)
+		if err != nil {
+			return cliError(err)
+		}
+		if n == 0 {
+			fmt.Fprintln(out, "No backups to delete.")
+			return nil
+		}
+		fmt.Fprintf(out, "Deleted %d backup(s).\n", n)
+		return nil
+	}
+
+	if undo {
+		if len(ids) == 0 {
+			return cliError(fmt.Errorf("--undo needs at least one conversation ID"))
+		}
+		restored, err := conversations.UndoCompact(ids)
+		if err != nil {
+			return cliError(err)
+		}
+		for _, id := range restored {
+			fmt.Fprintf(out, "Restored %s.\n", id)
+		}
+		return nil
+	}
+
+	rows, err := conversations.List(conversations.DefaultStore())
+	if err != nil {
+		return err
+	}
+	plan, err := conversations.PlanCompact(rows, opts)
+	if err != nil {
+		return cliError(err)
+	}
+	conversations.RenderCompactPlan(out, plan, opts)
+	if plan.Empty() || opts.DryRun {
+		return nil
+	}
+
+	if !yes {
+		if !confirmCompact(out, plan) {
+			fmt.Fprintln(out, "Cancelled.")
+			return nil
+		}
+	}
+	res, err := conversations.ExecuteCompact(plan)
+	if err != nil {
+		return err
+	}
+	conversations.RenderCompactResult(out, res, progName(j))
+	return nil
+}
+
+// confirmCompact asks before rewriting anything, in the shape `clean` uses.
+func confirmCompact(out io.Writer, plan conversations.CompactPlan) bool {
+	fmt.Fprintf(out, "Proceed to compact %d conversation(s)? [y/N]: ", len(plan.Matched))
+	var answer string
+	if _, err := fmt.Fscan(os.Stdin, &answer); err != nil {
+		return false
+	}
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes"
 }

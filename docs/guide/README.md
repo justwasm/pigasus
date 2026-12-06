@@ -11,6 +11,7 @@
 | [`entrypoints.md`](entrypoints.md) | classification of all 15 `cmd/*` binaries (primary, compatibility/proxy/shim, developer tooling) | you want to know which binary to build or run, or what each `cmd/*` package owns |
 | [`agent-loop.md`](agent-loop.md) | PiG's stream contract, the bridge, the transport split, the PiG traps | touch `internal/agent`, `internal/pigrt`, `internal/piagentbridge` |
 | [`headless.md`](headless.md) | the headless surface: `--print`, the JSON envelope, the NDJSON stream, the stdin pipeline, the exit codes | touch `internal/printmode`, the `--print` flags, or a script that reads stdout |
+| [`hub-mode.md`](hub-mode.md) | the hidden `--hub` local server: routes, the `/auth` bootstrap, `AGY_ENABLE_HUB`, startup errors | touch `internal/rchost/hub.go`, `--hub`/`--hub-port`, or the web UI's transport |
 | [`agent-server.md`](agent-server.md) | the client/server split: `pigasus server`, `pigasus tui --server`, the `agentlink` wire, the `agentturn` seam | touch `agentlink`, `internal/app/agentturn`, `internal/app/agentserver`, or the TUI's turn loop |
 | [`models.md`](models.md) | model routing, `providers.json`, the one writer, the catalogue | touch `internal/infra/backend`, `internal/features/models`, `internal/cli` |
 | [`endpoints.md`](endpoints.md) | the named service endpoints, `config.json`, the resolver, the precedence | touch `endpoints`, or a URL that points at a Google service |
@@ -32,6 +33,7 @@
 | [`remote-agents.md`](remote-agents.md) | the Remote Agent proxy wire, `AICODE_ENDPOINT_URL`, dual-channel SSE+RPC, local mock execution, and binary asset/proto extraction SOP | touch `internal/infra/mockremoteagent`, `cmd/mock-remote-agent`, or test `agy --remote-agent` |
 | [`pigasus-extensions.md`](pigasus-extensions.md) | an index of the openagy-only surfaces and where each one is documented; it holds only the interactive-terminal-panel design | you need to know what is *not* reference parity, or where a remote feature's facts live |
 | [`remote-control.md`](remote-control.md) | the tunnel, the daemon, the Web UI's wire, the terminals and the voice | touch `internal/remotecontrol`, `internal/rchost`, `internal/infra/remote/rclink` |
+| [`performance.md`](performance.md) | where the time goes: parallel tool calls, the empty-step rule, and the measured fast-io comparison (with the two harness traps that produced plausible wrong numbers) | touch `actor/step_run.go`, or claim a speed-up |
 | [`knowledge-work.md`](knowledge-work.md) | dual product skins (developer vs. non-technical / Project 4K), 5 onboarding personas, prompts, TUI disclosures | touch `internal/features/personas`, `internal/app/prompt/agyprompt`, `--persona`, `--skin` |
 | [`reverse-engineering.md`](reverse-engineering.md) | pclntab → seeds → Ghidra → reports, the formats, the analysis gotchas | reverse the binary |
 | [`ide-language-server.md`](ide-language-server.md) | the IDE's second reference binary: the name diff vs the CLI, the shared prompt, the spawn contract, the decompiled cross-check, the Web UI's wire and `--reference-backend` | cross-check the CLI, open the IDE-only surface, or run the reference as the web backend |

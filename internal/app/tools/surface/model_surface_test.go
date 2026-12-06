@@ -10,14 +10,20 @@ import (
 	"testing"
 )
 
-// The twelve declarations are 【一手】: the exact functionDeclarations array
-// from a 1.4.4 streamGenerateContent body, identical to the 1.4.3 capture.
-// Order is part of the fixture — the reference does not sort this list.
+// The fifteen declarations are 【一手】: the exact functionDeclarations array
+// from a 1.5.23 streamGenerateContent body captured 2026-12-03. Order is part of
+// the fixture — the reference does not sort this list.
+//
+// It was twelve until 1.5.23. The three additions are update_steps (4th),
+// run_workflow (13th) and swarm (14th), and the positions show the clone had been
+// lying in two ways: it did not declare them at all, and it appended swarm at the
+// END from its own helper while the reference places it 14th.
 func TestModelDeclarationsMatchCapture(t *testing.T) {
 	want := []string{
-		"read_file", "run_command", "manage_task", "send_message", "schedule",
-		"invoke_subagent", "define_subagent", "manage_subagents",
-		"write_file", "edit_file", "search_web", "ask_question",
+		"read_file", "run_command", "manage_task", "update_steps", "send_message",
+		"schedule", "invoke_subagent", "define_subagent", "manage_subagents",
+		"write_file", "edit_file", "search_web", "run_workflow", "swarm",
+		"ask_question",
 	}
 	decls := ModelDeclarations()
 	if len(decls) != len(want) {
@@ -36,8 +42,13 @@ func TestModelDeclarationsMatchCapture(t *testing.T) {
 		if err := json.Unmarshal(decls[i].Parameters, &params); err != nil {
 			t.Errorf("%s: parameters: %v", name, err)
 		}
-		if len(params.Required) == 0 {
-			t.Errorf("%s: no required properties", name)
+		// Not every declaration has a required property, and that is the
+		// reference's own shape rather than a defect: 【一手】 at 1.5.23
+		// run_workflow has no `required` at all, and edit_file requires only
+		// Path (it accepts either Target/Replacement or Edits). Asserting a
+		// non-empty list here would fail on input the reference really sends.
+		if name == "run_workflow" && len(params.Required) != 0 {
+			t.Errorf("run_workflow gained required properties (%v); the 1.5.23 capture has none", params.Required)
 		}
 	}
 }
@@ -266,19 +277,25 @@ func TestSchemaParamsCoercesProtoInts(t *testing.T) {
 	}
 }
 
-// TestTheWireDeclarationDoesNotCarryTheNotificationTimeout: the reference's
-// *default* declaration — the one the clone ships on the wire — does not
-// have the parameter, and the clone must not pretend otherwise.
+// TestTheWireDeclarationCarriesTheNotificationTimeout is the 1.5.23 correction.
 //
-// The executor's own schema does carry it (internal/app/tools/shell), so the
-// two halves are pinned apart: the schema is richer than the declaration.
-func TestTheWireDeclarationDoesNotCarryTheNotificationTimeout(t *testing.T) {
+// Until this cycle the test here asserted the OPPOSITE: that the reference's
+// default declaration does not carry NotificationTimeoutSeconds, so the clone
+// must not either. 【一手】 a live 1.5.23 request body on 2026-12-03 carries it,
+// with the same 386-byte description the executor's schema already had:
+//
+//	"NotificationTimeoutSeconds":{"type":"INTEGER","description":"Optional. If the
+//	 command runs for longer than this duration (in seconds) …"}
+//
+// So the two halves are no longer apart — the declaration caught up with the
+// schema — and the old assertion would now pin the clone to a stale wire.
+func TestTheWireDeclarationCarriesTheNotificationTimeout(t *testing.T) {
 	for _, decl := range ModelDeclarations() {
 		if decl.Name != "run_command" {
 			continue
 		}
-		if strings.Contains(string(decl.Parameters), "NotificationTimeoutSeconds") {
-			t.Error("the wire declaration carries NotificationTimeoutSeconds; the reference's default does not")
+		if !strings.Contains(string(decl.Parameters), "NotificationTimeoutSeconds") {
+			t.Fatal("the wire declaration is missing NotificationTimeoutSeconds, which the 1.5.23 capture carries")
 		}
 		return
 	}

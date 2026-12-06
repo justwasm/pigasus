@@ -130,17 +130,16 @@ func Test_LiveThemeSwitch_RepaintsUserPromptAndAssistantText(t *testing.T) {
 	}
 }
 
-// Test_LiveThemeSwitch_ConfigSubmenuPreviewDoesNotRepaint pins the preview
-// the way the reference draws it: walking the Color Scheme submenu leaves
-// the transcript, the banner and every other row on the committed scheme,
-// and only the preview card beside the options follows the cursor.
+// Test_LiveThemeSwitch_ConfigSubmenuPreviewAndCancel pins the 1.5.25
+// preview: walking the Color Scheme submenu repaints the transcript, the
+// banner and every other row in the hovered scheme, and Esc puts the entry
+// scheme — and the repainted transcript — back.
 //
-// 【一手】 agy 1.5.18 (tuialign 46_scheme_chrome_fixed), arrows light →
-// dark with nothing committed: the card's border moves #DADCE0 →
-// #3C4043 while the banner body, the composer rules and the "Keyboard:"
-// footer all stay on #5F6368. The clone used to repaint the whole frame on
-// every arrow, which is what the user saw as the chrome following the
-// scheme.
+// 【一手】 agy 1.5.25 changelog: "navigating options live-previews the
+// hovered color scheme across the entire CLI without saving to disk and
+// restores the previous scheme when you press `Esc`". This supersedes the
+// 1.5.18 measurement (`tuialign 46_scheme_chrome_fixed`) that only the
+// preview card moved.
 func Test_LiveThemeSwitch_ConfigSubmenuPreviewAndCancel(t *testing.T) {
 	origScheme, _ := palette.CurrentScheme()
 	defer func() {
@@ -187,24 +186,32 @@ func Test_LiveThemeSwitch_ConfigSubmenuPreviewAndCancel(t *testing.T) {
 		m.handlePanelKey(tea.Key{Code: tea.KeyDown})
 	}
 
-	// The transcript is untouched: a move in the submenu is not a commit.
+	// The transcript follows the preview: a move in the submenu repaints
+	// the conversation in the hovered scheme.
 	solarizedPromptFg := "\x1b[38;2;38;139;210;1m"
 	solarizedBodyFg := "\x1b[38;2;7;54;66m"
-	if !strings.Contains(m.conversation.response[0], solarizedPromptFg) {
-		t.Errorf("a preview repainted the prompt row; got: %q", m.conversation.response[0])
+	if strings.Contains(m.conversation.response[0], solarizedPromptFg) {
+		t.Errorf("a preview left the prompt row on the entry scheme; got: %q", m.conversation.response[0])
 	}
 	joined := strings.Join(m.conversation.response[start:], "\n")
-	if !strings.Contains(joined, solarizedBodyFg) {
-		t.Errorf("a preview repainted the body; got: %q", joined)
+	if strings.Contains(joined, solarizedBodyFg) {
+		t.Errorf("a preview left the body on the entry scheme; got: %q", joined)
 	}
-	if mdrender.CurrentColorScheme() != "solarized light" {
-		t.Errorf("a preview moved the live theme to %q", mdrender.CurrentColorScheme())
+	if mdrender.CurrentColorScheme() != "dark" {
+		t.Errorf("a preview did not move the live theme, got %q", mdrender.CurrentColorScheme())
 	}
 
-	// Esc closes the submenu; nothing was applied, so nothing is undone.
+	// Esc closes the submenu and restores the entry scheme, transcript
+	// included.
 	m.handlePanelKey(tea.Key{Code: tea.KeyEsc})
-	if mdrender.CurrentColorScheme() != "solarized light" {
-		t.Errorf("Esc moved the live theme to %q", mdrender.CurrentColorScheme())
+	if got := mdrender.CurrentColorScheme(); got != "solarized light" {
+		t.Errorf("Esc did not restore the live theme, got %q", got)
+	}
+	if !strings.Contains(m.conversation.response[0], solarizedPromptFg) {
+		t.Errorf("Esc did not repaint the prompt row back; got: %q", m.conversation.response[0])
+	}
+	if !strings.Contains(strings.Join(m.conversation.response[start:], "\n"), solarizedBodyFg) {
+		t.Errorf("Esc did not repaint the body back: %q", strings.Join(m.conversation.response[start:], "\n"))
 	}
 }
 

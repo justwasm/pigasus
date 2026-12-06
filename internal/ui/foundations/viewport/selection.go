@@ -130,6 +130,264 @@ func SelectionTextWithoutGutter(rows []string, sr, sc, er, ec, gutter int) strin
 	return SelectionText(trimmed, 0, shift(sc), len(trimmed)-1, shift(ec))
 }
 
+// ConversationMargin is the Markdown renderer's document margin: every
+// rendered row starts with this many cells of layout, not of text.
+//
+// The rows the full-screen conversation copies are the renderer's output
+// (internal/ui/mdrender sets Glamour's Document Margin to 2), so a copy
+// must drop it — otherwise pasted prose arrives indented by the layout and
+// a code block's indentation looks two cells wider than it is.
+const ConversationMargin = 2
+
+// ConversationSelectionText is SelectionText for the full-screen
+// conversation.
+//
+// Two things differ from a plain table of rows:
+//
+//   - the Markdown renderer's left margin is layout, so it is dropped from
+//     the copy while the indentation *inside* the margin survives, which
+//     is what keeps a code block's relative indentation;
+//   - a paragraph the terminal soft-wrapped is one logical line, so its
+//     rows are rejoined. The renderer pads every row on the right, so the
+//     padding is dropped and one space stands in for the space the wrap
+//     consumed — except where the wrap fell inside a token that may not be
+//     split (a URL, a path), where the two halves are joined as they were.
+//     A row that starts a new block (a bullet, a numbered item, a
+//     heading, a table, a quote, a fence, a tool-step glyph) is never
+//     joined to the row above it, and the renderer's blank row between
+//     blocks still copies as a blank line.
+//
+// 【一手】 agy 1.5.25 changelog: "Fixed copying wrapped prose paragraphs
+// and long URLs from the full-screen conversation inserting hard line
+// breaks at terminal wrap boundaries instead of rejoining soft-wrapped
+// text." and "Fixed copying text from the full-screen conversation
+// including the Markdown renderer's leading left margin while preserving
+// relative code indentation."
+func ConversationSelectionText(rows []string, sr, sc, er, ec int) string {
+	if sr < 0 || sr >= len(rows) || er < 0 || er >= len(rows) {
+		return ""
+	}
+	var out []byte
+	for r := sr; r <= er; r++ {
+		plain := ansi.Strip(rows[r])
+		width := ansi.StringWidth(plain)
+		from, to := 0, width
+		if r == sr {
+			from = tuilib.ClampInt(sc, 0, width)
+		}
+		if r == er {
+			to = tuilib.ClampInt(ec+1, 0, width)
+		}
+		if from > to {
+			from = to
+		}
+		text := ansi.Cut(plain, from, to)
+		if from == 0 {
+			text = dropConversationMargin(text)
+		}
+
+		joinLink := r != er && sameLink(rows[r], rows[r+1])
+		joinPrompt := r != er && isPromptContinuation(rows[r], rows[r+1])
+		joinProse := r != er && joinsSoftWrappedProse(rows[r], rows[r+1])
+
+		var separator string
+		switch {
+		case joinLink || joinPrompt:
+			// A link chunk or a prompt continuation carries the layout's
+			// indent, not the text's.
+			text = strings.TrimLeft(text, " \t")
+		case joinProse:
+			text = strings.TrimRight(text, " ")
+			separator = proseJoinSeparator(rows[r], rows[r+1])
+		default:
+			// No one continues this row, so its right-hand padding is
+			// layout too. Trimming never empties a selection, though: a
+			// drag across a blank stretch of a row still copies what is
+			// there.
+			if trimmed := strings.TrimRight(text, " "); trimmed != "" {
+				text = trimmed
+			}
+		}
+		out = append(out, text...)
+		if separator != "" {
+			out = append(out, separator...)
+		}
+		if r != er && !joinLink && !joinPrompt && !joinProse {
+			out = append(out, '\n')
+		}
+	}
+	return string(out)
+}
+
+// proseJoinSeparator returns what stands between two rows of the same
+// paragraph: nothing when the renderer cut inside a token that cannot be
+// split, one space otherwise.
+//
+// The renderer gives no marker for the cut point, so the two halves are
+// what tells: a URL or an absolute path that continues across the boundary
+// is one token, and putting a space in it would corrupt the address. Every
+// other boundary is the space the wrap consumed — including the boundary
+// where the row happens to end exactly at the right edge and carries no
+// padding at all, which is why the row's fullness cannot be the signal.
+func proseJoinSeparator(a, b string) string {
+	last := lastToken(rowContentAfterMargin(a))
+	first := firstToken(rowContentAfterMargin(b))
+	if last == "" || first == "" {
+		return " "
+	}
+	if isURLToken(last) || isPathToken(last) {
+		return ""
+	}
+	return " "
+}
+
+// lastToken returns the text after the final space.
+func lastToken(s string) string {
+	if i := strings.LastIndexByte(s, ' '); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+// firstToken returns the text before the first space.
+func firstToken(s string) string {
+	if i := strings.IndexByte(s, ' '); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// isURLToken reports whether s is a scheme-prefixed address.
+func isURLToken(s string) bool {
+	for _, scheme := range []string{"https://", "http://", "ftp://", "file://", "ssh://", "git://"} {
+		if strings.HasPrefix(s, scheme) {
+			return true
+		}
+	}
+	return false
+}
+
+// isPathToken reports whether s is an absolute or home-relative path.
+// A prose word does not end in "/" and does not start with one, so the
+// check stays narrow enough not to glue two words together.
+func isPathToken(s string) bool {
+	if !strings.Contains(s, "/") {
+		return false
+	}
+	for _, prefix := range []string{"/", "~/", "./", "../"} {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropConversationMargin removes up to ConversationMargin leading spaces,
+// leaving everything after it — the code indentation, the list marker —
+// untouched.
+func dropConversationMargin(s string) string {
+	i := 0
+	for i < len(s) && i < ConversationMargin && s[i] == ' ' {
+		i++
+	}
+	return s[i:]
+}
+
+// joinsSoftWrappedProse reports whether row b continues a paragraph that
+// row a started, rather than starting a block of its own.
+//
+// The renderer wraps a paragraph onto as many rows as it needs and puts a
+// blank row between blocks, so two consecutive prose rows are one
+// paragraph. A row whose content starts one level deeper is code (or a
+// nested continuation) and keeps its newline; a row that opens a new block
+// does too.
+func joinsSoftWrappedProse(a, b string) bool {
+	if !isConversationProse(a) || !isConversationProse(b) {
+		return false
+	}
+	// A heading, a table row or a quote is a block on its own: nothing
+	// wraps out of it, and nothing wraps into it. A bullet or a numbered
+	// item does wrap, so it may own continuation rows while still
+	// starting a line of its own.
+	if startsStructuralBlock(rowContentAfterMargin(a)) {
+		return false
+	}
+	return !startsConversationBlock(rowContentAfterMargin(b))
+}
+
+// isConversationProse reports whether the row is prose: it begins exactly
+// at the document margin with a non-space cell, so it is neither blank,
+// nor indented into a code block or a nested list.
+func isConversationProse(row string) bool {
+	content := rowContentAfterMargin(row)
+	return content != "" && content[0] != ' '
+}
+
+// rowContentAfterMargin returns the row's text with the document margin
+// and its colour sequences removed.
+func rowContentAfterMargin(row string) string {
+	return dropConversationMargin(ansi.Strip(row))
+}
+
+// startsConversationBlock reports whether rendered content opens a new
+// Markdown block whose first row must not be joined to the row above.
+func startsConversationBlock(content string) bool {
+	if content == "" {
+		return true
+	}
+	return startsStructuralBlock(content) || startsListItem(content)
+}
+
+// startsStructuralBlock reports whether rendered content is a block that
+// neither wraps into the row above nor wraps onto the row below.
+func startsStructuralBlock(content string) bool {
+	switch {
+	case strings.HasPrefix(content, "#"):
+		return true
+	case strings.HasPrefix(content, ">"), strings.HasPrefix(content, "│"), strings.HasPrefix(content, "|"):
+		return true
+	case strings.HasPrefix(content, "```"), strings.HasPrefix(content, "~~~"):
+		return true
+	// The tool-step and notice glyphs lead a row of their own: two detail
+	// rows are two lines, not one wrapped sentence.
+	case strings.HasPrefix(content, "⎿"), strings.HasPrefix(content, "⏺"),
+		strings.HasPrefix(content, "✓"), strings.HasPrefix(content, "✗"),
+		strings.HasPrefix(content, "❯"), strings.HasPrefix(content, "▸"),
+		strings.HasPrefix(content, "⚠"):
+		return true
+	}
+	return false
+}
+
+// startsListItem reports whether rendered content begins a bullet or an
+// ordered item.
+func startsListItem(content string) bool {
+	switch {
+	case strings.HasPrefix(content, "•"), strings.HasPrefix(content, "◦"):
+		return true
+	case strings.HasPrefix(content, "- "), strings.HasPrefix(content, "* "), strings.HasPrefix(content, "+ "):
+		return true
+	}
+	return startsNumberedItem(content)
+}
+
+// startsNumberedItem reports whether content begins an ordered-list item
+// such as "1. text" or "2) text".
+func startsNumberedItem(content string) bool {
+	i := 0
+	for i < len(content) && content[i] >= '0' && content[i] <= '9' {
+		i++
+	}
+	if i == 0 || i >= len(content) {
+		return false
+	}
+	if content[i] != '.' && content[i] != ')' {
+		return false
+	}
+	i++
+	return i < len(content) && content[i] == ' '
+}
+
 // isPromptContinuation reports whether row b is a soft-wrapped continuation of user prompt row a.
 // In AGY 1.5.12: copying a long prompt with the mouse in altscreen mode no longer puts a line break
 // wherever the prompt wrapped on screen; a prompt you sent now copies as you typed it without soft-wrap newlines.

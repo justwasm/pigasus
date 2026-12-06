@@ -32,12 +32,14 @@ func ctxFixture() ContextState {
 		SessionCompletionTokens: 4_000,
 		Messages:                18,
 		Wire: &wirelog.Record{
-			Seq:           7,
-			Method:        "POST",
-			Path:          "/v1internal:streamGenerateContent",
-			Status:        200,
-			RequestBytes:  123_000,
-			ResponseBytes: 4_096,
+			Seq:              7,
+			Method:           "POST",
+			Path:             "/v1internal:streamGenerateContent",
+			Status:           200,
+			RequestBytes:     123_000,
+			ResponseBytes:    4_096,
+			PromptTokens:     41_000,
+			CompletionTokens: 1_200,
 		},
 		Width: 120,
 	}
@@ -81,6 +83,7 @@ func TestTheOccupancyIsTheReportedPrompt(t *testing.T) {
 func TestNoReportMeansNoNumber(t *testing.T) {
 	st := ctxFixture()
 	st.LastPromptTokens, st.LastCompletionTokens, st.LastCachedTokens = 0, 0, 0
+	st.Wire.PromptTokens = 0
 
 	f := factFor(t, st, "used")
 	plain := ansi.Strip(f.Value)
@@ -182,7 +185,7 @@ func TestThePercentageIsPromptOverWindow(t *testing.T) {
 		{1_000_000, 1_048_576, "95.4%", logErrorOpen},
 	}
 	for _, c := range cases {
-		st := ContextState{LastPromptTokens: c.prompt, WindowTokens: c.window}
+		st := ContextState{Wire: &wirelog.Record{PromptTokens: c.prompt}, WindowTokens: c.window}
 		f := factFor(t, st, "used")
 		if !strings.Contains(f.Value, c.wantPct) {
 			t.Errorf("%d/%d: the row reads %q, want %s", c.prompt, c.window, ansi.Strip(f.Value), c.wantPct)
@@ -197,7 +200,7 @@ func TestThePercentageIsPromptOverWindow(t *testing.T) {
 // prints, so the two cannot disagree.
 func TestTheBarMatchesTheNumber(t *testing.T) {
 	// Half a window with 16 cells is 8 filled.
-	st := ContextState{LastPromptTokens: 500, WindowTokens: 1000}
+	st := ContextState{Wire: &wirelog.Record{PromptTokens: 500}, WindowTokens: 1000}
 	bar := ansi.Strip(contextBar(st, 16))
 	if got := strings.Count(bar, "█"); got != 8 {
 		t.Errorf("the bar has %d filled cells, want 8: %q", got, bar)
@@ -207,7 +210,7 @@ func TestTheBarMatchesTheNumber(t *testing.T) {
 	}
 
 	// Full is all filled, and must not overfill on rounding.
-	full := ContextState{LastPromptTokens: 1000, WindowTokens: 1000}
+	full := ContextState{Wire: &wirelog.Record{PromptTokens: 1000}, WindowTokens: 1000}
 	if got := strings.Count(ansi.Strip(contextBar(full, 16)), "█"); got != 16 {
 		t.Errorf("a full window filled %d of 16 cells", got)
 	}
@@ -424,8 +427,8 @@ func TestTheViewIsLive(t *testing.T) {
 	p := New(Seams{
 		Context: func() ContextState {
 			return ContextState{
-				WindowTokens:     100_000,
-				LastPromptTokens: int(usage),
+				WindowTokens: 100_000,
+				Wire:         &wirelog.Record{PromptTokens: int(usage)},
 			}
 		},
 		Width:  func() int { return 120 },
@@ -512,5 +515,61 @@ func TestEnterReadsOnTheFirstPress(t *testing.T) {
 	}
 	if p.reader.body.Title == "context · context" {
 		t.Error("the reader's title repeats the view's name")
+	}
+}
+
+// TestActiveContextAccountingKeepsReportsSeparate checks rendered counts and their provenance.
+func TestActiveContextAccountingKeepsReportsSeparate(t *testing.T) {
+	for _, active := range []int{0, 1200, 25000} {
+		t.Run(fmt.Sprint(active), func(t *testing.T) {
+			st := ctxFixture()
+			st.ActiveTokens = &active
+			st.WindowTokens = 100000
+			st.CompactJustHappened = true
+			used := factFor(t, st, "used")
+			want := contextTokenCount(active) + " / 100 K"
+			if text := ansi.Strip(used.Value); !strings.Contains(text, want) {
+				t.Fatalf("context row = %q, want %q", text, want)
+			}
+			if used.Source != sourceEstimated {
+				t.Fatalf("context source = %q, want local estimate", used.Source)
+			}
+			pct := fmt.Sprintf("%.1f%%", float64(active)/1000)
+			header := ansi.Strip(strings.Join(ContextHeaderLines(st), "\n"))
+			for _, text := range []string{want, pct, "estimated after compaction"} {
+				if !strings.Contains(header, text) {
+					t.Errorf("header missing %q: %s", text, header)
+				}
+			}
+			wantFill := int(float64(active)/100000*32 + 0.5)
+			if fill := strings.Count(header, "█"); fill != wantFill {
+				t.Errorf("bar filled %d cells, want %d", fill, wantFill)
+			}
+			last := factFor(t, st, "last")
+			if text := ansi.Strip(last.Value); !strings.Contains(text, "41 K in") || last.Source != sourceReported {
+				t.Errorf("last report changed: %q [%s]", text, last.Source)
+			}
+			body := ContextBody("ctx/used", st)
+			if !strings.Contains(body.Parts[0].Text, "shared with /context") ||
+				!strings.Contains(body.Parts[0].Text, "Estimated after compaction") {
+				t.Errorf("reader lost active accounting provenance: %s", body.Parts[0].Text)
+			}
+		})
+	}
+}
+
+// TestTurnTotalsNeverSubstituteForExchangeUsage checks the diagnostic comparison's scope.
+func TestTurnTotalsNeverSubstituteForExchangeUsage(t *testing.T) {
+	st := ctxFixture()
+	st.LastPromptTokens = 2400000
+	if value := ansi.Strip(factFor(t, st, "estimate").Value); strings.Contains(value, "2.4 M") || !strings.Contains(value, "vs 41 K reported") {
+		t.Fatalf("estimate compared mismatched scopes: %s", value)
+	}
+	st.Wire = nil
+	if value := ansi.Strip(factFor(t, st, "used").Value); strings.Contains(value, "2.4 M") || strings.Contains(value, "%") {
+		t.Fatalf("missing exchange fell back to turn aggregate: %s", value)
+	}
+	if value := ansi.Strip(factFor(t, st, "estimate").Value); strings.Contains(value, "÷") {
+		t.Fatalf("comparison survived without its exchange: %s", value)
 	}
 }

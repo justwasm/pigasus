@@ -1,13 +1,13 @@
 {
-  "version": "1.5.19",
-  "lag_note": "2026-11-28: the installed agy self-updated to 1.5.19 (sha256 757cf6cc4e88ca128a797d8275991537af0cc7943fbefc1c207332d32aabf0f7, 229,574,304 B; the manifest darwin_arm64.json reports 1.5.19 at 100% rollout, sha512 d798b1b2…) and was re-extracted with scripts/re/extract_agy.py --bin ~/.local/bin/agy into out/extracted-1.5.19/ (embed tree, protos, 191,193 seeds, web-assets, model_profiles_1.5.19.json, changelog; 68 MB / 1,004 files). This is the only tracked extraction baseline; the 1.5.18 tree was retired in the same change. The delta is recorded in docs/guide/reference-drift.md (\"The 1.5.18 -> 1.5.19 delta\"). RE-VERIFIED against the 1.5.19 extraction: the served changelog feed grew 273,878 -> 277,620 B / 1,407 -> 1,430 lines / 101 -> 103 sections / 1,206 -> 1,225 bullets, sha256 ef967da8… -> 1b57d604…, newest section 1.5.17: -> 1.5.19:. IMPORTANT, measured not assumed: the reference prints the full feed (its own 1.5.19 section included) only when the vendor's CHANGELOG.md is already in its cache under ~/.gemini/antigravity-cli/cache/; with a fresh $HOME it fetches, drops the newest section and starts at 1.5.18: (275,201 B / 1,416 lines / 102 sections / 1,213 bullets, sha256 ca151d1a…). Seeding a throwaway $HOME with the warm cache file reproduces the warm output byte for byte, so the difference is cache state, not network. Earlier cycles recorded the cold path as an unconditional \"one release behind\" rule; that reading is corrected here. The tracked fixture is the warm capture, which is the complete changelog. The `agy --help` surface gained one row: `conversations   Manage saved conversations (list, clean)`, with its two subcommands and their flags (list: --limit, --sort; clean: --dry-run, --older-than, --keep-recent, --min-size, --yes/-y); help_reference_1.5.19.txt is a fresh capture of all sixteen command surfaces. Schema deltas: cortex 5,589 -> 5,594 lines, remote_agent_proxy 2,993 -> 3,133 lines; trajectory and trajectory_steps unchanged. The //go:embed tree changed four files (the swarm_board app.js/board_cache.mjs/main.mjs sidecar and the generative_ui SKILL.md). Symbols: 190,158 -> 191,075 unique names (+985 / -68), all WARNING, no CRITICAL. Flags 29 -> 29, slash commands 47 -> 47, model tool schemas 13 -> 13: no drift on any of those three surfaces. NO LIVE PARITY WAS PERFORMED: the reference account is suspended, so the binary could be extracted but not driven. Every artifact below that still carries an older captured_at needs a live session to re-record; the gate keeps reporting them as SUSPECT rather than implying verification.",
+  "version": "1.5.25",
+  "lag_note": "2026-12-05: evidence baseline moved to the auto-updater's installed agy 1.5.25 (262,077,584 B, sha256 da2e790b0ee453a3ad5f2325afacc88d9fc1ff3136e377113ab2edaf15c3edb5), extracted under out/extracted-1.5.25. The updater keeps rewriting the agy-1.5.17 slot, so the file name is not the version; `--version` and the embedded changelog both report 1.5.25, and the 1.5.24 binary (235,497,168 B, sha256 2a556871...) is preserved beside it as the .old file. The official distribution download still fails (curl exit 56), so no checksum-verified tarball is claimed. Changelog fixture is 308,648 B / 1,584 lines / 109 sections / 1,367 bullets. Help surface changed in exactly one row (the remote-control description); 10,160 B. The model catalogue RETIRED the three families 1.5.24 had split off (M427, M668, M737), so the pinned document is now 96,942 B / 11 families / 50 aliases. This is an evidence baseline, NOT full changelog parity: live TUI and wire coverage are recorded separately in docs/cycles/cycle-390-agy-1.5.25-alignment/deliverable.md.",
   "artifacts": [
     {
       "path": "internal/cli/testdata/changelog_reference.txt",
-      "captured_at": "1.5.19",
-      "digest": "1b57d60498f9ea2eb4c45db1445104f7c579e99a6b988382145013ece9881b61",
+      "captured_at": "1.5.25",
+      "digest": "4c2338e3b8f6a79b5c6a72be29441f393ec1104e53756eada52eafc47e5d8d23",
       "live": true,
-      "how": "agy changelog > internal/cli/testdata/changelog_reference.txt, then update the five constants in internal/cli/changelog_data_test.go (byte length, line count, section count, bullet count, sha256) and regenerate this lock. CAPTURE WITH A WARM CACHE: the reference fetches the vendor's public CHANGELOG.md into ~/.gemini/antigravity-cli/cache/CHANGELOG.md and prints the whole thing, its own section included, only when that cache is already present; with a fresh $HOME the same run fetches, drops the newest section and starts one release behind (measured 2026-11-28 at 1.5.19: warm 277,620 B / 1,430 lines / 103 sections / 1,225 bullets sha256 1b57d604… vs cold 275,201 B / 1,416 / 102 / 1,213 sha256 ca151d1a…). Copying the warm cache file into a throwaway $HOME reproduces the warm output byte for byte, so the difference is cache state, not network. The tracked fixture is the warm capture."
+      "how": "Warm-cache agy 1.5.25 changelog capture, 308,648 B / 1,584 lines / 109 sections / 1,367 bullets. The 31-bullet 1.5.25 section is also checked against the official upstream Markdown. Preserve the warm/cold cache distinction when recapturing."
     },
     {
       "path": "internal/app/prompt/agyprompt/testdata/capture_1.5.14.txt",
@@ -64,10 +64,10 @@
     },
     {
       "path": "internal/cli/testdata/help_1.4.6.txt",
-      "captured_at": "1.5.19",
-      "digest": "d09a4f5cc68fe6e2a7f9284051085d1ff9f45f283c66abd45160de600777f553",
+      "captured_at": "1.5.23",
+      "digest": "11d88843c13fe4bb8a6a414f314e3adb84ed00a7023080fb5f7dd6d006429b9d",
       "live": true,
-      "how": "capture `agy --help`, `agy <cmd> --help` for the thirteen commands the golden covers, stdout and stderr separately, with a throwaway HOME. Re-captured against agy 1.5.17 on 2026-11-26 and stored verbatim as internal/cli/testdata/help_reference_1.5.17.txt (sha256 a47044536ebe18cf73c57916e5ae21bffb948091f01e3e2425ba81dec3282c7f): this is the reference half, and it is what the 1.5.17 help surface actually prints. The golden help_1.4.6.txt keeps its name and bytes because it pins the clone's own parser-level rows too - accounts, model, provider and halloween sit beside the reference's twelve, and the reference lists none of them - so the golden is a clone contract, not the reference's untouched output. Diffing the two is how a reference flag change is found; replacing the golden with the reference capture would silently drop the clone-only rows from the guard. Re-captured at 1.5.19: the file pins the clone's own visible subcommand table, and 1.5.19 added the reference's `conversations` row to it, so the bytes moved by exactly that one line. The reference's own 14-row --help is captured separately in help_reference_1.5.19.txt."
+      "how": "capture `agy --help`, `agy <cmd> --help` for the commands the golden covers, stdout and stderr separately, with a throwaway HOME. The golden help_1.4.6.txt pins the clone's own parser-level rows (accounts, model, provider, halloween beside the reference's rows) plus the reference's own 15-row table as of 1.5.23. The reference's 1.5.23 surface is BYTE-IDENTICAL to 1.5.22's (18 sections, 10,154 B) — recaptured as help_reference_1.5.23.txt and diffed, so the golden needed no change. Re-captured against agy 1.5.23 on 2026-12-03."
     },
     {
       "path": "internal/app/tools/shell/testdata/reference_background_task_1.4.7.txt",
@@ -134,6 +134,19 @@
       "captured_at": "1.5.14",
       "digest": "e4dc81d610a06af51209790af7da3d9400e973b014a78d0e917fb6dc9f3e640b",
       "how": "the three codeium_common_pb types the new language-server permission RPCs speak, extracted from the uncompressed FileDescriptorProto of codeium_common_pb.proto at file offset 0x3cd5130 (185,828 B) and rendered in the proto-JSON spelling the wire uses. It pins the reference's own enum names - AGENT_PERMISSION_PRESET_DEFAULT / _REQUEST_REVIEW / _NONE, ARTIFACT_REVIEW_MODE_ALWAYS / _TURBO / _AUTO - and the spelling of the grant lists"
+    },
+    {
+      "path": "internal/cli/testdata/help_reference_1.5.25.txt",
+      "captured_at": "1.5.25",
+      "digest": "9c9e377120bde79c56ed757ace2ad7429136ab4801577a27142a960be0e083ab",
+      "how": "Captured with scripts/re/capture_help_1.5.25.sh: 18 sections, 10,160 B. Differs from the 1.5.24 capture in exactly one row: remote-control's description became \"Connect this machine to web/mobile Remote Control (start, status, stop)\". Capture through a symlink named `agy` so the usage lines do not carry the updater's slot name."
+    },
+    {
+      "path": "internal/app/tools/surface/model_tools_1.5.23.json",
+      "captured_at": "1.5.23",
+      "digest": "705d63a591ddaf91db20cdeaba35a1d6b67a9ca925b6736aef0e2ebcc57fe03c",
+      "live": true,
+      "how": "capture a streamGenerateContent body (the clone's own proxy, `pigasus agy -p …` with OPENAGY_CAPTURE_DIR set) and extract request.tools[*].functionDeclarations. 【一手】 measured 2026-12-03 against agy 1.5.23: 15 declarations, 29,656 B, in the reference's own order — read_file, run_command, manage_task, update_steps, send_message, schedule, invoke_subagent, define_subagent, manage_subagents, write_file, edit_file, search_web, run_workflow, swarm, ask_question. It was 12 at 1.5.14; update_steps/run_workflow/swarm are new and five common descriptions moved. This fixture is UNSANDBOXED, so run_command omits BypassSandbox; a sandboxed session adds it back (surface.addBypassSandbox). The older model_tools_1.4.6.json and model_tools_1.5.14.json stay as history."
     }
   ]
 }

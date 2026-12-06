@@ -9,8 +9,8 @@ import (
 )
 
 // wantDirs is the reference's builtin bundle: the four external skills and the
-// twelve shared ones (【一手】, the reference's own install on this machine
-// lists exactly these sixteen at 1.5.14).
+// thirteen shared ones (【一手】, re-read from the 1.5.25 extraction: 1.5.25 added
+// native_swarm_coordination to the sixteen 1.5.14 shipped).
 var wantDirs = []string{
 	"agy-customizations",
 	"antigravity_guide",
@@ -21,6 +21,7 @@ var wantDirs = []string{
 	"migrate-agent-settings",
 	"migrate-workflows",
 	"native_swarm",
+	"native_swarm_coordination",
 	"permissioned-github",
 	"plugin",
 	"run-workflow",

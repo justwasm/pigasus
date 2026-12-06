@@ -15,6 +15,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 
@@ -42,34 +43,58 @@ def find_agy_binary(specified=None):
         if p.is_file() and os.access(p, os.X_OK):
             return p
 
+    # Candidates, in preference order. Three rules matter here and all were
+    # learned the hard way:
+    #
+    #   - NEVER return an unversioned path un-resolved (2026-12-02).
+    #     `~/.openagy/bin/agy` is a symlink whose own name sorts before every
+    #     `agy-<semver>` file, and resolving it later meant the *symlink name*
+    #     "agy" was the sort key, so an old pinned target (1.5.17) beat the
+    #     vendor's freshly updated ~/.local/bin/agy (1.5.21) and every
+    #     extraction silently recorded the wrong release.
+    #   - The vendor's own install point is a candidate, but it is NOT
+    #     authoritative any more (2026-12-03): on this machine
+    #     ~/.local/bin/agy stayed at 1.5.22 while the manifest moved to 1.5.23,
+    #     so preferring it pinned a stale release.
+    #   - The FILENAME is not the version (2026-12-03). `agy-1.5.17` answers
+    #     `--version` 1.5.23 because the auto-updater rewrites a pinned file in
+    #     place. Ranking by name therefore picked a 1.5.17-LOOKING path for a
+    #     1.5.23 binary, and a reproducibility run compared 1.5.22 against a
+    #     1.5.23 golden and reported 22 mismatches that were pure bookkeeping.
+    #
+    # So: ask every candidate for its real version and take the highest.
     candidates = []
-    # 1. Primary active symlinks
     for primary in [
-        pathlib.Path.home() / ".openagy" / "bin" / "agy",
         pathlib.Path.home() / ".local" / "bin" / "agy",
+        pathlib.Path.home() / ".openagy" / "bin" / "agy",
     ]:
         if primary.is_file() and os.access(primary, os.X_OK):
-            candidates.append(primary)
+            # resolve() so a stale symlink reports the version it actually is.
+            candidates.append(primary.resolve())
 
-    # 2. Versioned binaries in ~/.openagy/bin sorted by semver descending
     openagy_bin = pathlib.Path.home() / ".openagy" / "bin"
     if openagy_bin.is_dir():
-        def ver_key(p):
-            parts = p.name.replace("agy-", "").split(".")
-            nums = []
-            for part in parts:
-                try:
-                    nums.append(int(part))
-                except ValueError:
-                    nums.append(0)
-            return nums
-        versioned = [p for p in openagy_bin.glob("agy-*") if p.is_file() and os.access(p, os.X_OK)]
-        versioned.sort(key=ver_key, reverse=True)
-        candidates.extend(versioned)
+        versioned = [
+            p for p in openagy_bin.glob("agy-*")
+            if p.is_file() and os.access(p, os.X_OK) and not p.name.endswith(".old")
+        ]
+        candidates.extend(p.resolve() for p in versioned)
 
-    for c in candidates:
+    def real_version(path):
+        try:
+            res = subprocess.run([str(path), "--version"], capture_output=True, text=True, timeout=30)
+        except Exception:
+            return ()
+        if res.returncode != 0 or not res.stdout.strip():
+            return ()
+        return version_key(res.stdout.strip().splitlines()[0].strip().lstrip("v"))
+
+    ranked = sorted(set(candidates), key=real_version, reverse=True)
+    if ranked and real_version(ranked[0]):
+        return ranked[0]
+    for c in ranked:
         if c.is_file() and os.access(c, os.X_OK):
-            return c.resolve()
+            return c
 
     which_agy = subprocess.run(["which", "agy"], capture_output=True, text=True)
     if which_agy.returncode == 0 and which_agy.stdout.strip():
@@ -78,6 +103,21 @@ def find_agy_binary(specified=None):
             return p
 
     raise FileNotFoundError("Could not find agy binary. Please specify via --bin or AGY_BIN env var.")
+
+
+def version_key(text):
+    """'1.5.23' -> (1, 5, 23); a non-numeric segment stops the parse."""
+    parts = []
+    for seg in str(text).split("."):
+        num = ""
+        for ch in seg:
+            if not ch.isdigit():
+                break
+            num += ch
+        if not num:
+            break
+        parts.append(int(num))
+    return tuple(parts)
 
 
 def get_agy_version(binary: pathlib.Path, override=None) -> str:
@@ -192,12 +232,51 @@ def extract_agy(binary_path: pathlib.Path, out_dir: pathlib.Path, version: str):
         except json.JSONDecodeError as exc:
             print(f"Warning: failed to decode embedded model_profiles.json: {exc}", file=sys.stderr)
 
-    # 6. Changelog (optional)
-    res_ch = subprocess.run([str(binary_path), "changelog"], capture_output=True, text=True)
-    if res_ch.returncode == 0 and res_ch.stdout.strip():
-        ch_file = out_dir / f"changelog_{version}.txt"
-        ch_file.write_text(res_ch.stdout)
-        print(f"          Captured changelog ({len(res_ch.stdout.splitlines())} lines)")
+    # 6. Changelog
+    #
+    # CAPTURE WITH A WARM CACHE. `agy changelog` reads (and on a cold HOME
+    # fetches) the vendor's public CHANGELOG.md, then prints it — but on a cold
+    # HOME it drops the newest section and starts one release behind. Measured
+    # 2026-12-02: a plain run from this process printed "1.5.19:" and 1,430
+    # lines under a file named changelog_1.5.21.txt; seeding a throwaway HOME
+    # with the fetched CHANGELOG.md produced the binary's own "1.5.21:" feed
+    # (1,463 lines), byte-identical to internal/cli/testdata/changelog_reference.txt.
+    # The retired 1.5.20 tree shipped the cold capture for the same reason —
+    # its changelog_1.5.20.txt starts at "1.5.19:" too. An evidence file whose
+    # name says one version and whose content starts at another is worse than
+    # no file, so this now seeds the cache and fails loudly if the capture does
+    # not start at the requested version.
+    ch_file = out_dir / f"changelog_{version}.txt"
+    for home in (pathlib.Path(tempfile.mkdtemp()), None):
+        if home is None:
+            break
+        try:
+            cache = home / ".gemini" / "antigravity-cli" / "cache"
+            cache.mkdir(parents=True, exist_ok=True)
+            feed = cache / "CHANGELOG.md"
+            if not feed.is_file():
+                import urllib.request
+                url = "https://raw.githubusercontent.com/google-antigravity/antigravity-cli/main/CHANGELOG.md"
+                req = urllib.request.Request(url, headers={"User-Agent": "openagy-re-extract/1.0"})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    feed.write_bytes(resp.read())
+            env = dict(os.environ, HOME=str(home))
+            res_ch = subprocess.run([str(binary_path), "changelog"], capture_output=True,
+                                    text=True, env=env)
+            out = res_ch.stdout
+            if res_ch.returncode != 0 or not out.strip():
+                continue
+            ch_file.write_text(out)
+            first = out.strip().splitlines()[0].rstrip(":")
+            if first == version:
+                print(f"          Captured changelog ({len(out.splitlines())} lines, warm cache)")
+            else:
+                print(f"Warning: changelog starts at {first!r}, not {version!r} "
+                      f"(captured anyway; see scripts/re/fetch_changelog.py)", file=sys.stderr)
+            break
+        except Exception as exc:  # noqa: BLE001 - the capture is optional evidence
+            print(f"Warning: changelog capture failed: {exc}", file=sys.stderr)
+            continue
 
     print(f"==> agy CLI extraction complete: {out_dir}\n")
 

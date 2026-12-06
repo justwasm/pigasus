@@ -80,6 +80,20 @@ BASELINE_CLI_FLAGS_1514 = {
 }
 
 
+def newest_extraction() -> pathlib.Path:
+    """Return the highest out/extracted-<version> directory.
+
+    Only the newest extraction is kept in the tree (older versions are pruned
+    when a new baseline lands), so resolving it beats hard-coding a version
+    that a pin bump would silently strand.
+    """
+    candidates = sorted(
+        (p for p in (REPO / "out").glob("extracted-*") if p.is_dir()),
+        key=lambda p: [int(n) for n in re.findall(r"\d+", p.name)],
+    )
+    return candidates[-1] if candidates else REPO / "out" / "extracted"
+
+
 def find_reference_binary(explicit: str | None = None) -> pathlib.Path | None:
     if explicit:
         p = pathlib.Path(explicit).expanduser().resolve()
@@ -93,7 +107,7 @@ def find_reference_binary(explicit: str | None = None) -> pathlib.Path | None:
     local_bin = pathlib.Path("~/.local/bin/agy").expanduser().resolve()
     if local_bin.is_file() and os.access(local_bin, os.X_OK):
         return local_bin
-    extracted = REPO / "out" / "extracted-1.5.19" / "reference-binaries" / "agy-darwin-arm64"
+    extracted = newest_extraction() / "reference-binaries" / "agy-darwin-arm64"
     if extracted.is_file() and os.access(extracted, os.X_OK):
         return extracted
     return None
@@ -121,8 +135,8 @@ def camel_to_snake(name: str) -> str:
 
 
 def load_baseline_symbols() -> set[str]:
-    """Load baseline pclntab symbols from out/extracted-1.5.19/seeds/funcs.txt if present."""
-    funcs_file = REPO / "out" / "extracted-1.5.19" / "seeds" / "funcs.txt"
+    """Load baseline pclntab symbols from the newest extraction's seeds/funcs.txt if present."""
+    funcs_file = newest_extraction() / "seeds" / "funcs.txt"
     symbols = set()
     if funcs_file.is_file():
         try:

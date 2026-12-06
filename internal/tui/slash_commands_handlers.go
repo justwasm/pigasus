@@ -45,6 +45,7 @@ import (
 	"github.com/justwasm/pigasus/internal/ui/views/statusline"
 	"github.com/justwasm/pigasus/internal/ui/views/wirehud"
 	"github.com/justwasm/pigasus/internal/voice"
+	"github.com/justwasm/pigasus/palette"
 	"github.com/justwasm/pigasus/urlchunk"
 )
 
@@ -121,6 +122,33 @@ func (m *RootModel) slashConfig(args string) (bool, tea.Cmd) {
 	m.slashContent(body)
 	customize.RecordToken("config", body)
 	return true, nil
+}
+
+// slashTheme answers /theme (AGY 1.5.24).
+//
+// The bare form opens the Color Scheme value picker and its live preview.
+// An argument selects and persists one of the named schemes immediately.
+func (m *RootModel) slashTheme(args string) (bool, tea.Cmd) {
+	arg := strings.TrimSpace(args)
+	if arg == "" {
+		if m.openSlashPanel("config") {
+			m.overlays.panel.cmd = "/theme"
+			m.configPanel().OpenColorScheme()
+		}
+		return true, nil
+	}
+	name := strings.ToLower(arg)
+	if _, ok := palette.SchemeByName(name); !ok {
+		m.slashRespond("/theme", fmt.Sprintf("Unknown color scheme %q (available: %s)", arg, strings.Join(palette.SchemeNameList(), ", ")))
+		return true, nil
+	}
+	if err := settings.SetField("colorScheme", name); err != nil {
+		m.slashRespond("/theme", "Failed to save color scheme: "+err.Error())
+		return true, nil
+	}
+	cmd := m.applyThemeLive(name)
+	m.slashRespond("/theme", "Color scheme set to "+name)
+	return true, cmd
 }
 
 func (m *RootModel) slashContext(args string) (bool, tea.Cmd) {
@@ -338,7 +366,10 @@ func (m *RootModel) slashOpen(args string) (bool, tea.Cmd) {
 func (m *RootModel) slashPluginRemote(args string) (bool, tea.Cmd) {
 	engine, ok := m.turn.engine.(*agentturn.RemoteAgentEngine)
 	if !ok {
-		m.slashRespond("/plugin", "No plugins installed.")
+		// A mesh session (/remote-control connect, --remote-host) has no plugin
+		// RPC, and saying "No plugins installed" made the user believe the
+		// remote host HAD none rather than that this session cannot ask.
+		m.slashRespond("/plugin", remotePluginUnsupported)
 		return true, nil
 	}
 	trimmed := slashparse.Trim(args)
@@ -434,7 +465,11 @@ func (m *RootModel) slashPermissions(args string) (bool, tea.Cmd) {
 func (m *RootModel) slashPermissionsRemote(args string) (bool, tea.Cmd) {
 	engine, ok := m.turn.engine.(*agentturn.RemoteAgentEngine)
 	if !ok {
-		m.slashContent(printmode.PrintSlashPermissions())
+		// The local rule list belongs to THIS machine. Rendering it in a remote
+		// session implied it described the remote host's rules, which it never
+		// did — a mesh session has no permission-preset RPC to read, so the
+		// honest answer is to say so and name the rules that are actually shown.
+		m.slashRespond("/permissions", remotePermissionsUnsupported)
 		return true, nil
 	}
 	ctx, cancel := remoteagentclient.WithUnaryTimeout(context.Background())
@@ -530,6 +565,13 @@ func (m *RootModel) handleRemoteControl(args, conversationID string) (bool, tea.
 		m.slashRespond("/remote-control", rchost.SlashADCErrorMessage())
 		return true, nil
 	}
+	// `connect` and `disconnect` move the *conversation* to another machine and
+	// back. They are separate from the on/off switch below, which makes this
+	// machine reachable from the dashboard — two directions that read alike and
+	// are not.
+	if cmd, handled := m.handleRemoteControlConnect(args); handled {
+		return true, cmd
+	}
 	next, msg := tuilib.RemoteControlFeedback(args, m.session.remoteControl)
 	m.session.remoteControl = next
 	if msg == "Remote control on for this session." {
@@ -575,6 +617,7 @@ func (m *RootModel) handleRemoteControl(args, conversationID string) (bool, tea.
 
 		// Check if we are running in attached / external engine mode (e.g. ACP / custom agent)
 		// If m.remote.attachedEngine is true, run in-process without spawning external daemon!
+		remoteControlNote := ""
 		if m.remote.attachedEngine && m.turn.engine != nil {
 			backend := rchost.NewEngineCascadeBackend(m.turn.engine, m.session.model)
 			backend.SetTurnLock(m.remote.EnsureTurnLock())
@@ -582,6 +625,13 @@ func (m *RootModel) handleRemoteControl(args, conversationID string) (bool, tea.
 			disp, stop, err := rchost.StartInProcessServe(ctx, backend, desktop, nil)
 			if err == nil {
 				m.remote.SetControl(stop, disp)
+			} else {
+				// The in-process server takes this machine's instance
+				// lock, and a daemon already serving the machine holds
+				// it. That is a refusal worth printing: swallowing it
+				// leaves the card claiming remote control is on while
+				// nothing is listening.
+				remoteControlNote = err.Error()
 			}
 		} else {
 			go func() {
@@ -593,6 +643,9 @@ func (m *RootModel) handleRemoteControl(args, conversationID string) (bool, tea.
 		_, extra := buildRemoteControlCard(conversationID, m.session.remoteControlUUID, hostname, func(u string) []string {
 			return urlchunk.Rows(u, rcURLIndent, m.rcURLChunkWidth(), m.viewport.hyperlinkCaps)
 		})
+		if remoteControlNote != "" {
+			extra = append(extra, remoteControlNote)
+		}
 		if runtime.GOOS != "darwin" {
 			extra = append(extra,
 				"Note: this platform has no launchd to auto-start the background daemon.",

@@ -58,6 +58,13 @@ type sessionState struct {
 	// remoteAgent marks a `--remote-agent` session: turns run on the
 	// remote agent proxy and the banner names the remote workspace.
 	remoteAgent bool
+	// remoteHost is the `--remote-host` instance whose terminals this
+	// session drives over the mesh. Empty means /terminal stays local.
+	//
+	// It is separate from remoteAgent on purpose: remoteAgent moves the
+	// *turn* to the cloud, remoteHost moves only the *terminal* to another
+	// machine, and a user can want either without the other.
+	remoteHost string
 	// writer drains conversation saves off the Update goroutine. It is
 	// nil in tests and in hosts that save synchronously.
 	writer *sessionWriter
@@ -85,6 +92,11 @@ type sessionState struct {
 	agentName string
 	// agentWarning is the ⚠ Agent Not Found body when --agent named nothing
 	agentWarning string
+	// remoteHostWarning is the ⚠ Remote host unreachable body when
+	// --remote-host could not be reached and the session fell back to this
+	// machine. It is separate from agentWarning because the two failures read
+	// completely differently and a shared field mislabels one as the other.
+	remoteHostWarning string
 	// modelWarning is the ⚠ Model Not Configured body when the selected model is unconfigured
 	modelWarning string
 	// flags is the parsed top-level flag set. Cycle 102: the TUI reuses the

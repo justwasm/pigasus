@@ -831,6 +831,25 @@ func (p Policy) DecideCall(target string, rawArgs []byte, names ...string) Verdi
 	case ToolPermissionStrict:
 		return Ask
 	}
+	// OPENAGY_PERMISSION_POLICY=strict belongs HERE, beside toolPermission:
+	// it is the same kind of statement ("ask before everything"), and both
+	// outrank the execution mode.
+	//
+	// It used to sit at the very bottom, after the mode's auto-approval, which
+	// made it a lie: with --mode=auto or accept-edits the mode approved reads
+	// (and, for auto, commands) before Strict was ever consulted, so
+	// OPENAGY_PERMISSION_POLICY=strict changed nothing for exactly the calls
+	// those modes cover. The docs say strict "asks before **every** tool call"
+	// (docs/guide/permissions.md), and a TLA+ model of this decision
+	// (tla/Permissions.tla, P10_StrictPrompts) found the divergence: the
+	// counterexample was Strict=TRUE, Mode=auto, a read, verdict=allow.
+	//
+	// The documented opt-outs stay above: --dangerously-skip-permissions and
+	// toolPermission: always-proceed are "never ask", and the three rule lists
+	// are the user's own decisions.
+	if p.Strict {
+		return Ask
+	}
 	cls := ClassOther
 	for _, n := range names {
 		if c := Classify(n); c != ClassOther {
@@ -838,6 +857,18 @@ func (p Policy) DecideCall(target string, rawArgs []byte, names ...string) Verdi
 				cls = c
 			}
 		}
+	}
+	// The read side of the system protection boundary (AGY 1.5.24). A read
+	// of the agent's own configuration home is refused outright, and it is
+	// refused *here* — beside the mode table, not inside a mode's arm — for
+	// the same reason the protected-write floor is: a mode added later must
+	// not inherit a read approval without inheriting the boundary. It is a
+	// Deny, not an Ask, because the reference words it as a boundary
+	// ("Matches hardcoded system protection boundary rule") and offers no
+	// question. The documented opt-outs above still apply:
+	// --dangerously-skip-permissions and the user's own allow rules.
+	if cls == ClassRead && isProtectedReadTarget(target) {
+		return Deny
 	}
 	// The built-in protection on sensitive files (AGY 1.5.17) is a floor
 	// under every mode: a write to a protected target asks, whichever mode
@@ -891,9 +922,6 @@ func (p Policy) DecideCall(target string, rawArgs []byte, names ...string) Verdi
 			return Ask
 		}
 		return Allow
-	}
-	if p.Strict {
-		return Ask
 	}
 	return Allow
 }

@@ -20,6 +20,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/justwasm/pigasus/geminicode"
+	"github.com/justwasm/pigasus/internal/core/netproxy"
 	"io"
 	"net/http"
 	"strings"
@@ -130,12 +132,8 @@ func FetchQuotaSummaryWithToken(ctx context.Context, accessToken string) (*Quota
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent",
-		"antigravity/cli/1.4.4 (aidev_client; os_type=darwin; arch=arm64; auth_method=consumer)")
-	client := &http.Client{Timeout: 10 * time.Second}
+	geminicode.SetRequestHeaders(req, tok)
+	client := netproxy.Client(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

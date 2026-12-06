@@ -121,6 +121,7 @@ live traffic (`internal/rctunnel/client.go`):
 | **The `close` frame ends the session.** | The cloud sends the string `close` on the backchannel when it is done with the session. It is not an event to read past: the cloud has already disowned the session, and the only way back is a new handshake and a new registration. The clone used to keep reading the dead SID and keep re-opening the poll on it (HTTP 200) — a zombie session. |
 | **A 4xx on the forward channel ends the session too.** | The cloud answers `400 Bad Request — "Unknown SID That's all we know."` when the session it is asked to forward into is not the one it holds. The session is gone then: the poll is cancelled, the connection is closed, and the run loop hands the instance a fresh handshake and registration. The reference does the same — its log reads "Connection ended. Retrying immediately..." and then "Starting V2 remote control connection". Kept alive instead, the clone kept posting into a disowned session, every answer was dropped, the cloud cancelled the browser's request ten seconds later ("proxyRequest reqID=13 was canceled by server") and the dashboard's liveness probe never completed — "Instance disconnected" while the instance sat right there, registered and healthy. |
 | **The instance id is `<uuid>-v2`.** | The `remote-control-` in the reference's log lines is the tag of its remote-control *session*, not part of the id. `persistentrc.InstanceIDPrefix` is empty; the uuid is persisted in `~/.openagy/remote-control-instance-id`. |
+| **One tunnel session per instance id — so one daemon per machine.** | The cloud keeps one session per instance id, and every daemon on a machine registers the same id. A second daemon therefore *displaces* the first, forever: each registration closes the other's session and the other re-handshakes. 【一手】 2026-11-30, two daemons (a `run` on 8877 and a `serve` on 8787, both `819bd567-…-v2`): 138 sessions in 90 minutes, every one ~19 s, and `ListInstances` pinned the row at `status = 2` with `statusLastUpdatedAt` frozen at the moment of the first displacement. Every dial then answered `initiateMeshSession: 400 Precondition check failed` — an error that names nothing. Killing the second daemon ended the churn on the spot (one session, still open 20 minutes later) and the row returned to `status = 1` **with no other change**. `persistentrc.AcquireInstanceLock` now takes a `flock` on `<config>/remote-control-instance.lock` for the life of the tunnel owner and refuses a second daemon by name (`internal/infra/remote/persistentrc/instance_lock.go`). |
 | **The registration's answer is the cloud's own chunk.** | It is logged (`registration answer: "8\n[1,1,7]\n"`). A refusal shows up nowhere else, so it is the one line to read when a registration does not take. |
 | **An empty unary Connect RPC must emit an empty data chunk before `isFinal: true`.** | Connect-Go returns `[]byte{}` for empty protobuf messages (`ListTerminalsResponse{}`, `GetAllWorkflowsResponse{}`, etc.). The Web UI's `MessagePortTransport.unary` in `main.js` asserts `if (v.kind === "done") t(), q(Error("Upstream proxy returned an empty response"))`: if `done` arrives without any preceding `data` chunk, the call throws. A unary RPC must emit `emptyPayload := []byte{}` (or `"{}"` for JSON) with `isFinal: false` before emitting `isFinal: true`. |
 | **`ProxyResponseV2.Payload` must never be omitted by `omitempty` when non-nil.** | Go's standard `encoding/json` drops 0-byte slices under `json:"payload,omitempty"`. A custom `MarshalJSON` on `*ProxyResponseV2` ensures that a non-nil 0-byte payload serializes explicitly as `"payload": ""` (base64 of 0 bytes) instead of disappearing. Missing payloads cause the browser's CloudTunnel unpacker to drop the chunk, wedging state machines like `<div data-testid="bottom-terminal-panel-starting">Starting terminal…</div>`. |
@@ -189,9 +190,76 @@ The three functional gaps identified in Cycle 372 were closed in Cycle 373
 **outbound trickle ICE** (`OnLocalCandidate` streams `cand-%d` messages),
 **per-session key pinning** (`SetSessionPin`, bounded `pendingPins`, dynamic revocation),
 and **chunk reassembly** on the data channel (`rcmesh.ChunkReassembler`).
-Full positive E2E tests pass locally with Pion. The production default `webrtcMeshReady`
-remains `false` until live cloud handshake testing, and can be opted into for testing
-via `OPENAGY_EXPERIMENTAL_WEBRTC_MESH=1`.
+
+### The live cloud handshake works (measured 2026-12-03)
+
+Cycle 373 left `webrtcMeshReady` at `false` in production because no live cloud
+handshake had been recorded. That is no longer the state, and this section
+replaces the old note rather than leaving a claim the code contradicts.
+
+Measured against the clone's own host (`pigasus remote-control serve`, instance
+`819bd567-…`, advertised as `pigasus-agy-ref-host cli-1.5.23-v2`, `CONNECTED`):
+
+```sh
+./bin/pigasus remote-control serve            # host registers with the cloud
+go run ./cmd/rcdial -list                     # CONNECTED 819bd567-… pigasus-agy-ref-host
+go run ./cmd/rcdial -target 819bd567-… \
+  -rpc /exa.language_server_pb.LanguageServerService/ListTerminals -debug
+```
+
+```
+meshdial: session 0d154e29-1a3d-4468-b168-81436ffdd00b
+mesh: ICE gathering gathering (client side)
+mesh: ICE gathering complete (client side)
+mesh: answer applied, fingerprints bound (client side)
+mesh: ICE connection checking (client side)
+mesh: peer state connecting (client side)
+mesh: ICE connection connected (client side)
+mesh: peer state connected (client side)
+AUTHENTICATED in 20.449s
+REPLY 200
+```
+
+A full conversation turn over the same session, which is the path
+`/remote-control connect` takes (`remotesession.Connect` → `StartCascade` →
+`SendUserCascadeMessage` → `GetCascadeTrajectory`):
+
+```
+AUTHENTICATED in 24.781s
+CASCADE 4797dbdd-5c94-4f31-81c3-5ec276e4d4f3
+TURN COMPLETE in 27.96s
+REPLY "MESH_E2E_OK"
+```
+
+The turn ran on the remote machine and its text came back over the
+DataChannel. Host and client were two different cloud instances, so this is a
+real mesh session and not a loopback.
+
+Two things had to be true for this to work, and both are worth knowing:
+
+- **The host must be connected.** `no CONNECTED instance to drive` is what
+  `rcdial` says when no host process is running, and it is by far the most
+  common failure. `rcdial -list` prints every instance's status, so that is
+  the first command to run.
+- **The model must resolve on the host.** The first attempts failed inside the
+  remote turn with `gateway: upstream 404: Requested entity was not found`
+  (an unknown default model) and then `402: insufficient balance` (a known
+  model on an empty account). Both are model-provider failures on the host,
+  not mesh failures — the handshake had already succeeded. `rcdial -say`
+  therefore takes `-model`.
+
+### The client half now logs its own handshake
+
+`OfferPeer` had no logging at all: `-debug` printed discovery, the session
+mint and the release, and then nothing for the 20-25 s the handshake actually
+takes. That is the one stretch where a failure is hardest to read, because
+"the answer never arrived", "ICE never connected" and "the P-256 challenge
+failed" were indistinguishable from the outside.
+
+`rcmesh/pion/offer.go` now emits ICE gathering, ICE connection and peer-state
+transitions (and a handshake failure) through `PeerConfig.Logf`, which
+`meshdial` now supplies from `Config.Logf`; before, `meshdial` built the peer
+without a logger, so even a correct callback would have gone nowhere.
 
 ### The data channel's rejection frame is the reference's own
 
@@ -306,6 +374,44 @@ Evidence: [`out/web-desktop-mode-remote-control/`](../../out/web-desktop-mode-re
 four live daemons' `GetMendelFlags` answers side by side, the two pages in
 the browser, and the two plists.
 
+
+## Two transports, and what each one can actually do
+
+The TUI reaches a remote machine one of two ways, and they are not
+interchangeable:
+
+| | `--remote-agent` | `--remote-host` / `/remote-control connect` |
+|---|---|---|
+| transport | the remote-agent **proxy** protocol, REST/SSE | the **WebRTC mesh** |
+| conversation | `startCascade` / `streamAgentStateUpdates` | `StartCascade` / `SendUserCascadeMessage` / `GetCascadeTrajectory` |
+| turn diff | `getTurnDiff` — both full versions per file | the trajectory's `fileChange` steps — unified diff only |
+| plugins, triggers, upload, permission presets, skills reload | yes | **no RPC** |
+| terminal | `RemoteAgentTerminalService` | `MeshTerminalService` (same LanguageServerService calls) |
+
+Every slash command used to be written against the first transport and then
+guarded with a bare type assertion on `*agentturn.RemoteAgentEngine`. In a mesh
+session that assertion failed, and two of the guards answered with something
+that was not merely unhelpful but **false**:
+
+| command | said | truth |
+|---|---|---|
+| `/plugin` | "No plugins installed." | the host may have plenty; this session cannot ask |
+| `/permissions` | the **local** rule list | it described this machine, not the host |
+
+Both now say that the command needs `--remote-agent`, that the mesh has no such
+RPC, and that the host itself is fine. `/triggers` and `/upload` already named
+the transport and are unchanged.
+
+**`/diff` works over the mesh, from the trajectory.** `remote_diff_mesh.go`
+folds the trajectory's file-change steps into the panel's cache: the step's
+`absolutePathUri` names the file, and its `diff.unifiedDiff.lines[]` carries the
+change with each line typed INSERT / DELETE / UNCHANGED. Counts come from those
+markers, with `---` / `+++` headers skipped so a file is not over-counted by two.
+
+What the mesh cannot give is the *original and modified full contents* the proxy
+returns. Rather than synthesise them, `original` / `modified` stay empty and the
+inline body renders from the unified diff — a real difference between the two
+transports, made visible instead of papered over.
 
 ## The terminal and the voice
 
@@ -834,9 +940,9 @@ the trajectory id and the step index the step's own metadata carries
 (`metadata.sourceTrajectoryStepInfo`).
 
 **Only `ask_question` is model-reachable**, and that matches the reference: the
-twelve declarations the model receives
-(`internal/app/tools/surface/model_tools_1.4.6.json`) carry `ask_question` and neither of
-the two permission tools. The other two are in the sixty-name catalogue — the
+fifteen declarations the model receives at 1.5.23
+(`internal/app/tools/surface/model_tools_1.5.23.json`) carry `ask_question` and
+neither of the two permission tools. The other two are in the sixty-name catalogue — the
 surface the headless client is told about — so they are reachable, but not by
 the model.
 
@@ -1318,12 +1424,23 @@ cancel respectively. `killBackgroundTasks` kills the background tasks through
   context — the agent runs its tool loop inside the turn.
 - The clone writes the summary's columns, not the reference's `raw_summary`
   blob; a row the reference wrote keeps its blob.
-- The **permission card** is wired for a tool that asks, but the clone's own
-  permission store (`internal/core/policy/permissions`) does not raise a
-  `requestedInteraction` of its own: the reference's card is raised by the
-  agent's permission subsystem on a generic step, not by a tool call. A
-  `run_command` the clone's policy does not allow is refused by the store, not
-  asked about in the page.
+- The **permission card** is answered end to end, measured 2026-12-02 against a
+  live host: a tool call the policy asks about publishes a WAITING step carrying
+  `requestedInteraction.permission`, the client's `HandleCascadeUserInteraction`
+  resolves it by (trajectory id, step index), and the user's verdict reaches the
+  parked actor — `allow` runs the call, `deny` refuses it. Two details are worth
+  knowing when reading that path: `RequestedInteraction` has **no** id in the
+  reference's schema, so the step index is the answer's key; and a gated tool is
+  decided twice (the actor's `RequiresApproval`, then the toolrunner pipeline
+  inside `Execute`, where an Ask means *denied*), so an approval has to be
+  recorded on the tool (`GatedTool.AllowOnce`) or the user's yes comes back as a
+  no.
+- Which calls ask at all is the host's **settings**, not the client's: with
+  `agentMode` unset the resolved mode is `auto`, and auto approves a safe shell
+  command under `request-review` (official-docs/settings.md — only `strict` and
+  `always-proceed` override auto). A host in that configuration runs the command
+  without a prompt, correctly. `strict` is the setting that asks about
+  everything.
 - The reference's **own standalone language server does not resume the turn**
   after the answer: the unary `HandleCascadeUserInteraction` request stays open
   and the step stays *Waiting for user input*. The clone's round trip

@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -171,6 +173,12 @@ func (r *turnRun) openStream(req GenerateRequest) (ResponseStream, context.Conte
 	case r.ctx.Err() != nil:
 		r.status = TurnCancelled
 		r.err = ErrTurnCancelled
+	case r.recoverRejectedCall(err):
+		// The provider refused the request for carrying too much history and
+		// the policy replaced the context; retry the step on the new one.
+		// This is tried before the transport-recovery cases: replaying the
+		// same too-long request would only be refused again.
+		return nil, nil, nil, stepBoundary
 	case shouldRecover(r.cfg, err) && r.depth < maxRecoveries(r.cfg):
 		// The reference recovers a transport interruption with the same
 		// recovery copy, on the same turn.
@@ -363,7 +371,22 @@ func (r *turnRun) finalizeStep(sr *stepRun, o stepOutcome) Step {
 		step = pairMissingCalls(step)
 	}
 
-	if o.dropIfEmpty && !hasStepContent(step) {
+	// A step the model produced without saying or asking anything is not a
+	// step: it has no text, no reasoning and no tool call, so every reader of
+	// the trajectory — the TUI's transcript, the Web UI's conversation, the
+	// replay that builds the next turn's context — has to special-case a blank
+	// row that means nothing.
+	//
+	// This used to be gated on o.dropIfEmpty, which only the error exit set, so
+	// a clean stream that produced no content was recorded. Measured
+	// 2026-12-02 on a live remote host: a turn whose permission card was
+	// answered "deny" carried an empty planner-response step between the user
+	// message and the tool step.
+	//
+	// An interrupted or errored step keeps its place: o.status is set by those
+	// exits, and the user is owed the row that says the turn stopped there.
+	emptyStep := !hasStepContent(step) && o.status == ""
+	if emptyStep {
 		r.rec.Steps = r.rec.Steps[:sr.index]
 		r.act.trajectory.updateTurn(r.rec)
 		return step
@@ -377,56 +400,221 @@ func (r *turnRun) finalizeStep(sr *stepRun, o stepOutcome) Step {
 	return step
 }
 
-// execTools runs the step's tool calls in order. A call that is not registered
-// or not approved still produces a result, so the model always sees an answer
-// for every call it made.
+// execTools runs the step's tool calls.
+//
+// The calls a model emits in one step are usually independent — "read these
+// four files", "grep these three patterns" — and running them one after another
+// is pure latency: the model already decided it needed all of them, and nothing
+// downstream requires the first to finish before the second starts. So a batch
+// runs concurrently, and the results are stored in the model's own order.
+//
+// Two things keep this safe:
+//
+//   - **Approval is serial.** `awaitApproval` drives the actor's state machine
+//     (StateWaitingApproval -> approve/deny) and parks on a single
+//     `approvalWake` channel, so it can only ever ask about one call at a time.
+//     A call that needs approval therefore runs as a barrier: the batch drains,
+//     the question is asked, and the next batch starts after the answer. A step
+//     whose calls all ask degrades to the old sequential behaviour.
+//   - **Failures are reported in order.** The first error in the model's order
+//     becomes the turn's error, not whichever goroutine happened to finish
+//     first, so a cancelled or failing turn reports the same call it always did.
+//
+// # What it deliberately does not do
+//
+// **It does not serialise shell commands.** Two `run_command` calls in one step
+// now overlap, so two commands that write the same file race, and the last
+// writer wins. Measured 2026-12-02 (actor/concurrent_shell_test.go): two
+// commands writing one path both ran, the file held the second one's value.
+//
+// That is a deliberate choice, reviewed and kept, not an oversight:
+//
+//   - The executor cannot know which paths a command touches — it is a string
+//     handed to a shell — so the only way to make it safe is to serialise every
+//     command, which gives back the whole win (8 x 300 ms: 301 ms parallel vs
+//     2.407 s serial).
+//   - A model that needs two commands ordered already has to emit them in
+//     separate steps; emitting them together is the model saying it wants them
+//     together. Same contract as a user typing both into a terminal.
+//   - The failure mode is "later write wins", the same as two shell panes —
+//     not corruption, not a hang.
+//
+// If that trade is ever revisited, the honest alternative is to keep only the
+// read-only tools concurrent; it is recorded in docs/guide/performance.md so the
+// decision is not silently re-litigated.
+//
+// A call that is not registered or not approved still produces a result, so the
+// model always sees an answer for every call it made.
 func (r *turnRun) execTools(sr *stepRun) {
 	a := r.act
-	for _, call := range sr.step.ToolCalls {
+
+	// results[i] is the outcome of ToolCalls[i]. Written by one goroutine per
+	// index, read only after every goroutine has finished.
+	results := make([]*toolOutcome, len(sr.step.ToolCalls))
+
+	for start := 0; start < len(sr.step.ToolCalls); {
 		if r.ctx.Err() != nil {
 			r.status = TurnCancelled
 			r.err = ErrTurnCancelled
 			return
 		}
+
+		// Batch: the maximal run of calls from `start` that need no approval.
+		end := start
+		for end < len(sr.step.ToolCalls) {
+			tool, exists := r.cfg.tools.Get(sr.step.ToolCalls[end].Name)
+			if exists && tool.RequiresApproval(sr.step.ToolCalls[end].Input) {
+				break
+			}
+			end++
+		}
+
+		if end > start {
+			r.runBatchConcurrently(sr, start, end, results)
+			if r.ctx.Err() != nil {
+				r.status = TurnCancelled
+				r.err = ErrTurnCancelled
+				return
+			}
+		}
+		if end >= len(sr.step.ToolCalls) {
+			break
+		}
+
+		// The barrier call: ask, then run it alone.
+		call := sr.step.ToolCalls[end]
 		r.h.emit(Event{
 			Type:      EventToolCallStarted,
 			ActorID:   a.id,
 			Timestamp: a.now(),
 			ToolCall:  &call,
 		})
-
-		tool, exists := r.cfg.tools.Get(call.Name)
-		if !exists {
-			r.recordToolResult(sr, call, ToolResult{
+		approved, feedback, ok := r.awaitApproval(call)
+		if !ok {
+			return
+		}
+		if !approved {
+			results[end] = &toolOutcome{result: ToolResult{
 				ToolCallID: call.ID,
-				Error:      fmt.Sprintf("tool %q not registered", call.Name),
-			})
+				Error:      fmt.Sprintf("execution denied by user: %s", feedback),
+				// A gated call always runs alone, so its batch is itself.
+				BatchIndex: 0,
+				BatchSize:  1,
+			}}
+			start = end + 1
 			continue
 		}
-
-		if tool.RequiresApproval(call.Input) {
-			approved, feedback, ok := r.awaitApproval(call)
-			if !ok {
-				return
-			}
-			if !approved {
-				r.recordToolResult(sr, call, ToolResult{
-					ToolCallID: call.ID,
-					Error:      fmt.Sprintf("execution denied by user: %s", feedback),
-				})
-				continue
-			}
-		}
-
-		callCtx := ContextWithToolCallID(r.ctx, call.ID)
-		callCtx = ContextWithToolStepIndex(callCtx, sr.step.GlobalIndex)
-		res, execErr := tool.Execute(callCtx, call.Input)
-		res.ToolCallID = call.ID
-		if execErr != nil && res.Error == "" {
-			res.Error = execErr.Error()
-		}
-		r.recordToolResult(sr, call, res)
+		tool, _ := r.cfg.tools.Get(call.Name)
+		results[end] = r.executeOne(sr, call, tool)
+		start = end + 1
 	}
+
+	// Store the results in the model's order, then report the first failure.
+	for _, out := range results {
+		if out == nil {
+			continue
+		}
+		sr.step.ToolResults = append(sr.step.ToolResults, out.result)
+		r.h.emit(Event{
+			Type:       EventToolCallFinished,
+			ActorID:    a.id,
+			Timestamp:  a.now(),
+			ToolCall:   &out.call,
+			ToolResult: &out.result,
+		})
+	}
+}
+
+// toolOutcome is one call's result, held until the batch finishes so the
+// results can be stored in the model's order.
+type toolOutcome struct {
+	call   ToolCall
+	result ToolResult
+}
+
+// runBatchConcurrently runs ToolCalls[start:end] — a run that needs no
+// approval — in parallel.
+//
+// The calls are claimed through a shared cursor rather than a fixed split, so
+// the goroutines do not have to know each other's cost: an expensive first call
+// does not leave the others waiting for a worker that was given nothing.
+func (r *turnRun) runBatchConcurrently(sr *stepRun, start, end int, results []*toolOutcome) {
+	const maxWorkers = 8
+	n := end - start
+	workers := n
+	if workers > maxWorkers {
+		workers = maxWorkers
+	}
+	// OPENAGY_SERIAL_TOOLS=1 forces the pre-419f78c6 behaviour.
+	//
+	// This exists so the parallel change can be *measured* against the code it
+	// replaced without building two binaries: the same binary, one environment
+	// variable, and the only difference between the arms is whether a batch
+	// overlaps. A comparison built from two checkouts would confound the
+	// change with anything else that moved between them.
+	if os.Getenv("OPENAGY_SERIAL_TOOLS") != "" {
+		workers = 1
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	next := start
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				mu.Lock()
+				i := next
+				next++
+				mu.Unlock()
+				if i >= end {
+					return
+				}
+				call := sr.step.ToolCalls[i]
+				r.h.emit(Event{
+					Type:      EventToolCallStarted,
+					ActorID:   r.act.id,
+					Timestamp: r.act.now(),
+					ToolCall:  &call,
+				})
+				tool, exists := r.cfg.tools.Get(call.Name)
+				if !exists {
+					results[i] = &toolOutcome{call: call, result: ToolResult{
+						ToolCallID: call.ID,
+						Error:      fmt.Sprintf("tool %q not registered", call.Name),
+					}}
+					continue
+				}
+				out := r.executeOne(sr, call, tool)
+				out.result.BatchIndex = i - start
+				// The batch's real width, not the slice's length: with
+				// OPENAGY_SERIAL_TOOLS the calls are still one slice but they
+				// run one at a time, and a view that showed "3 in parallel"
+				// would be lying about what happened.
+				out.result.BatchSize = workers
+				results[i] = out
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// executeOne runs one call and returns its outcome. It is the body the
+// sequential path and the concurrent path share, so both report a call the same
+// way.
+func (r *turnRun) executeOne(sr *stepRun, call ToolCall, tool Tool) *toolOutcome {
+	callCtx := ContextWithToolCallID(r.ctx, call.ID)
+	callCtx = ContextWithToolStepIndex(callCtx, sr.step.GlobalIndex)
+	started := r.act.now()
+	res, execErr := tool.Execute(callCtx, call.Input)
+	res.ToolCallID = call.ID
+	if execErr != nil && res.Error == "" {
+		res.Error = execErr.Error()
+	}
+	res.StartedAt = started
+	res.FinishedAt = r.act.now()
+	return &toolOutcome{call: call, result: res}
 }
 
 // recordToolResult appends a result and announces it.

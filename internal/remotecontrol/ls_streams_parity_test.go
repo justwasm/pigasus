@@ -19,14 +19,32 @@ type grpcStatusCoder interface {
 	GRPCStatus() int
 }
 
+// TestLanguageServerStreamingMethodsParity pins the server-streaming surface.
+//
+// 【一手】 Antigravity IDE 2.36.0's LanguageServerService declares 22
+// server-streaming methods, down from 23 at 2.34.0. (The whole descriptor
+// closure carries 28 across all services; this test is scoped to
+// LanguageServerService, which is what ServerStreamingMethods reads.)
+// Measured by diffing the two descriptor sets:
+//
+//	removed  StreamCascadePanelReactiveUpdates,
+//	         StreamCascadeSummariesReactiveUpdates,
+//	         StreamUserTrajectoryReactiveUpdates  — the whole reactive-state
+//	         streaming family, consistent with the three reactive RPCs being
+//	         dropped from LanguageServerService outright;
+//	added    SubscribeToRemoteControlLocations, WatchAgentRemoteSession — the
+//	         new agent/remote-agent surface.
+//
+// The name still says "23" in history because that was the count when the
+// test was written; the constant below is what it actually asserts.
 func TestLanguageServer23StreamingMethodsParity(t *testing.T) {
 	codec, err := lsproto.Shared()
 	if err != nil {
 		t.Fatalf("lsproto.Shared: %v", err)
 	}
 	allMethods := codec.ServerStreamingMethods()
-	if len(allMethods) != 23 {
-		t.Fatalf("expected 23 server-streaming methods in descriptor, got %d: %v", len(allMethods), allMethods)
+	if len(allMethods) != 22 {
+		t.Fatalf("expected 22 server-streaming methods in descriptor, got %d: %v", len(allMethods), allMethods)
 	}
 
 	d, err := remotecontrol.NewDispatcher(remotecontrol.Config{
@@ -42,14 +60,25 @@ func TestLanguageServer23StreamingMethodsParity(t *testing.T) {
 	}{
 		"HandleStreamingCommand":                {2, "unexpected request source"},
 		"StreamCascadeReactiveUpdates":          {2, "reactive state is deprecated"},
-		"StreamCascadeSummariesReactiveUpdates": {2, "Summaries reactive state is deprecated"},
 		"JetboxSubscribeToOAuthState":           {2, "JetboxSubscribeToOAuthState not supported in external builds"},
-		"StreamUserTrajectoryReactiveUpdates":   {12, "unimplemented: user trajectory reactive updates are deprecated"},
-		"StreamCascadePanelReactiveUpdates":     {12, "unimplemented: unimplemented"},
 		"StartNarration":                        {12, "unimplemented: narration is not available in external builds"},
 		"SetupJetskiChat":                       {12, "unimplemented: Unimplemented"},
 		"StreamTerminalOutput":                  {5, "terminal  not found"},
 		"StreamAudioTranscription":              {13, "internal: failed to receive setup response"},
+	}
+
+	// The two streaming RPCs 2.36.0 ADDED are not implemented in this clone.
+	// The test asserts that fact rather than pretending they stream: a green
+	// run here means "the descriptor knows them and the dispatcher declines
+	// them", which is what this clone currently does.
+	//
+	// 【一手】 WatchAgentRemoteSession and SubscribeToRemoteControlLocations
+	// are new in 2.36.0 (they do not exist at 2.34.0). Implementing them is
+	// agent/remote-agent surface that this clone has not taken on, so they
+	// are recorded rather than faked.
+	unimplemented := map[string]bool{
+		"WatchAgentRemoteSession":            true,
+		"SubscribeToRemoteControlLocations":  true,
 	}
 
 	for _, method := range allMethods {
@@ -75,6 +104,18 @@ func TestLanguageServer23StreamingMethodsParity(t *testing.T) {
 				})
 				resCh <- streamResult{handled: handled, err: err}
 			}()
+
+			if unimplemented[method] {
+				select {
+				case res := <-resCh:
+					if res.handled {
+						t.Errorf("%s: expected handled=false (not implemented in this clone), got true", method)
+					}
+				case <-time.After(500 * time.Millisecond):
+					t.Fatalf("%s: unimplemented stream did not return promptly", method)
+				}
+				return
+			}
 
 			if exp, isFail := expectedFailures[method]; isFail {
 				select {

@@ -92,10 +92,12 @@ func TestParseAllFlags(t *testing.T) {
 		"r":                      "string", // 1.5.16: short alias for --conversation
 		"remote-agent":           "bool",
 		"remote-control":         "bool",
-		"resume":                 "string", // 1.5.16: alias for --conversation
-		"sandbox":                "bool",
-		"settings":               "string",
-		"use_local_chrome":       "bool",
+		// The clone's own: drive /terminal on a remote instance over the mesh.
+		"remote-host":      "string",
+		"resume":           "string", // 1.5.16: alias for --conversation
+		"sandbox":          "bool",
+		"settings":         "string",
+		"use_local_chrome": "bool",
 		// cycle 101: recovered hidden `-v N` int flag. Absent from --help
 		// (Hidden, empty Usage) but parseable, matching 1.3.6.
 		"v": "int",
@@ -134,7 +136,10 @@ func TestParseAllFlags(t *testing.T) {
 // add four more.
 func TestParseAllFlags_RegisteredWithJetski(t *testing.T) {
 	p := NewParser(StandardFlags(), nil, "test", "test", "test")
-	if got, want := len(p.Root().Flags), 36; got != want {
+	// 36 = the v1.3.5 --help count plus the hidden flags this clone adds;
+	// `--remote-host` is the newest of those (it drives /terminal on another
+	// machine over the mesh).
+	if got, want := len(p.Root().Flags), 37; got != want {
 		t.Fatalf("JetskiCLI has %d flag descriptors, want %d (v1.3.5 --help count + hidden)", got, want)
 	}
 }
@@ -211,19 +216,20 @@ func TestVisibleFlagsMatchReferenceHelp(t *testing.T) {
 func TestSubcommandDispatch(t *testing.T) {
 	subs := StandardSubcommands()
 
-	// 17 visible subcommands: 13 reference subcommands (including acp at 1.5.0) plus openagy superset
-	// (accounts, model, provider, halloween).
+	// 19 visible subcommands: 14 reference subcommands (including acp at
+	// 1.5.0 and usage at 1.5.22) plus openagy superset (accounts, model,
+	// provider, halloween).
 	visible := 0
 	for _, s := range subs {
 		if !s.Hidden {
 			visible++
 		}
 	}
-	// 14 reference rows at 1.5.19 (the fourteen --help rows, `plugins`
+	// 15 reference rows at 1.5.22 (the fifteen --help rows, `plugins`
 	// included) + 4 of the clone's own (accounts, model, provider,
-	// halloween). 1.5.19 added `conversations`.
-	if got, want := visible, 18; got != want {
-		t.Fatalf("visible subcommands: got %d, want %d (14 reference + 4 superset)", got, want)
+	// halloween). 1.5.19 added `conversations`; 1.5.22 added `usage`.
+	if got, want := visible, 19; got != want {
+		t.Fatalf("visible subcommands: got %d, want %d (15 reference + 4 superset)", got, want)
 	}
 
 	// Sub-subcommand counts (only subcommands with children in v1.3.5).
@@ -233,10 +239,10 @@ func TestSubcommandDispatch(t *testing.T) {
 	wantSubs := map[string]int{
 		"plugin":         9, // list, import, install, uninstall, enable, disable, validate, link, help
 		"mcp":            5, // add, remove, list, enable, disable
-		"remote-control": 6, // start, serve, run, status, stop (cycle rc-serve-subcommand; `run` is the clone's own foreground spelling), rename (cycle 367 — the clone's own instance rename)
+		"remote-control": 8, // start, serve, run, status, stop (cycle rc-serve-subcommand; `run` is the clone's own foreground spelling), rename (cycle 367), list and connect (the clone's own: discover a host, then drive a conversation on it)
 		"agent":          0, // leaf
 		"agents":         0, // leaf (alias of agent)
-		"conversations":  2, // list, clean (new at 1.5.19)
+		"conversations":  3, // list, clean (1.5.19), compact (1.5.20)
 	}
 	for name, want := range wantSubs {
 		var got int

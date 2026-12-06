@@ -57,6 +57,7 @@ import (
 	"time"
 
 	"github.com/justwasm/pigasus/internal/core/backend"
+	"github.com/justwasm/pigasus/internal/core/wirelog"
 	"github.com/justwasm/pigasus/internal/features/models"
 )
 
@@ -260,11 +261,12 @@ func (c *GatewayClient) Stream(ctx context.Context, req backend.StreamRequest) (
 	if err := ValidateGatewayURL(c.baseURL); err != nil {
 		return nil, err
 	}
-	raw, err := c.buildRequest(req, externalModel)
+	raw, stats, err := c.buildRequest(req, externalModel)
 	if err != nil {
 		return nil, err
 	}
 
+	ctx = wirelog.WithPayloadStats(ctx, stats)
 	resp, usedKey, err := c.openGatewayWithRetry(ctx, raw)
 	if err != nil {
 		return nil, err

@@ -47,7 +47,9 @@ func (m *RootModel) selectionText() string {
 	}
 	sr = tuilib.ClampInt(sr, 0, len(rows)-1)
 	er = tuilib.ClampInt(er, 0, len(rows)-1)
-	return tuiviewport.SelectionText(rows, sr, sc, er, ec)
+	// The conversation is Markdown rendered: the margin is layout and a
+	// soft-wrapped paragraph is one line (agy 1.5.25 copy fixes).
+	return tuiviewport.ConversationSelectionText(rows, sr, sc, er, ec)
 }
 
 func (m *RootModel) copySelectionCmd(text string) tea.Cmd {
@@ -375,6 +377,10 @@ func (m *RootModel) scrollHeaderRows(width int) []string {
 	if m.session.agentWarning != "" {
 		b.WriteString("\n")
 		b.WriteString(tuilib.RenderAgentWarning(m.session.agentWarning))
+	}
+	if m.session.remoteHostWarning != "" {
+		b.WriteString("\n")
+		b.WriteString(tuilib.RenderRemoteHostWarning(m.session.remoteHostWarning))
 	}
 	if m.session.modelWarning != "" {
 		b.WriteString("\n")

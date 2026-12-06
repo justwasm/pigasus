@@ -188,6 +188,13 @@ func TestServeHandler_DefaultAddrAccepted(t *testing.T) {
 // t.Cleanup so subsequent tests see the production
 // default.
 func TestServeHandler_BindsAndShutsDown(t *testing.T) {
+	// The serve handler takes the machine's instance lock. Point the
+	// configuration home at a temporary directory so the test does not
+	// race a real daemon on the developer's machine (which would make
+	// the handler exit before it binds, and the test fail on a timeout
+	// that has nothing to do with binding).
+	t.Setenv("OPENAGY_CONFIG_HOME", t.TempDir())
+
 	// Pick an ephemeral port via a probe Dial so we
 	// don't collide with anything on the host.
 	probe, err := net.Listen("tcp", "127.0.0.1:0")
