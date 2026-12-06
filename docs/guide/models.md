@@ -174,7 +174,10 @@ catalogue entry still carries its own checkpoint numbers, but it now takes the
 policy's no-profile fallback rather than a shipped payload. A model the clone
 cannot name falls back to `modelctx.DefaultContextWindow`; a **configured**
 model takes its numbers from the user's own `context_window` /
-`default_max_tokens`.
+`default_max_tokens`. Picker-generated reasoning-tier labels (for example
+`Custom Sol (High)`) resolve through the same configured tier rows as model
+IDs, so diagnostics and compaction retain the model's window, output reserve
+and configured threshold instead of falling back to the unknown-model defaults.
 
 `MODEL_PLACEHOLDER_M578` is the one family the document ships without a
 checkpointer payload, so it has no `profiles` entry — the reference's fallback

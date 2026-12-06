@@ -406,6 +406,7 @@ func configuredModel(modelID string) (*models.Model, bool) {
 
 	// 3. Match against entries in reg.List()
 	entries := reg.List()
+	entries = append(entries, models.TierRows(entries)...)
 	for _, c := range cands {
 		for _, entry := range entries {
 			if strings.EqualFold(entry.Name, c) ||
