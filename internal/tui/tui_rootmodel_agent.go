@@ -560,7 +560,7 @@ func resolveRootModelDefaults(b backend.Client, email, model, tier, cwd string) 
 		model = modelcatalog.FormatModelLabel(model)
 	}
 	if model == "" {
-		model = "Gemini 3.8 Flash (High)"
+		model = modelcatalog.DefaultModel
 	}
 	if cwd == "" {
 		if c, err := os.Getwd(); err == nil {

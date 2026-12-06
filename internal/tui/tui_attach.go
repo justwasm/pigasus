@@ -296,7 +296,7 @@ func runAttachedTUI_Driver(w io.Writer, fs *flag.FlagSet, driver agentturn.Drive
 		modelName = driver.DefaultModel
 	}
 	if modelName == "" {
-		modelName = "gemini-3.8-flash-high"
+		modelName = modelcatalog.DefaultModelID
 	}
 	if canonical := modelcatalog.CanonicalModelLabel(modelName); canonical != "" {
 		modelName = canonical

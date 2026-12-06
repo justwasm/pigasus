@@ -616,7 +616,7 @@ func jsonEqual(a, b json.RawMessage) bool {
 // same profile as the catalogue id. The policy reads the label because that is
 // what the session stores.
 func TestProfileForDisplayLabel(t *testing.T) {
-	p, ok := ProfileFor("Gemini 3.8 Flash (High)")
+	p, ok := ProfileFor("Gemini 4 Hydrogen (High)")
 	if !ok {
 		t.Fatal("display label did not resolve to a profile")
 	}

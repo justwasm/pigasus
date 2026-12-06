@@ -33,10 +33,10 @@ func GeminiAPIKeyAvailable() bool {
 // ReferenceModels is the catalogue `agy models` prints. The reference also
 // uses it to decide whether a configured model is still available: a model
 // that is not in the catalogue triggers the "is no longer available" warning
-// and a fallback to Gemini 3.8 Flash (High).
+// and a fallback to Gemini 4 Hydrogen (High).
 //
-// It is the reference's own catalogue and nothing else — the fourteen models
-// the reference's binary carries, plus the two Claude 5.5 entries when the
+// Retired Gemini 3.8 Flash rows are excluded; Hydrogen tiers are always
+// available. The two Claude 5.5 entries are included when the
 // account's project can reach them. Models the user added are not here:
 // they come from the user's provider configuration, and ModelCatalogue
 // merges the two.
@@ -78,9 +78,10 @@ func GeminiAPIKeyAvailable() bool {
 // knows. A server that does not carry one refuses the turn.
 func ReferenceModels() []ModelEntry {
 	out := []ModelEntry{
-		{"gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"},
-		{"gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"},
-		{"gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"},
+		{"gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"},
+		{"gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"},
+		{"gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"},
+		{"gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"},
 		{"gemini-3.7-flash-high", "Gemini 3.7 Flash (High)"},
 		{"gemini-3.7-flash-medium", "Gemini 3.7 Flash (Medium)"},
 		{"gemini-3.7-flash-low", "Gemini 3.7 Flash (Low)"},
@@ -111,10 +112,6 @@ func ReferenceModels() []ModelEntry {
 			ModelEntry{"gemini-4-neon-high", "Gemini 4 Neon (High)"},
 			ModelEntry{"gemini-4-neon-medium", "Gemini 4 Neon (Medium)"},
 			ModelEntry{"gemini-4-neon-low", "Gemini 4 Neon (Low)"},
-			ModelEntry{"gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"},
-			ModelEntry{"gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"},
-			ModelEntry{"gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"},
-			ModelEntry{"gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"},
 			ModelEntry{"gemini-4-carbon-high", "Gemini 4 Carbon (High)"},
 			ModelEntry{"gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"},
 			ModelEntry{"gemini-4-carbon-low", "Gemini 4 Carbon (Low)"},
@@ -126,10 +123,6 @@ func ReferenceModels() []ModelEntry {
 			ModelEntry{"gemini-4-neon-high", "Gemini 4 Neon (High)"},
 			ModelEntry{"gemini-4-neon-medium", "Gemini 4 Neon (Medium)"},
 			ModelEntry{"gemini-4-neon-low", "Gemini 4 Neon (Low)"},
-			ModelEntry{"gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"},
-			ModelEntry{"gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"},
-			ModelEntry{"gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"},
-			ModelEntry{"gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"},
 			ModelEntry{"gemini-4-carbon-high", "Gemini 4 Carbon (High)"},
 			ModelEntry{"gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"},
 			ModelEntry{"gemini-4-carbon-low", "Gemini 4 Carbon (Low)"},

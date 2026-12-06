@@ -19,8 +19,8 @@ import (
 
 // TestEffortTiersFor pins the levels a model publishes.
 //
-// The reference's own catalogue publishes three levels for Gemini 3.8
-// Flash and exactly one for GPT-OSS 120B — the binary's own model list
+// The builtin catalogue publishes four levels for Gemini 4 Hydrogen and
+// exactly one for GPT-OSS 120B — the binary's own model list
 // carries `MODEL_OPENAI_GPT_OSS_120B_MEDIUM` and no other GPT-OSS tier
 // (【strings】 agy 1.4.12, out/models-gemini.txt) — so a model with a
 // single level has a fixed reasoning budget.
@@ -30,9 +30,9 @@ func TestEffortTiersFor(t *testing.T) {
 		model string
 		want  []string
 	}{
-		{"Gemini 3.8 Flash (High)", []string{"low", "medium", "high"}},
-		{"gemini-3.8-flash-medium", []string{"low", "medium", "high"}},
-		{"gemini-3.8-flash", []string{"low", "medium", "high"}},
+		{"Gemini 4 Hydrogen (High)", []string{"low", "medium", "high", "xhigh"}},
+		{"gemini-4-hydrogen-medium", []string{"low", "medium", "high", "xhigh"}},
+		{"gemini-4-hydrogen", []string{"low", "medium", "high", "xhigh"}},
 		// The reference publishes one level for GPT-OSS: its effort is
 		// fixed.
 		{"GPT-OSS 120B (Medium)", []string{"medium"}},
@@ -70,7 +70,7 @@ func TestEffortAdjustableFor(t *testing.T) {
 		model string
 		want  bool
 	}{
-		{"Gemini 3.8 Flash (High)", true},
+		{"Gemini 4 Hydrogen (High)", true},
 		{"GPT-OSS 120B (Medium)", false},
 		{"MiniMax M3.1 Flash (High)", true},
 		{"minimax-m3", false},
@@ -85,22 +85,22 @@ func TestEffortAdjustableFor(t *testing.T) {
 // TestEffortLabelFor pins the catalogue row a tier resolves to.
 //
 // The catalogue lists one row per tier and the tier rides the row's id
-// ("gemini-3.8-flash-medium"), so the label is found by rebuilding the
+// ("gemini-4-hydrogen-medium"), so the label is found by rebuilding the
 // id from the model's *base* id and the tier.
 func TestEffortLabelFor(t *testing.T) {
 	configtest.WriteProviders(t, tieredProviders)
 	for _, tc := range []struct {
 		model, tier, want string
 	}{
-		{"Gemini 3.8 Flash (High)", "medium", "Gemini 3.8 Flash (Medium)"},
-		{"Gemini 3.8 Flash (High)", "low", "Gemini 3.8 Flash (Low)"},
-		{"gemini-3.8-flash", "high", "Gemini 3.8 Flash (High)"},
+		{"Gemini 4 Hydrogen (High)", "medium", "Gemini 4 Hydrogen (Medium)"},
+		{"Gemini 4 Hydrogen (High)", "low", "Gemini 4 Hydrogen (Low)"},
+		{"gemini-4-hydrogen", "high", "Gemini 4 Hydrogen (High)"},
 		{"MiniMax M3.1 Flash (High)", "max", "MiniMax M3.1 Flash (Max)"},
 		{"minimax-m3.1-flash", "xhigh", "MiniMax M3.1 Flash (Xhigh)"},
 		// A tier the model does not publish names no row.
-		{"Gemini 3.8 Flash (High)", "max", ""},
+		{"Gemini 4 Hydrogen (High)", "max", ""},
 		{"no-such-model", "high", ""},
-		{"Gemini 3.8 Flash (High)", "", ""},
+		{"Gemini 4 Hydrogen (High)", "", ""},
 	} {
 		if got := EffortLabelFor(tc.model, tc.tier); got != tc.want {
 			t.Errorf("EffortLabelFor(%q, %q) = %q, want %q", tc.model, tc.tier, got, tc.want)

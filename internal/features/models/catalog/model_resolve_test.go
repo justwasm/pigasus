@@ -6,10 +6,11 @@ package catalog
 // catalogue check, which is what makes the TUI render
 //
 //	⚠ Warning
-//	  ⎿  "<requested>" is no longer available. Using "Gemini 3.8 Flash (High)".
+//	  ⎿  "<requested>" is no longer available. Using "Gemini 4 Hydrogen (High)".
 //
-// for a configured model the catalogue no longer offers (live 1.3.6 capture
-// with `"model": "MiniMax-M3"` in settings.json).
+// for a configured model the catalogue no longer offers. The original live
+// 1.3.6 capture with `"model": "MiniMax-M3"` in settings.json used the
+// then-current default; the fallback is now Hydrogen High.
 
 import (
 	"os"
@@ -131,7 +132,7 @@ func TestModelCatalogueIncludesConfiguredModels(t *testing.T) {
 	configtest.WriteProviders(t, `{"providers": {"gateway": {
 		"type": "openai", "base_url": "https://host/v1",
 		"models": [{"id": "custom-model", "name": "Custom Model"},
-		           {"id": "gemini-3.8-flash-low", "name": "Collides"}]}}}`)
+		           {"id": "gemini-4-hydrogen-low", "name": "Collides"}]}}}`)
 	found := false
 	for _, m := range ModelCatalogue() {
 		if m.ID == "custom-model" {
@@ -140,7 +141,7 @@ func TestModelCatalogueIncludesConfiguredModels(t *testing.T) {
 				t.Errorf("label = %q, want %q", m.Label, "Custom Model")
 			}
 		}
-		if m.ID == "gemini-3.8-flash-low" && m.Label != "Gemini 3.8 Flash (Low)" {
+		if m.ID == "gemini-4-hydrogen-low" && m.Label != "Gemini 4 Hydrogen (Low)" {
 			t.Errorf("the reference row must win the collision, got label %q", m.Label)
 		}
 	}
@@ -150,7 +151,7 @@ func TestModelCatalogueIncludesConfiguredModels(t *testing.T) {
 }
 
 // TestResolveEffectiveModel_SettingsSlugAccepted verifies that valid catalogue
-// slugs stored in settings.json (such as "gemini-3.8-flash-high" or
+// slugs stored in settings.json (such as "gemini-4-hydrogen-high" or
 // "claude-sonnet-4-6", which agy itself writes) resolve cleanly to their
 // display label without triggering a spurious "no longer available" warning.
 func TestResolveEffectiveModel_SettingsSlugAccepted(t *testing.T) {
@@ -158,13 +159,13 @@ func TestResolveEffectiveModel_SettingsSlugAccepted(t *testing.T) {
 		slug      string
 		wantLabel string
 	}{
-		{"gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"},
-		{"gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"},
-		{"gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"},
+		{"gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"},
+		{"gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"},
+		{"gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"},
 		{"claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)"},
 		{"claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)"},
 		{"gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"},
-		{"gemini-3.8-flash", "Gemini 3.8 Flash (High)"},
+		{"gemini-4-hydrogen", "Gemini 4 Hydrogen (High)"},
 	} {
 		withSettingsModel(t, tc.slug)
 		got, from := ResolveEffectiveModel("")
@@ -188,9 +189,9 @@ func TestResolveEffectiveModel_UnavailableSlugWarns(t *testing.T) {
 // TestResolveEffectiveModel_AvailableSettingsIsUsed pins that a settings model
 // the catalogue still offers is used with no warning.
 func TestResolveEffectiveModel_AvailableSettingsIsUsed(t *testing.T) {
-	withSettingsModel(t, "Gemini 3.8 Flash (Low)")
+	withSettingsModel(t, "Gemini 4 Hydrogen (Low)")
 	got, from := ResolveEffectiveModel("")
-	if got != "Gemini 3.8 Flash (Low)" || from != "" {
+	if got != "Gemini 4 Hydrogen (Low)" || from != "" {
 		t.Fatalf("got (%q, %q)", got, from)
 	}
 }
@@ -212,7 +213,7 @@ func TestResolveEffectiveModel_DefaultsWithNoSettings(t *testing.T) {
 // negative case below fail.
 func TestModelAvailable(t *testing.T) {
 	configtest.Isolate(t)
-	for _, name := range []string{"Gemini 3.8 Flash (High)", "gemini-3.8-flash-high", "GPT-OSS 120B (Medium)"} {
+	for _, name := range []string{"Gemini 4 Hydrogen (High)", "gemini-4-hydrogen-high", "GPT-OSS 120B (Medium)"} {
 		if !ModelAvailable(name) {
 			t.Errorf("ModelAvailable(%q) = false, want true", name)
 		}

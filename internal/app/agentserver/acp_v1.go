@@ -373,7 +373,7 @@ func buildV1ConfigOptions(s *acpV1Session) []acp1.SessionConfigOption {
 	}
 	if len(modelChoices) == 0 {
 		modelChoices = []acp1.SessionConfigSelectOption{
-			{Value: "gemini-3.8-flash", Name: "Gemini 3.8 Flash"},
+			{Value: acp1.SessionConfigValueID(catalog.DefaultModelID), Name: catalog.DefaultModel},
 			{Value: "gemini-3.7-flash", Name: "Gemini 3.7 Flash"},
 			{Value: "gemini-3.1-pro", Name: "Gemini 3.1 Pro"},
 		}

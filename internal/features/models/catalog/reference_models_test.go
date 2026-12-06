@@ -16,7 +16,8 @@ import (
 	"github.com/justwasm/pigasus/internal/features/models/configtest"
 )
 
-// referenceCatalogue is the reference's own catalogue, in its own order.
+// referenceCatalogue pins the current builtin rows: Hydrogen replaces retired
+// Flash 3.8, followed by the remaining reference families in their original order.
 //
 // 【一手】 agy 1.4.2, the vendor binary's `agy models` output
 // (docs/cycles/cycle-274/deliverable.md §7.3) — fourteen rows, the eight
@@ -35,9 +36,10 @@ import (
 // labels in its own tier table; "Gemini 3.1 Pro (Medium)" is not in the
 // binary, so the Pro family publishes two tiers and not three.
 var referenceCatalogue = []ModelEntry{
-	{"gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"},
-	{"gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"},
-	{"gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"},
+	{"gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"},
+	{"gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"},
+	{"gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"},
+	{"gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"},
 	{"gemini-3.7-flash-high", "Gemini 3.7 Flash (High)"},
 	{"gemini-3.7-flash-medium", "Gemini 3.7 Flash (Medium)"},
 	{"gemini-3.7-flash-low", "Gemini 3.7 Flash (Low)"},
@@ -170,7 +172,7 @@ func TestGemini4HydrogenAndCarbonAPIKey(t *testing.T) {
 	t.Setenv("AGY_ADC_AUTH", "")
 	t.Setenv("GEMINI_API_KEY", "")
 	for _, m := range ReferenceModels() {
-		if m.ID == "gemini-4-hydrogen-high" || m.ID == "gemini-4-carbon-high" {
+		if m.ID == "gemini-4-carbon-high" {
 			t.Fatalf("model %s should not appear without GEMINI_API_KEY or ADC", m.ID)
 		}
 	}

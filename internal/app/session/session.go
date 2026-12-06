@@ -13,10 +13,11 @@ import (
 	"github.com/justwasm/pigasus/internal/app/subagenttools"
 	"github.com/justwasm/pigasus/internal/app/tools/shell"
 	"github.com/justwasm/pigasus/internal/core/backend"
+	"github.com/justwasm/pigasus/internal/features/models/catalog"
 )
 
 // DefaultModel is the reference model used when none is explicitly specified.
-const DefaultModel = "gemini-3.8-flash-high"
+const DefaultModel = catalog.DefaultModelID
 
 // Config configures a new Session instance.
 type Config struct {

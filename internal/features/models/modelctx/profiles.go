@@ -595,6 +595,9 @@ var profileAliases = map[string]string{
 // It reports false for a model the catalogue does not carry, or whose enum
 // has no alias in the document — the caller falls back to a derived config.
 func ProfileFor(modelID string) (Profile, bool) {
+	if _, ok := configuredBudgetOverride(modelID); ok {
+		return Profile{}, false
+	}
 	id := normalize(modelID)
 	for _, cand := range candidates(modelID, id) {
 		if p, ok := profileForID(cand); ok {

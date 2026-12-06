@@ -1614,11 +1614,11 @@ func TestPanelAddDirExitNotice(t *testing.T) {
 // the /help blanking branch had cleared to "", so the label was
 // emitted uncoloured while REF keeps `38;2;101;123;131` (tmux) / rgb(95,99,104).
 func Test_StatusRowRightLabelColouredInHelpMode(t *testing.T) {
-	m := newRootModel(&fakeClient{}, "u@t", "Gemini 3.8 Flash (High)", "Antigravity Starter Quota", "/", true)
+	m := newRootModel(&fakeClient{}, "u@t", "Gemini 4 Hydrogen (High)", "Antigravity Starter Quota", "/", true)
 	m.viewport.width = 220
 	m.help.Panel.Open(0)
-	if m.session.statusModel != "Gemini 3.8 Flash" {
-		t.Fatalf("statusModel = %q, want %q", m.session.statusModel, "Gemini 3.8 Flash")
+	if m.session.statusModel != "Gemini 4 Hydrogen" {
+		t.Fatalf("statusModel = %q, want %q", m.session.statusModel, "Gemini 4 Hydrogen")
 	}
 
 	// The " · high" label is the model's effort suffix; the row paints
@@ -1631,7 +1631,7 @@ func Test_StatusRowRightLabelColouredInHelpMode(t *testing.T) {
 	// The right label is the model, its effort suffix and the live
 	// queue-mode marker, all inside one dim-gray wrap.
 	row := m.statusRow()
-	if !strings.Contains(row, cDimGrayOpen+"Gemini 3.8 Flash"+suffix) {
+	if !strings.Contains(row, cDimGrayOpen+"Gemini 4 Hydrogen"+suffix) {
 		t.Errorf("the /help status row lost the right-label colour: %q", row)
 	}
 	if !strings.HasSuffix(row, cDimGrayClose) {
@@ -1648,7 +1648,7 @@ func Test_StatusRowRightLabelColouredInHelpMode(t *testing.T) {
 	if !strings.Contains(idle, cDimGrayOpen+"? for shortcuts"+cDimGrayClose) {
 		t.Errorf("idle left label lost its wrap: %q", idle)
 	}
-	if !strings.Contains(idle, cDimGrayOpen+"Gemini 3.8 Flash"+suffix) {
+	if !strings.Contains(idle, cDimGrayOpen+"Gemini 4 Hydrogen"+suffix) {
 		t.Errorf("idle right label lost its wrap: %q", idle)
 	}
 }
@@ -2611,7 +2611,7 @@ func TestSubscribedIsIdempotent(t *testing.T) {
 // The effort slider and its `←/→ Effort` legend entry exist only while the
 // cursor is on the three-tier Gemini row.
 func TestCycle208_ModelSliderOnlyOnTieredRow(t *testing.T) {
-	cycle196TestHome(t, map[string]any{"model": "gemini-3.8-flash-high"})
+	cycle196TestHome(t, map[string]any{"model": "gemini-4-hydrogen-high"})
 	m := mkPanel(panelregistry.Model, "/model", 0)
 
 	onGemini := strings.Join(plainLines(m), "\n")
@@ -2636,7 +2636,7 @@ func TestCycle208_ModelSliderOnlyOnTieredRow(t *testing.T) {
 // The cursor row is padded to column 30 only when the `(current)` marker
 // follows it; an un-annotated cursor row has no trailing spaces.
 func TestCycle208_ModelCursorRowPadOnlyWhenCurrent(t *testing.T) {
-	cycle196TestHome(t, map[string]any{"model": "gemini-3.8-flash-high"})
+	cycle196TestHome(t, map[string]any{"model": "gemini-4-hydrogen-high"})
 	m := mkPanel(panelregistry.Model, "/model", 1) // Claude row, not current
 	m.viewport.height = 0
 	lines := m.panelLines()
@@ -2646,7 +2646,7 @@ func TestCycle208_ModelCursorRowPadOnlyWhenCurrent(t *testing.T) {
 		t.Errorf("cursor row:\n got %q\nwant %q", got, want)
 	}
 	gem := lines[5]
-	if !strings.Contains(gem, strings.Repeat(" ", 12)+panelGray238+" (current)") {
+	if !strings.Contains(gem, strings.Repeat(" ", modelpicker.RowPad(modelpicker.Rows[0].Display))+panelGray238+" (current)") {
 		t.Errorf("annotated Gemini row lost its padding: %q", gem)
 	}
 }
@@ -2654,7 +2654,7 @@ func TestCycle208_ModelCursorRowPadOnlyWhenCurrent(t *testing.T) {
 // Moving the cursor off the Gemini row and back must not lose the
 // `(current)` marker or move the slider off the model's current effort.
 func TestCycle208_ModelEffortCursorReseeds(t *testing.T) {
-	cycle196TestHome(t, map[string]any{"model": "gemini-3.8-flash-high"})
+	cycle196TestHome(t, map[string]any{"model": "gemini-4-hydrogen-high"})
 	m := mkPanel(panelregistry.Model, "/model", 0) // Gemini row — has the slider
 	m.viewport.height = 0
 	if m.modelPanel().EffortCursor() != effortpanel.EffortHigh {
@@ -2676,7 +2676,7 @@ func TestCycle208_ModelEffortCursorReseeds(t *testing.T) {
 	lines := m.panelLines()
 	slider := -1
 	for i, ln := range lines {
-		if strings.Contains(ln, effortpanel.PanelEffHighOpen) {
+		if strings.Contains(ln, effortpanel.EffortColours(4)[effortpanel.EffortHigh]) {
 			slider = i
 			break
 		}
@@ -2684,7 +2684,7 @@ func TestCycle208_ModelEffortCursorReseeds(t *testing.T) {
 	if slider < 0 {
 		t.Fatalf("the effort slider row is missing: %q", lines)
 	}
-	if !strings.Contains(lines[slider], effortpanel.PanelEffHighOpen) {
+	if !strings.Contains(lines[slider], effortpanel.EffortColours(4)[effortpanel.EffortHigh]) {
 		t.Errorf("slider did not return to high: %q", lines[slider])
 	}
 	if !strings.Contains(lines[5], " (current)") {
@@ -2754,13 +2754,13 @@ func TestCycle208_EffortEnterApplies(t *testing.T) {
 	if got := termcolor.StripSGR(strings.Join(m2.conversation.response, "\n")); !strings.Contains(got, "Effort set to medium") {
 		t.Errorf("response = %q", got)
 	}
-	if s := readCycle196Settings(t, home); s["model"] != "Gemini 3.8 Flash (Medium)" {
+	if s := readCycle196Settings(t, home); s["model"] != "Gemini 4 Hydrogen (Medium)" {
 		t.Errorf("persisted model = %v", s["model"])
 	}
-	if m2.session.model != "Gemini 3.8 Flash (Medium)" {
+	if m2.session.model != "Gemini 4 Hydrogen (Medium)" {
 		t.Errorf("banner model = %q", m2.session.model)
 	}
-	if m2.session.statusModel != "Gemini 3.8 Flash" {
+	if m2.session.statusModel != "Gemini 4 Hydrogen" {
 		t.Errorf("status model = %q", m2.session.statusModel)
 	}
 	if got := m2.statusEffortSuffix(); got != " \u00b7 medium" {

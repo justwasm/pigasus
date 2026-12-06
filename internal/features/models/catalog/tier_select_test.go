@@ -114,21 +114,7 @@ func TestAvailableModelsBlockListsTheTiers(t *testing.T) {
 	configtest.WriteProviders(t, tieredProviders)
 	t.Setenv("OPENAGY_UNDOCUMENTED_MODELS", "off")
 	got := availableModelsBlock()
-	want := "Available models:\n" +
-		"  Gemini 3.8 Flash (High)\n" +
-		"  Gemini 3.8 Flash (Medium)\n" +
-		"  Gemini 3.8 Flash (Low)\n" +
-		"  Gemini 3.7 Flash (High)\n" +
-		"  Gemini 3.7 Flash (Medium)\n" +
-		"  Gemini 3.7 Flash (Low)\n" +
-		"  Gemini 3.6 Flash (High)\n" +
-		"  Gemini 3.6 Flash (Medium)\n" +
-		"  Gemini 3.6 Flash (Low)\n" +
-		"  Gemini 3.1 Pro (High)\n" +
-		"  Gemini 3.1 Pro (Low)\n" +
-		"  Claude Sonnet 4.6 (Thinking)\n" +
-		"  Claude Opus 4.6 (Thinking)\n" +
-		"  GPT-OSS 120B (Medium)\n" +
+	want := availableAll + "\n" +
 		"  MiniMax M3\n" +
 		"  MiniMax M3.1 Flash (Low)\n" +
 		"  MiniMax M3.1 Flash (Medium)\n" +

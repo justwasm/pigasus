@@ -152,7 +152,7 @@ func (s *modelPickerStory) SetState(idx int) {
 	s.state = idx
 	s.custom = nil
 
-	currentModel := "Gemini 3.8 Flash"
+	currentModel := "Gemini 4 Hydrogen"
 	if idx == 2 {
 		s.custom = []modelpicker.Row{
 			{

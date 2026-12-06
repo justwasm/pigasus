@@ -2,7 +2,7 @@
 // catalogue rows they produce.
 //
 // A model that declares tiers is listed once per tier — the reference's own
-// shape ("Gemini 3.8 Flash (High)") — and the tier rides the row's id, so
+// shape ("Gemini 4 Hydrogen (High)") — and the tier rides the row's id, so
 // the Web UI's picker and the TUI's /model panel need no change of their
 // own.
 package cli
@@ -140,8 +140,8 @@ func TestModelCatalogueExpandsTheTiers(t *testing.T) {
 		t.Errorf("the bare id is still a catalogue row: %q", got["minimax-m3.1-flash"])
 	}
 	// The reference's own rows are untouched.
-	if got["gemini-3.8-flash-high"] != "Gemini 3.8 Flash (High)" {
-		t.Errorf("the reference's row changed: %q", got["gemini-3.8-flash-high"])
+	if got["gemini-4-hydrogen-high"] != "Gemini 4 Hydrogen (High)" {
+		t.Errorf("the reference's row changed: %q", got["gemini-4-hydrogen-high"])
 	}
 }
 

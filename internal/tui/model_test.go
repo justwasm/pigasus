@@ -62,7 +62,7 @@ func TestModelNoEffortSucceeds(t *testing.T) {
 		wantID string
 	}{
 		// server default tier (chain tier 1).
-		{"gemini-3.8-flash", "gemini-3.8-flash-high"},
+		{"gemini-4-hydrogen", "gemini-4-hydrogen-high"},
 		// server default is also the only available tier.
 		{"gpt-oss-120b", "gpt-oss-120b-medium"},
 		// "thinking" base slug — no effort tier to pick, catalogueID wins.
@@ -93,9 +93,9 @@ func TestModelNoEffortPreservedWithEffort(t *testing.T) {
 		effort string
 		wantID string
 	}{
-		{"gemini-3.8-flash", "low", "gemini-3.8-flash-low"},
-		{"gemini-3.8-flash", "medium", "gemini-3.8-flash-medium"},
-		{"gemini-3.8-flash", "high", "gemini-3.8-flash-high"},
+		{"gemini-4-hydrogen", "low", "gemini-4-hydrogen-low"},
+		{"gemini-4-hydrogen", "medium", "gemini-4-hydrogen-medium"},
+		{"gemini-4-hydrogen", "high", "gemini-4-hydrogen-high"},
 		{"gpt-oss-120b", "medium", "gpt-oss-120b-medium"},
 	}
 	for _, tc := range cases {
@@ -114,7 +114,7 @@ func TestModelNoEffortPreservedWithEffort(t *testing.T) {
 }
 
 // TestEffortPickerAcceptsBareName: the /model panel the TUI opens must
-// accept a bare base slug (e.g. "gemini-3.8-flash") as the current
+// accept a bare base slug (e.g. "gemini-4-hydrogen") as the current
 // model — without the cycle 1.3.4 fix a bare base slug fell through to
 // the default and the panel's (current) annotation landed on the wrong
 // row. The test seeds m.session.model to a base slug, opens the panel, and
@@ -127,7 +127,7 @@ func TestModelNoEffortPreservedWithEffort(t *testing.T) {
 // because the changelog line 26 fix lets `--model foo` set m.session.model to
 // `foo` without first requiring an effort.
 func TestEffortPickerAcceptsBareName(t *testing.T) {
-	_ = cycle196TestHome(t, map[string]any{"model": "gemini-3.8-flash"})
+	_ = cycle196TestHome(t, map[string]any{"model": "gemini-4-hydrogen"})
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	fs.String("effort", "", "")
 
@@ -136,13 +136,13 @@ func TestEffortPickerAcceptsBareName(t *testing.T) {
 	m.prompt.input.Reset()
 	m.session.flags = fs
 	// Cycle 197 / 1.3.4: m.session.model carries the *display label*, not the slug.
-	// canonicalModelLabel maps "gemini-3.8-flash" -> "Gemini 3.8 Flash" via
+	// canonicalModelLabel maps "gemini-4-hydrogen" -> "Gemini 4 Hydrogen" via
 	// settings.json's persisted "model" value, which the cycle-197
 	// resolveEffectiveModel already lifts. The test seeds the displayed
 	// label directly so the panel's panelCurrentModelLabel() round-trips.
-	m.session.model = modelcatalog.CanonicalModelLabel("gemini-3.8-flash")
+	m.session.model = modelcatalog.CanonicalModelLabel("gemini-4-hydrogen")
 	if m.session.model == "" {
-		m.session.model = "Gemini 3.8 Flash (High)" // fallback if canonical returned ""
+		m.session.model = "Gemini 4 Hydrogen (High)" // fallback if canonical returned ""
 	}
 
 	// Open the panel — must succeed without panicking on a bare base slug.
@@ -160,7 +160,7 @@ func TestEffortPickerAcceptsBareName(t *testing.T) {
 	// embedded effort slider (the only row the slider is on).
 	parkOnGemini(t, m)
 
-	// The panel must render the (current) row for "Gemini 3.8 Flash"
+	// The panel must render the (current) row for "Gemini 4 Hydrogen"
 	// without panicking or producing an empty string. The render test
 	// (cycle 197/208) pins the byte layout; this asserts the chained
 	// resolve path produces a label the panel can use.
@@ -173,8 +173,8 @@ func TestEffortPickerAcceptsBareName(t *testing.T) {
 		joined.WriteString(termcolor.StripSGR(ln))
 		joined.WriteString("\n")
 	}
-	if !strings.Contains(joined.String(), "Gemini 3.8 Flash") {
-		t.Errorf("the panel is missing the 'Gemini 3.8 Flash' row, got:\n%s", joined.String())
+	if !strings.Contains(joined.String(), "Gemini 4 Hydrogen") {
+		t.Errorf("the panel is missing the 'Gemini 4 Hydrogen' row, got:\n%s", joined.String())
 	}
 
 	// Right-arrow on the (current) Gemini row advances the embedded
@@ -333,8 +333,8 @@ func TestPickBackend_RoutesByModelFamily(t *testing.T) {
 		model string
 		want  string
 	}{
-		{"official gemini label", "Gemini 3.8 Flash (High)", "cloudcode"},
-		{"official gemini slug", "gemini-3.8-flash-low", "cloudcode"},
+		{"official gemini label", "Gemini 4 Hydrogen (High)", "cloudcode"},
+		{"official gemini slug", "gemini-4-hydrogen-low", "cloudcode"},
 		{"official claude", "Claude Sonnet 4.6 (Thinking)", "cloudcode"},
 		{"official gpt-oss", "GPT-OSS 120B (Medium)", "cloudcode"},
 		{"configured model", "Custom Model", "gateway"},
@@ -443,7 +443,7 @@ func TestPickBackend_ExplicitGatewayNeedsAConfiguredModel(t *testing.T) {
 	t.Setenv("OPENAGY_BACKEND", "")
 	configtest.Isolate(t)
 	var log strings.Builder
-	be := backendselect.PickWithLog(modelTransportTestFlags(t, "gateway"), "Gemini 3.8 Flash (High)", &log, 0, modelpicker.ResolveCatalogueID)
+	be := backendselect.PickWithLog(modelTransportTestFlags(t, "gateway"), "Gemini 4 Hydrogen (High)", &log, 0, modelpicker.ResolveCatalogueID)
 	if _, ok := be.(*gateway.GatewayClient); ok {
 		t.Fatalf("backend = %T, want the shim (the model is not configured)", be)
 	}
@@ -470,7 +470,7 @@ func TestPickBackend_ExplicitCloudCode(t *testing.T) {
 // through the ApplyModel seam; the seam is the host's, so the transport is
 // rebuilt on the host's side.
 func TestModelSelectionSwapsBackend(t *testing.T) {
-	cycle196TestHome(t, map[string]any{"model": "gemini-3.8-flash-medium"})
+	cycle196TestHome(t, map[string]any{"model": "gemini-4-hydrogen-medium"})
 	m := mkPanel(panelregistry.Model, "/model", 0)
 	old := backend.NewMock()
 	m.turn.backend = old
@@ -522,7 +522,7 @@ func TestModelSelectionSwapsBackend(t *testing.T) {
 func parkOnGemini(t *testing.T, m *RootModel) {
 	t.Helper()
 	for i, r := range modelpicker.RowsView() {
-		if r.Slug == "gemini-3.8-flash" {
+		if r.Slug == "gemini-4-hydrogen" {
 			m.modelPanel().SetCursor(i)
 			return
 		}
@@ -557,7 +557,7 @@ func keysOf(m map[string]backend.Client) []string {
 
 // TestCycle197_ModelEnterKeyHandlerClosesPanel drives the user-facing path.
 func TestCycle197_ModelEnterKeyHandlerClosesPanel(t *testing.T) {
-	dir := cycle196TestHome(t, map[string]any{"model": "Gemini 3.8 Flash (High)"})
+	dir := cycle196TestHome(t, map[string]any{"model": "Gemini 4 Hydrogen (High)"})
 	m := mkPanel(panelregistry.Model, "/model", 0)
 	handled, _ := m.handlePanelKey(tea.Key{Code: tea.KeyLeft}) // high → medium
 	if !handled {
@@ -567,8 +567,8 @@ func TestCycle197_ModelEnterKeyHandlerClosesPanel(t *testing.T) {
 	if !handled {
 		t.Fatal("Enter unhandled on /model")
 	}
-	if got := cycle196ValueAt(t, readCycle196Settings(t, dir), "model"); got != "gemini-3.8-flash-medium" {
-		t.Errorf("persisted model = %q, want gemini-3.8-flash-medium", got)
+	if got := cycle196ValueAt(t, readCycle196Settings(t, dir), "model"); got != "gemini-4-hydrogen-medium" {
+		t.Errorf("persisted model = %q, want gemini-4-hydrogen-medium", got)
 	}
 	if m.overlays.panel.kind != panelregistry.None {
 		t.Errorf("panel kind = %v, want closed", m.overlays.panel.kind)
@@ -584,7 +584,7 @@ func newEffortRootModel(t *testing.T) *RootModel {
 }
 
 func TestEffortSlashDirect(t *testing.T) {
-	_ = cycle196TestHome(t, map[string]any{"model": "Gemini 3.8 Flash (Medium)"})
+	_ = cycle196TestHome(t, map[string]any{"model": "Gemini 4 Hydrogen (Medium)"})
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	fs.String("effort", "medium", "")
 	m := newEffortRootModel(t)
@@ -604,7 +604,7 @@ func TestEffortSlashDirect(t *testing.T) {
 }
 
 func TestEffortSlashInvalidLevel(t *testing.T) {
-	_ = cycle196TestHome(t, map[string]any{"model": "Gemini 3.8 Flash (High)"})
+	_ = cycle196TestHome(t, map[string]any{"model": "Gemini 4 Hydrogen (High)"})
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	fs.String("effort", "high", "")
 	m := newEffortRootModel(t)
@@ -627,7 +627,7 @@ func TestEffortSlashInvalidLevel(t *testing.T) {
 }
 
 func TestEffortSlashNoArgsOpensPicker(t *testing.T) {
-	_ = cycle196TestHome(t, map[string]any{"model": "Gemini 3.8 Flash (High)"})
+	_ = cycle196TestHome(t, map[string]any{"model": "Gemini 4 Hydrogen (High)"})
 	m := newEffortRootModel(t)
 	if !m.openSlashPanel("effort") {
 		t.Fatal("openSlashPanel(\"effort\") = false, want true")
@@ -645,7 +645,7 @@ func TestEffortSlashNoArgsOpensPicker(t *testing.T) {
 }
 
 func TestEffortPickerNavigate(t *testing.T) {
-	_ = cycle196TestHome(t, map[string]any{"model": "Gemini 3.8 Flash (Low)"})
+	_ = cycle196TestHome(t, map[string]any{"model": "Gemini 4 Hydrogen (Low)"})
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	fs.String("effort", "low", "")
 
@@ -681,7 +681,7 @@ func TestEffortPickerNavigate(t *testing.T) {
 }
 
 func TestEffortPickerEscape(t *testing.T) {
-	_ = cycle196TestHome(t, map[string]any{"model": "Gemini 3.8 Flash (High)"})
+	_ = cycle196TestHome(t, map[string]any{"model": "Gemini 4 Hydrogen (High)"})
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	fs.String("effort", "high", "")
 
@@ -715,15 +715,15 @@ func TestEffortPickerEscape(t *testing.T) {
 
 func TestEffortDefaultFallback(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
-	fs.String("model", "gemini-3.8-flash", "")
+	fs.String("model", "gemini-4-hydrogen", "")
 	fs.String("effort", "", "")
 
 	id, err := modelcatalog.ResolveModelSelection(cliflags.StringValue(fs, "model"), cliflags.StringValue(fs, "effort"))
 	if err != nil {
 		t.Fatalf("resolveModelSelection: %v", err)
 	}
-	if id != "gemini-3.8-flash-high" {
-		t.Errorf("default effort = %q, want %q", id, "gemini-3.8-flash-high")
+	if id != "gemini-4-hydrogen-high" {
+		t.Errorf("default effort = %q, want %q", id, "gemini-4-hydrogen-high")
 	}
 
 	fs2 := flag.NewFlagSet("t2", flag.ContinueOnError)
@@ -740,7 +740,7 @@ func TestEffortDefaultFallback(t *testing.T) {
 
 func TestEffortPersistence(t *testing.T) {
 	dir := cycle196TestHome(t, map[string]any{
-		"model":  "gemini-3.8-flash",
+		"model":  "gemini-4-hydrogen",
 		"effort": "high",
 	})
 	_ = dir

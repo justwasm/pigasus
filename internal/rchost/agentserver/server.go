@@ -24,6 +24,7 @@ import (
 
 	"github.com/justwasm/pigasus/internal/app/subcommands"
 	"github.com/justwasm/pigasus/internal/core/cliflags"
+	"github.com/justwasm/pigasus/internal/features/models/catalog"
 	"github.com/justwasm/pigasus/internal/infra/mockremoteagent"
 )
 
@@ -51,7 +52,7 @@ func DefaultModel() string {
 	if m := strings.TrimSpace(os.Getenv("OPENAGY_MODEL")); m != "" {
 		return m
 	}
-	return "gemini-3.8-flash-high"
+	return catalog.DefaultModelID
 }
 
 // newFlagSet defines the agent-server flags. ParseConfig and Usage share it

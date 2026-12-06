@@ -29,10 +29,8 @@ import (
 // the slider shows them. A row with more than one tier gets the effort
 // slider; a row with none is a fixed model whose id carries no tier.
 //
-// The reference's own picker has exactly one multi-tier row — Gemini 3.8
-// Flash, whose three tiers are low, medium and high. A model the user
-// configured may declare more (the Web UI's dispatcher accepts five
-// words), and it gets the same slider, widened to fit.
+// Hydrogen exposes low, medium, high and xhigh on one row. Configured
+// models use the same slider with their own declared tier list.
 type Row struct {
 	Display           string // label column, verbatim from REF
 	Slug              string // catalogue base ID (no effort suffix)
@@ -65,9 +63,8 @@ func (r Row) HasOrchestrator() bool {
 }
 
 // Rows is the static, always-present portion of the /model picker.
-// Order is the live 1.5.14 list: Gemini 3.8 Flash, Claude Sonnet 4.6,
-// Claude Opus 4.6, GPT-OSS 120B, Gemini 4 Carbon, Gemini 4 Argon,
-// Gemini 4 Hydrogen, Gemini 4 Neon.
+// Hydrogen replaces the retired Gemini 3.8 Flash row; the other families
+// retain their relative order from the reference picker.
 // Cycle model-catalog-claude-55 adds Claude Opus 5.5 / Claude Sonnet 5.5
 // as a conditional suffix via Rows55(); the picker iterates the
 // concatenation (see RowsView).
@@ -76,14 +73,13 @@ func (r Row) HasOrchestrator() bool {
 // reference's, they are not static, and their labels belong to the user's
 // own configuration. ConfiguredRows adds them.
 var Rows = []Row{
-	{Display: "Gemini 3.8 Flash", Slug: "gemini-3.8-flash",
-		Tiers: []string{"low", "medium", "high"}, DefaultTier: "high"},
+	{Display: "Gemini 4 Hydrogen", Slug: "gemini-4-hydrogen",
+		Tiers: []string{"low", "medium", "high", "xhigh"}, DefaultTier: "high"},
 	{Display: "Claude Sonnet 4.6 (Thinking)", Slug: "claude-sonnet-4-6"},
 	{Display: "Claude Opus 4.6 (Thinking)", Slug: "claude-opus-4-6-thinking"},
 	{Display: "GPT-OSS 120B (Medium)", Slug: "gpt-oss-120b-medium"},
 	{Display: "Gemini 4 Carbon", Dim: true, UnavailableReason: "Gemini 4 Carbon is currently available to Ultra plan subscribers."},
 	{Display: "Gemini 4 Argon", Dim: true, UnavailableReason: "Gemini 4 Argon is currently available to Ultra and paid Pro plan subscribers."},
-	{Display: "Gemini 4 Hydrogen", Dim: true, UnavailableReason: "Gemini 4 Hydrogen is currently available to paid Pro and Ultra subscribers."},
 	{Display: "Gemini 4 Neon", Dim: true, UnavailableReason: "Gemini 4 Neon is currently available to paid Pro and Ultra subscribers."},
 }
 
@@ -138,8 +134,8 @@ func RowsADC() []Row {
 // A configured model whose id collides with one of the reference's is
 // dropped: the reference's row wins, because that id is the reference's
 // own. The collision is checked against the *base* id too, so a
-// configured "gemini-3.8-flash" does not shadow the reference's
-// "gemini-3.8-flash-high" rows.
+// configured "gemini-4-hydrogen" does not shadow the built-in
+// "gemini-4-hydrogen-high" rows.
 func ConfiguredRows() []Row {
 	reference := make(map[string]bool, 16)
 	for _, m := range catalog.ReferenceModels() {
@@ -180,7 +176,7 @@ func ConfiguredRows() []Row {
 // CloudCode endpoint serves without advertising — today
 // "Gemini 4 Hydrogen (Sonar)".
 //
-// Like Gemini 3.8 Flash, it is a single picker row whose reasoning tiers
+// Like normal Hydrogen, it is a single picker row whose reasoning tiers
 // (low, medium, high, xhigh) live on the effort slider. It is drawn like any
 // other row, not dim: unlike Gemini 4 Argon it is not refused for plan reasons.
 //
@@ -203,7 +199,7 @@ func RowsUndocumented() []Row {
 
 // RowsView returns the full picker view: Rows + any conditional 5.5
 // entries + the undocumented (reverse-proxy) rows + the models the user
-// configured. The picker always renders Rows first so cursor indices 0–4
+// configured. The picker always renders Rows first so their cursor indices
 // are stable across ADC state changes; the conditional rows are appended at
 // the end when present, and the configured rows follow them.
 func RowsView() []Row {

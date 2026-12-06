@@ -85,7 +85,7 @@ func TestModelPopup_EmptyQueryListsEveryModel(t *testing.T) {
 	if len(rows) < 6 {
 		t.Fatalf("popup rows = %v, want the six reference models", rows)
 	}
-	if !strings.Contains(rows[0], "Gemini 3.8 Flash (High)") {
+	if !strings.Contains(rows[0], "Gemini 4 Hydrogen (High)") {
 		t.Errorf("first row = %q, want the first catalogue model", rows[0])
 	}
 	// The reference's window shows five rows and reports the rest.
@@ -174,7 +174,7 @@ func TestModelPopup_EnterReportsAnUnknownModel(t *testing.T) {
 	typeModelLine(m, "/model zzz")
 	m.Update(enterKey())
 	joined := strings.Join(m.conversation.response, "\n")
-	if !strings.Contains(joined, `Invalid model "zzz" (available: gemini-3.8-flash-high,`) {
+	if !strings.Contains(joined, `Invalid model "zzz" (available: gemini-4-hydrogen-high,`) {
 		t.Errorf("transcript = %q, want the Invalid model line", joined)
 	}
 	if got := m.prompt.input.Value(); got != "" {

@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/justwasm/pigasus/internal/app/session/convstore"
+	"github.com/justwasm/pigasus/internal/features/models/catalog"
 	"github.com/justwasm/pigasus/internal/remotecontrol/cascades"
 	"github.com/justwasm/pigasus/internal/remotecontrol/rpc"
 )
@@ -303,7 +304,7 @@ func (d *Dispatcher) buildLSCascadeOpts(req *lsStartCascadeParams) cascades.Opts
 		}
 	}
 	if opts.Model == "" {
-		opts.Model = "gemini-3.8-flash-high"
+		opts.Model = catalog.DefaultModelID
 	}
 	opts.ProjectID = req.ProjectEnvConfig.ProjectID
 	return opts

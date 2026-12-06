@@ -31,7 +31,7 @@ func TestOpenAIToTurn_ChatFixtureWithToolRoundTrip(t *testing.T) {
 			t.Fatalf("decode fixture: %v", err)
 		}
 		turn := codec.OpenAIToTurn(request, codec.Media{}, "session-fixture", "request-fixture")
-		if turn.Model != "gemini-3.8-flash-high" || turn.SystemPrompt != "Be concise." {
+		if turn.Model != "gemini-4-hydrogen-high" || turn.SystemPrompt != "Be concise." {
 			t.Fatalf("model/system = %q/%q", turn.Model, turn.SystemPrompt)
 		}
 		if turn.SessionID != "session-fixture" || turn.RequestID != "request-fixture" || turn.Project != geminicode.DefaultProject {

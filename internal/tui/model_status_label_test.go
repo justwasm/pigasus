@@ -55,7 +55,7 @@ func TestStatusLabelKeepsModelOwnParenthetical(t *testing.T) {
 func TestStatusLabelStripsOnlyEffortTiers(t *testing.T) {
 	configtest.Isolate(t)
 	for _, tc := range []struct{ in, want string }{
-		{"Gemini 3.8 Flash (High)", "Gemini 3.8 Flash"},
+		{"Gemini 4 Hydrogen (High)", "Gemini 4 Hydrogen"},
 		{"Gemini 4 Hydrogen (XHigh)", "Gemini 4 Hydrogen"},
 		{"Claude Sonnet 4.6 (Thinking)", "Claude Sonnet 4.6 (Thinking)"},
 		{"DeepSeek V4.1 Flash (1017)", "DeepSeek V4.1 Flash (1017)"},
@@ -77,7 +77,7 @@ func TestStatusSuffixOnlyForMultiLevelModels(t *testing.T) {
 		label string
 		want  bool
 	}{
-		{"Gemini 3.8 Flash (High)", true},
+		{"Gemini 4 Hydrogen (High)", true},
 		{"Claude Sonnet 4.6 (Thinking)", false},
 		{"Claude Opus 4.6 (Thinking)", false},
 		{"GPT-OSS 120B (Medium)", false},

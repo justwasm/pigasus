@@ -26,7 +26,7 @@ func stripSGR(s string) string {
 }
 
 func TestRenderModelPickerRowCursor(t *testing.T) {
-	row := Row{Display: "Gemini 3.8 Flash", Slug: "gemini-3.8-flash"}
+	row := Row{Display: "Gemini 4 Hydrogen", Slug: "gemini-4-hydrogen"}
 	cursorLine := RenderModelPickerRow(row, 0, 0, false)
 	if !strings.HasPrefix(cursorLine, palette.BlueOpen+"> ") {
 		t.Errorf("cursor line missing blue pointer prefix: %q", cursorLine)
@@ -67,17 +67,17 @@ func TestRenderModelPickerRowNote(t *testing.T) {
 }
 
 func TestPickerRenderHelpers(t *testing.T) {
-	if got := ResolveCatalogueID("  gemini-3.8-flash-high  "); got != "gemini-3.8-flash-high" {
-		t.Errorf("ResolveCatalogueID = %q, want gemini-3.8-flash-high", got)
+	if got := ResolveCatalogueID("  gemini-4-hydrogen-high  "); got != "gemini-4-hydrogen-high" {
+		t.Errorf("ResolveCatalogueID = %q, want gemini-4-hydrogen-high", got)
 	}
 	if got := StripLeadingSpaces("    padded", 4); got != "padded" {
 		t.Errorf("StripLeadingSpaces = %q, want padded", got)
 	}
-	if got := PanelModelBaseSlug("Gemini 3.8 Flash (High)"); got != "gemini-3.8-flash" {
-		t.Errorf("PanelModelBaseSlug = %q, want gemini-3.8-flash", got)
+	if got := PanelModelBaseSlug("Gemini 4 Hydrogen (High)"); got != "gemini-4-hydrogen" {
+		t.Errorf("PanelModelBaseSlug = %q, want gemini-4-hydrogen", got)
 	}
-	if entry, ok := CatalogueEntry("gemini-3.8-flash-high"); !ok || entry.ID != "gemini-3.8-flash-high" {
-		t.Errorf("CatalogueEntry(gemini-3.8-flash-high) failed: %+v, ok=%v", entry, ok)
+	if entry, ok := CatalogueEntry("gemini-4-hydrogen-high"); !ok || entry.ID != "gemini-4-hydrogen-high" {
+		t.Errorf("CatalogueEntry(gemini-4-hydrogen-high) failed: %+v, ok=%v", entry, ok)
 	}
 	if _, ok := CatalogueEntry("non-existent-model"); ok {
 		t.Errorf("CatalogueEntry for unknown model succeeded unexpectedly")
@@ -97,7 +97,10 @@ func TestRenderModelPickerAutoCompactOverride(t *testing.T) {
 		t.Errorf("current row with override = %q, want (current · 800000)", line)
 	}
 
-	p := New(Seams{CurrentModelLabel: func() string { return "Gemini 3.8 Flash (High)" }})
+	p := New(Seams{
+		CurrentModelLabel: func() string { return "gemini-3.8-flash-high" },
+		CustomRows:        func() []Row { return []Row{geminiRow} },
+	})
 	rendered := stripSGR(strings.Join(p.Lines(30), "\n"))
 	if !strings.Contains(rendered, "overridden by AGY_CLI_AUTO_COMPACT_OVERRIDE=800K (800000)") {
 		t.Errorf("picker footer missing override note:\n%s", rendered)

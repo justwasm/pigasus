@@ -1,7 +1,7 @@
 // Tests for the picker's rows of a model that declares reasoning tiers.
 //
 // The tiers are a slider, not a row each: the reference's own picker
-// shows Gemini 3.8 Flash as one row and puts its three tiers on the
+// shows Gemini 4 Hydrogen as one row and puts its three tiers on the
 // slider underneath. A model the user configured gets the same shape —
 // one row, the tiers on the slider — even when it offers five levels.
 package modelpicker
@@ -95,8 +95,8 @@ func TestCatalogueEntryFindsAConfiguredTierRow(t *testing.T) {
 		t.Errorf("the label = %q, want %q", entry.Label, "MiniMax M3.1 Flash (Xhigh)")
 	}
 	// The reference's own rows still resolve.
-	entry, ok = CatalogueEntry("gemini-3.8-flash-high")
-	if !ok || entry.Label != "Gemini 3.8 Flash (High)" {
+	entry, ok = CatalogueEntry("gemini-4-hydrogen-high")
+	if !ok || entry.Label != "Gemini 4 Hydrogen (High)" {
 		t.Errorf("the reference's row = %+v, %v", entry, ok)
 	}
 }

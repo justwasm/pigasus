@@ -240,8 +240,8 @@ func TestPanelRowCounts(t *testing.T) {
 		name string
 		want int
 	}{
-		// The effort slider's three levels.
-		{panelregistry.Effort, "effort", 3},
+		// The default Hydrogen slider has four levels.
+		{panelregistry.Effort, "effort", 4},
 		// The five hook types.
 		{panelregistry.Hooks, "hooks", 6},
 		// The credits panel's two actions.

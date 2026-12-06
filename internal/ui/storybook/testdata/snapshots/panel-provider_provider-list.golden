@@ -9,14 +9,14 @@
 06: |  No custom providers configured. Press enter on a preset below or a to add.    |
 07: |                                                                                |
 08: |> ● ▾ builtin (Google CloudCode)                                                |
-09: |    ○ gemini-3.8-flash-high  Gemini 3.8 Flash (High)                            |
-10: |    ○ gemini-3.8-flash-medium  Gemini 3.8 Flash (Medium)                        |
-11: |    ○ gemini-3.8-flash-low  Gemini 3.8 Flash (Low)                              |
-12: |    ○ gemini-3.7-flash-high  Gemini 3.7 Flash (High)                            |
-13: |    ○ gemini-3.7-flash-medium  Gemini 3.7 Flash (Medium)                        |
-14: |    ○ gemini-3.7-flash-low  Gemini 3.7 Flash (Low)                              |
-15: |    ○ gemini-3.6-flash-high  Gemini 3.6 Flash (High)                            |
-16: |  [1-8 of 15 items]                                                             |
+09: |    ○ gemini-4-hydrogen-high  Gemini 4 Hydrogen (High)                          |
+10: |    ○ gemini-4-hydrogen-medium  Gemini 4 Hydrogen (Medium)                      |
+11: |    ○ gemini-4-hydrogen-low  Gemini 4 Hydrogen (Low)                            |
+12: |    ○ gemini-4-hydrogen-xhigh  Gemini 4 Hydrogen (XHigh)                        |
+13: |    ○ gemini-3.7-flash-high  Gemini 3.7 Flash (High)                            |
+14: |    ○ gemini-3.7-flash-medium  Gemini 3.7 Flash (Medium)                        |
+15: |    ○ gemini-3.7-flash-low  Gemini 3.7 Flash (Low)                              |
+16: |  [1-8 of 16 items]                                                             |
 17: |                                                                                |
 18: |Keyboard: ↑/↓ Move  enter Edit  tab Tab  ctrl+a Add  ctrl+d Del  esc Exit       |
 19: |                                                                                |
@@ -34,13 +34,13 @@
 06: [2:76] fg=#586e75
 07: (plain)
 08: [0:2] fg=#268bd2 | [2:3] fg=color256:238 | [4:32] fg=#268bd2,bold
-09: [4:5] fg=color256:238 | [29:52] fg=#657b83
-10: [4:5] fg=color256:238 | [31:56] fg=#657b83
-11: [4:5] fg=color256:238 | [28:50] fg=#657b83
-12: [4:5] fg=color256:238 | [29:52] fg=#657b83
-13: [4:5] fg=color256:238 | [31:56] fg=#657b83
-14: [4:5] fg=color256:238 | [28:50] fg=#657b83
-15: [4:5] fg=color256:238 | [29:52] fg=#657b83
+09: [4:5] fg=color256:238 | [30:54] fg=#657b83
+10: [4:5] fg=color256:238 | [32:58] fg=#657b83
+11: [4:5] fg=color256:238 | [29:52] fg=#657b83
+12: [4:5] fg=color256:238 | [31:56] fg=#657b83
+13: [4:5] fg=color256:238 | [29:52] fg=#657b83
+14: [4:5] fg=color256:238 | [31:56] fg=#657b83
+15: [4:5] fg=color256:238 | [28:50] fg=#657b83
 16: [0:19] fg=#657b83
 17: (plain)
 18: [0:10] bold | [10:13] fg=#268bd2 | [14:18] fg=#657b83 | [20:25] fg=#268bd2 | [26:30] fg=#657b83 | [32:35] fg=#268bd2 | [36:39] fg=#657b83 | [41:47] fg=#268bd2 | [48:51] fg=#657b83 | [53:59] fg=#268bd2 | [60:63] fg=#657b83 | [65:68] fg=#268bd2 | [69:73] fg=#657b83

@@ -23,8 +23,8 @@ var (
 // catalogue plus the models the user configured.
 //
 // The two halves are different in kind. The reference's catalogue is what
-// the reference's own binary carries — fourteen models, fixed, and the same
-// on every machine. The configured models are the user's own: whatever endpoints and
+// the reference's own binary carries, adjusted for availability and retirement.
+// The configured models are the user's own: whatever endpoints and
 // model ids they wrote into their provider configuration. The clone has no
 // hard-coded list of the latter — an extra model exists because the user
 // configured it, not because the clone shipped it.
@@ -112,7 +112,7 @@ func modelCatalogue(reg *models.Registry) []ModelEntry {
 // default — and a user who typed that id meant that model.
 //
 // The reference resolves a bare id the same way: its own default model's id,
-// "gemini-3.8-flash", answers "Gemini 3.8 Flash (High)" (see
+// "gemini-4-hydrogen", answers "Gemini 4 Hydrogen (High)" (see
 // modelcatalog.CanonicalModelLabel).
 //
 // A model without tiers keeps its own label.

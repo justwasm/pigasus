@@ -59,9 +59,13 @@ func (e *Engine) Send(ctx context.Context, input modular.TurnInput) (*modular.Tu
 	// 1. Resolve Model
 	modelName := input.Model
 	if modelName == "" {
-		modelName = settings.ResolveModel("Gemini 3.8 Flash (High)")
+		modelName = settings.ResolveModel(modelcatalog.DefaultModel)
 	}
 	resolvedModel, err := modelcatalog.ResolveModelSelection(modelName, input.Effort)
+	if err != nil && retiredBuiltinModel(modelName) {
+		transition(cascade.CascaderReady, cascade.CascaderError, err.Error())
+		return nil, fmt.Errorf("stream: %w", err)
+	}
 	if err == nil && resolvedModel != "" {
 		modelName = resolvedModel
 	}
@@ -207,4 +211,14 @@ func (e *Engine) Send(ctx context.Context, input modular.TurnInput) (*modular.Tu
 
 	res.Response = fullResponse.String()
 	return res, nil
+}
+
+// retiredBuiltinModel identifies retired built-in spellings without rejecting custom shim names.
+func retiredBuiltinModel(name string) bool {
+	switch modelcatalog.ModelSlug(name) {
+	case "gemini-3.8-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low":
+		return true
+	default:
+		return false
+	}
 }

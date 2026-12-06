@@ -7,7 +7,10 @@ import (
 )
 
 // DefaultModel is the reference's fallback when nothing usable is configured.
-const DefaultModel = "Gemini 3.8 Flash (High)"
+const DefaultModel = "Gemini 4 Hydrogen (High)"
+
+// DefaultModelID is the catalogue and wire ID of DefaultModel.
+const DefaultModelID = "gemini-4-hydrogen-high"
 
 // FormatModelLabel maps a raw model name or slug to the display label.
 //
@@ -54,30 +57,41 @@ func ResolveEffectiveModel(flagModel string) (effective, unavailableFrom string)
 // CanonicalModelLabel maps a catalogue slug or display label to display label.
 func CanonicalModelLabel(name string) string {
 	name = strings.TrimSpace(name)
+	// A provider-qualified request must retain its destination even when its
+	// display label collides with an always-available builtin model.
+	if m, ok := configuredModel(name); ok && m.ProviderID != "" && strings.HasPrefix(strings.ToLower(name), strings.ToLower(m.ProviderID)+"/") {
+		if id, err := ResolveModelSelection(name, ""); err == nil {
+			return id
+		}
+	}
 	for _, m := range ModelCatalogue() {
 		if m.ID == name || m.Label == name {
 			return m.Label
 		}
 	}
+	var alias string
 	switch strings.ToLower(name) {
-	case "gemini-3.8-flash", "gemini 3.8 flash":
-		return "Gemini 3.8 Flash (High)"
+	case "gemini-4-hydrogen", "gemini 4 hydrogen":
+		return DefaultModel
 	case "gemini-4-hydrogen-sonar", "gemini 4 hydrogen sonar", "gemini-4-sonar", "hydrogen-sonar":
-		return "Gemini 4 Hydrogen (Sonar)"
+		alias = "Gemini 4 Hydrogen (Sonar)"
 	case "gemini-4-hydrogen-sonar-high", "gemini 4 hydrogen sonar high":
-		return "Gemini 4 Hydrogen (Sonar) (High)"
+		alias = "Gemini 4 Hydrogen (Sonar) (High)"
 	case "gemini-4-hydrogen-sonar-medium", "gemini 4 hydrogen sonar medium":
-		return "Gemini 4 Hydrogen (Sonar) (Medium)"
+		alias = "Gemini 4 Hydrogen (Sonar) (Medium)"
 	case "gemini-4-hydrogen-sonar-low", "gemini 4 hydrogen sonar low":
-		return "Gemini 4 Hydrogen (Sonar) (Low)"
+		alias = "Gemini 4 Hydrogen (Sonar) (Low)"
 	case "gemini-4-hydrogen-sonar-xhigh", "gemini 4 hydrogen sonar xhigh":
-		return "Gemini 4 Hydrogen (Sonar) (XHigh)"
+		alias = "Gemini 4 Hydrogen (Sonar) (XHigh)"
 	case "claude-opus-4-6", "claude opus 4.6":
 		return "Claude Opus 4.6 (Thinking)"
 	case "claude-sonnet-4-6-thinking", "claude sonnet 4.6 thinking":
 		return "Claude Sonnet 4.6 (Thinking)"
 	case "gpt-oss-120b", "gpt oss 120b":
 		return "GPT-OSS 120B (Medium)"
+	}
+	if alias != "" && ModelAvailable(alias) {
+		return alias
 	}
 	// The bare id of a configured model that declares reasoning tiers is
 	// not a catalogue row of its own — the catalogue lists one row per

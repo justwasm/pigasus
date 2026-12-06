@@ -198,7 +198,7 @@ func rowIndex(t *testing.T, p *Panel, slug string) int {
 // the fallback model, matching REF's capture.
 func TestPanelMarksTheEffectiveModelAndParksTheSlider(t *testing.T) {
 	isolateCatalogue(t)
-	testHome(t, map[string]any{"model": "gemini-3.8-flash"})
+	testHome(t, map[string]any{"model": "gemini-3.8-flash-high"})
 	p := newTestPanel(t)
 
 	lines := plainLines(p.Panel)
@@ -218,9 +218,9 @@ func TestPanelMarksTheEffectiveModelAndParksTheSlider(t *testing.T) {
 func TestPanelParksTheSliderOnThePersistedLabel(t *testing.T) {
 	isolateCatalogue(t)
 	for label, want := range map[string]int{
-		"Gemini 3.8 Flash (Low)":    0,
-		"Gemini 3.8 Flash (Medium)": 1,
-		"Gemini 3.8 Flash (High)":   2,
+		"Gemini 4 Hydrogen (Low)":    0,
+		"Gemini 4 Hydrogen (Medium)": 1,
+		"Gemini 4 Hydrogen (High)":   2,
 	} {
 		testHome(t, map[string]any{"model": label})
 		p := newTestPanel(t)
@@ -234,15 +234,15 @@ func TestPanelParksTheSliderOnThePersistedLabel(t *testing.T) {
 // comparison validates: 30-column pad then " (current)".
 func TestPanelLayoutPadsCurrentColumn(t *testing.T) {
 	isolateCatalogue(t)
-	testHome(t, map[string]any{"model": "Gemini 3.8 Flash (High)"})
+	testHome(t, map[string]any{"model": "Gemini 4 Hydrogen (High)"})
 	p := newTestPanel(t)
 
 	lines := plainLines(p.Panel)
 	if len(lines) < 6 {
 		t.Fatalf("the panel rendered %d lines, want the header and at least one row", len(lines))
 	}
-	// "> " + 16-char label + pad to col 30 + " (current)"
-	if lines[5] != "> Gemini 3.8 Flash             (current)" {
+	// "> " + 17-char label + pad to col 30 + " (current)"
+	if lines[5] != "> Gemini 4 Hydrogen            (current)" {
 		t.Errorf("row = %q", lines[5])
 	}
 }
@@ -250,11 +250,11 @@ func TestPanelLayoutPadsCurrentColumn(t *testing.T) {
 // ---- the effort slider ----------------------------------------------------
 
 // TestPanelLeftRightAdvancesEffort pins the basic wrap semantics: from a
-// starting medium position, → moves to high; one more → wraps to low (the
-// cycle's defining behaviour); one ← wraps back to high.
+// starting medium position, → moves through high and xhigh before wrapping
+// to low; one ← wraps back to xhigh.
 func TestPanelLeftRightAdvancesEffort(t *testing.T) {
 	isolateCatalogue(t)
-	testHome(t, map[string]any{"model": "Gemini 3.8 Flash (Medium)"})
+	testHome(t, map[string]any{"model": "Gemini 4 Hydrogen (Medium)"})
 	p := newTestPanel(t)
 	if p.EffortCursor() != effortpanel.EffortMedium {
 		t.Fatalf("seed effort cursor = %d, want %d (medium)",
@@ -267,8 +267,10 @@ func TestPanelLeftRightAdvancesEffort(t *testing.T) {
 		why  string
 	}{
 		{tea.KeyRight, effortpanel.EffortHigh, "medium → right → high"},
-		{tea.KeyRight, effortpanel.EffortLow, "high → right → low (wrap)"},
-		{tea.KeyLeft, effortpanel.EffortHigh, "low → left → high (wrap)"},
+		{tea.KeyRight, 3, "high → right → xhigh"},
+		{tea.KeyRight, effortpanel.EffortLow, "xhigh → right → low (wrap)"},
+		{tea.KeyLeft, 3, "low → left → xhigh (wrap)"},
+		{tea.KeyLeft, effortpanel.EffortHigh, "xhigh → left → high"},
 		{tea.KeyLeft, effortpanel.EffortMedium, "high → left → medium"},
 		{tea.KeyRight, effortpanel.EffortHigh, "medium → right → high"},
 		{tea.KeyLeft, effortpanel.EffortMedium, "high → left → medium"},
@@ -288,18 +290,20 @@ func TestPanelLeftRightAdvancesEffort(t *testing.T) {
 // each ←/→ must write the new catalogue slug to settings.json.
 func TestPanelLeftRightPersistsToDisk(t *testing.T) {
 	isolateCatalogue(t)
-	dir := testHome(t, map[string]any{"model": "Gemini 3.8 Flash (Medium)"})
+	dir := testHome(t, map[string]any{"model": "Gemini 4 Hydrogen (Medium)"})
 	p := newTestPanel(t)
 
 	expected := []struct {
 		want string
 		why  string
 	}{
-		{"gemini-3.8-flash-high", "medium → right → high"},
-		{"gemini-3.8-flash-low", "high → right → low (wrap)"},
-		{"gemini-3.8-flash-medium", "low → right → medium"},
-		{"gemini-3.8-flash-high", "medium → right → high"},
-		{"gemini-3.8-flash-low", "high → right → low (wrap again)"},
+		{"gemini-4-hydrogen-high", "medium → right → high"},
+		{"gemini-4-hydrogen-xhigh", "high → right → xhigh"},
+		{"gemini-4-hydrogen-low", "xhigh → right → low (wrap)"},
+		{"gemini-4-hydrogen-medium", "low → right → medium"},
+		{"gemini-4-hydrogen-high", "medium → right → high"},
+		{"gemini-4-hydrogen-xhigh", "high → right → xhigh"},
+		{"gemini-4-hydrogen-low", "xhigh → right → low (wrap again)"},
 	}
 	for i, s := range expected {
 		p.HandleKey(tea.Key{Code: tea.KeyRight})
@@ -313,10 +317,12 @@ func TestPanelLeftRightPersistsToDisk(t *testing.T) {
 		want string
 		why  string
 	}{
-		{"gemini-3.8-flash-high", "low → left → high (wrap)"},
-		{"gemini-3.8-flash-medium", "high → left → medium"},
-		{"gemini-3.8-flash-low", "medium → left → low"},
-		{"gemini-3.8-flash-high", "low → left → high (wrap)"},
+		{"gemini-4-hydrogen-xhigh", "low → left → xhigh (wrap)"},
+		{"gemini-4-hydrogen-high", "xhigh → left → high"},
+		{"gemini-4-hydrogen-medium", "high → left → medium"},
+		{"gemini-4-hydrogen-low", "medium → left → low"},
+		{"gemini-4-hydrogen-xhigh", "low → left → xhigh (wrap)"},
+		{"gemini-4-hydrogen-high", "xhigh → left → high"},
 	}
 	for i, s := range wantReverse {
 		p.HandleKey(tea.Key{Code: tea.KeyLeft})
@@ -331,32 +337,33 @@ func TestPanelLeftRightPersistsToDisk(t *testing.T) {
 // the session follows the persisted model on the very next frame.
 func TestPanelLeftRightHandsOverTheLabel(t *testing.T) {
 	isolateCatalogue(t)
-	testHome(t, map[string]any{"model": "Gemini 3.8 Flash (Low)"})
+	testHome(t, map[string]any{"model": "Gemini 4 Hydrogen (Low)"})
 	p := newTestPanel(t)
 
 	p.HandleKey(tea.Key{Code: tea.KeyRight}) // low → medium
-	if p.applied != "Gemini 3.8 Flash (Medium)" {
+	if p.applied != "Gemini 4 Hydrogen (Medium)" {
 		t.Errorf("after +1 from low: the label = %q, want %q",
-			p.applied, "Gemini 3.8 Flash (Medium)")
+			p.applied, "Gemini 4 Hydrogen (Medium)")
 	}
 
 	p.HandleKey(tea.Key{Code: tea.KeyRight}) // medium → high
-	if p.applied != "Gemini 3.8 Flash (High)" {
+	if p.applied != "Gemini 4 Hydrogen (High)" {
 		t.Errorf("after +1 from medium: the label = %q, want %q",
-			p.applied, "Gemini 3.8 Flash (High)")
+			p.applied, "Gemini 4 Hydrogen (High)")
 	}
 
 	p.HandleKey(tea.Key{Code: tea.KeyLeft}) // high → medium
-	if p.applied != "Gemini 3.8 Flash (Medium)" {
+	if p.applied != "Gemini 4 Hydrogen (Medium)" {
 		t.Errorf("after -1 from high: the label = %q, want %q",
-			p.applied, "Gemini 3.8 Flash (Medium)")
+			p.applied, "Gemini 4 Hydrogen (Medium)")
 	}
 
 	p.HandleKey(tea.Key{Code: tea.KeyRight}) // back to high
-	p.HandleKey(tea.Key{Code: tea.KeyRight}) // high → low (wrap)
-	if p.applied != "Gemini 3.8 Flash (Low)" {
+	p.HandleKey(tea.Key{Code: tea.KeyRight}) // high → xhigh
+	p.HandleKey(tea.Key{Code: tea.KeyRight}) // xhigh → low (wrap)
+	if p.applied != "Gemini 4 Hydrogen (Low)" {
 		t.Errorf("after wrap to low: the label = %q, want %q",
-			p.applied, "Gemini 3.8 Flash (Low)")
+			p.applied, "Gemini 4 Hydrogen (Low)")
 	}
 }
 
@@ -364,7 +371,7 @@ func TestPanelLeftRightHandsOverTheLabel(t *testing.T) {
 // produces a bar whose active marker `◉` position reflects the new cursor.
 func TestPanelLeftRightRerendersTheSlider(t *testing.T) {
 	isolateCatalogue(t)
-	testHome(t, map[string]any{"model": "Gemini 3.8 Flash (Medium)"})
+	testHome(t, map[string]any{"model": "Gemini 4 Hydrogen (Medium)"})
 	p := newTestPanel(t)
 
 	at := func(level int) int {
@@ -422,19 +429,27 @@ func TestPanelLeftRightIsInertOnAFixedRow(t *testing.T) {
 // the row that offers tiers and is inert everywhere else.
 func TestPanelEffortCyclesOnTheTieredRowOnly(t *testing.T) {
 	isolateCatalogue(t)
-	dir := testHome(t, map[string]any{"model": "Gemini 3.8 Flash (Medium)"})
+	dir := testHome(t, map[string]any{"model": "Gemini 4 Hydrogen (Medium)"})
 	p := newTestPanel(t)
 
 	p.HandleKey(tea.Key{Code: tea.KeyRight})
 	if p.EffortCursor() != effortpanel.EffortHigh {
 		t.Errorf("gemini right: effort cursor = %d, want %d", p.EffortCursor(), effortpanel.EffortHigh)
 	}
-	p.HandleKey(tea.Key{Code: tea.KeyRight}) // wrap high → low
+	p.HandleKey(tea.Key{Code: tea.KeyRight}) // high → xhigh
+	if p.EffortCursor() != 3 {
+		t.Fatalf("high → right = %d, want 3 (xhigh)", p.EffortCursor())
+	}
+	p.HandleKey(tea.Key{Code: tea.KeyRight}) // wrap xhigh → low
 	if p.EffortCursor() != effortpanel.EffortLow {
 		t.Errorf("gemini right wrap: effort cursor = %d, want %d (wraps low)",
 			p.EffortCursor(), effortpanel.EffortLow)
 	}
-	p.HandleKey(tea.Key{Code: tea.KeyLeft}) // wrap low → high
+	p.HandleKey(tea.Key{Code: tea.KeyLeft}) // wrap low → xhigh
+	if p.EffortCursor() != 3 {
+		t.Fatalf("low → left = %d, want 3 (xhigh)", p.EffortCursor())
+	}
+	p.HandleKey(tea.Key{Code: tea.KeyLeft}) // xhigh → high
 	if p.EffortCursor() != effortpanel.EffortHigh {
 		t.Errorf("gemini left wrap: effort cursor = %d, want %d (wraps high)",
 			p.EffortCursor(), effortpanel.EffortHigh)
@@ -477,19 +492,19 @@ func sameSettings(a, b map[string]any) bool {
 
 // TestPanelSelectPersistsTheSlugAndHandsOverTheLabel pins Enter's effect:
 // the catalogue slug goes to settings.json while the session takes the
-// display label, so the status row reads "Gemini 3.8 Flash".
+// display label, so the status row reads "Gemini 4 Hydrogen".
 func TestPanelSelectPersistsTheSlugAndHandsOverTheLabel(t *testing.T) {
 	isolateCatalogue(t)
-	dir := testHome(t, map[string]any{"model": "Gemini 3.8 Flash (High)"})
+	dir := testHome(t, map[string]any{"model": "Gemini 4 Hydrogen (High)"})
 	p := newTestPanel(t)
 
 	p.HandleKey(tea.Key{Code: tea.KeyLeft}) // high → medium
 	p.HandleKey(tea.Key{Code: tea.KeyEnter})
-	if got := settingsModel(t, dir); got != "gemini-3.8-flash-medium" {
-		t.Errorf("persisted model = %q, want gemini-3.8-flash-medium", got)
+	if got := settingsModel(t, dir); got != "gemini-4-hydrogen-medium" {
+		t.Errorf("persisted model = %q, want gemini-4-hydrogen-medium", got)
 	}
-	if p.applied != "Gemini 3.8 Flash (Medium)" {
-		t.Errorf("the label = %q, want %q", p.applied, "Gemini 3.8 Flash (Medium)")
+	if p.applied != "Gemini 4 Hydrogen (Medium)" {
+		t.Errorf("the label = %q, want %q", p.applied, "Gemini 4 Hydrogen (Medium)")
 	}
 	if p.closed != 1 {
 		t.Errorf("the panel closed %d times, want 1", p.closed)
@@ -500,7 +515,7 @@ func TestPanelSelectPersistsTheSlugAndHandsOverTheLabel(t *testing.T) {
 // Enter leaves settings.json alone.
 func TestPanelArgonIsNotSelectable(t *testing.T) {
 	isolateCatalogue(t)
-	dir := testHome(t, map[string]any{"model": "Gemini 3.8 Flash (High)"})
+	dir := testHome(t, map[string]any{"model": "Gemini 4 Hydrogen (High)"})
 	p := newTestPanel(t)
 
 	// The Argon row's index is looked up rather than hardcoded: the
@@ -520,7 +535,7 @@ func TestPanelArgonIsNotSelectable(t *testing.T) {
 	if label := p.selectModel(); label != "" {
 		t.Errorf("selectModel on Argon = %q, want \"\"", label)
 	}
-	if got := settingsModel(t, dir); got != "Gemini 3.8 Flash (High)" {
+	if got := settingsModel(t, dir); got != "Gemini 4 Hydrogen (High)" {
 		t.Errorf("settings model changed to %q; Argon must be inert", got)
 	}
 	// Enter must still be swallowed (it closes the panel).
@@ -539,7 +554,6 @@ func TestPanelDimRowsUnavailableReasons(t *testing.T) {
 	}{
 		{"Gemini 4 Carbon", "Gemini 4 Carbon is currently available to Ultra plan subscribers."},
 		{"Gemini 4 Argon", "Gemini 4 Argon is currently available to Ultra and paid Pro plan subscribers."},
-		{"Gemini 4 Hydrogen", "Gemini 4 Hydrogen is currently available to paid Pro and Ultra subscribers."},
 		{"Gemini 4 Neon", "Gemini 4 Neon is currently available to paid Pro and Ultra subscribers."},
 	}
 
@@ -719,8 +733,8 @@ func TestPanelRowCountFollowsTheRows(t *testing.T) {
 	p := newTestPanel(t)
 
 	n := p.RowCount()
-	if n != 10 {
-		t.Fatalf("row count = %d, want 10 (eight reference rows + two configured)", n)
+	if n != len(Rows)+2 {
+		t.Fatalf("row count = %d, want %d (builtin rows + two configured)", n, len(Rows)+2)
 	}
 	// Walk to the last row the way a user does.
 	for i := 0; i < n+3; i++ {
@@ -924,15 +938,15 @@ func TestModelPickerWindowingPagination(t *testing.T) {
 	testHome(t, map[string]any{})
 	p := newTestPanel(t)
 
-	// Total rows = 8 reference + 5 configured = 13 rows.
-	if p.RowCount() != 13 {
-		t.Fatalf("row count = %d, want 13", p.RowCount())
+	// Total rows = 7 builtin + 5 configured = 12 rows.
+	if p.RowCount() != 12 {
+		t.Fatalf("row count = %d, want 12", p.RowCount())
 	}
 
-	// At height 20, VisibleRowsFor(20, 13) = 3 rows.
+	// At height 20, VisibleRowsFor(20, 12) = 3 rows.
 	lines := p.Lines(20)
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "[1-3 of 13 items]") {
+	if !strings.Contains(joined, "[1-3 of 12 items]") {
 		t.Errorf("height 20 lines missing pagination indicator:\n%s", joined)
 	}
 
@@ -945,16 +959,16 @@ func TestModelPickerWindowingPagination(t *testing.T) {
 	p.SetCursor(4) // 5th row (0-indexed)
 	scrolledLines := p.Lines(20)
 	scrolledJoined := strings.Join(scrolledLines, "\n")
-	if !strings.Contains(scrolledJoined, "[3-5 of 13 items]") {
+	if !strings.Contains(scrolledJoined, "[3-5 of 12 items]") {
 		t.Errorf("after moving cursor, pagination indicator not updated:\n%s", scrolledJoined)
 	}
 
-	// Reset cursor to 0. At height 40, max visible is 7. Total 13 rows -> [1-7 of 13 items].
+	// Reset cursor to 0. At height 40, max visible is 7. Total 12 rows -> [1-7 of 12 items].
 	p.SetCursor(0)
 	lines40 := p.Lines(40)
 	joined40 := strings.Join(lines40, "\n")
-	if !strings.Contains(joined40, "[1-7 of 13 items]") {
-		t.Errorf("height 40 lines missing [1-7 of 13 items]:\n%s", joined40)
+	if !strings.Contains(joined40, "[1-7 of 12 items]") {
+		t.Errorf("height 40 lines missing [1-7 of 12 items]:\n%s", joined40)
 	}
 	// At height 40, Effort slider should be present for Gemini row (cursor at 0).
 	if !strings.Contains(joined40, "Effort") || !strings.Contains(joined40, "←/→") {

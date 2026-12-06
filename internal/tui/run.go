@@ -216,7 +216,7 @@ func renderTUIWithFlags(w io.Writer, fs *flag.FlagSet) error {
 	if email == "" {
 		_, email = accounts.Current()
 	}
-	model := "Gemini 3.8 Flash (High)"
+	model := modelcatalog.DefaultModel
 	// The tier is filled in once the server names it; until then the
 	// banner shows the email alone.
 	tier := ""

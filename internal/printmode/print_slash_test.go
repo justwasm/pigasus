@@ -66,7 +66,7 @@ func TestDispatchPrintSlash_LocalCommands(t *testing.T) {
 		{"/hooks", ""},
 		{"/agents", ""},
 		{"/changelog", printSlashChangelog},
-		{"/model", "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"},
+		{"/model", "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"},
 	}
 	for _, tc := range cases {
 		res := dispatchPrintSlash(tc.prompt, fs)

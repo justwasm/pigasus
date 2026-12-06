@@ -62,7 +62,7 @@ func TestPanelLinesLayout(t *testing.T) {
 		},
 	}
 	for _, tc := range tests {
-		p := New(Seams{Current: func() string { return "high" }})
+		p := New(Seams{Tiers: func() []string { return []string{"low", "medium", "high"} }, Current: func() string { return "high" }})
 		p.SetCursor(tc.level)
 		got := plainLines(p)
 		if got[0] != "Set Effort" {
@@ -96,7 +96,7 @@ func TestPanelLinesLayout(t *testing.T) {
 	// Exactly one level carries "(current)" — the one matching the
 	// session's effort (high).
 	for _, level := range []int{EffortLow, EffortMedium, EffortHigh} {
-		p := New(Seams{Current: func() string { return "high" }})
+		p := New(Seams{Tiers: func() []string { return []string{"low", "medium", "high"} }, Current: func() string { return "high" }})
 		p.SetCursor(level)
 		n := strings.Count(plainLines(p)[4], "(current)")
 		if level == EffortHigh && n != 1 {
@@ -185,7 +185,7 @@ func TestPanelKeysApplyAndClose(t *testing.T) {
 
 // The lit run stops at the active ◉; the 14 cells after it are dim.
 func TestEffortBarColourBoundary(t *testing.T) {
-	on, off := EffortBarSegments(EffortLow)
+	on, off := EffortBarSegmentsN(EffortLow, 3)
 	if on != strings.Repeat(" ", 7)+"◉" {
 		t.Errorf("low on-run = %q", on)
 	}
@@ -193,7 +193,7 @@ func TestEffortBarColourBoundary(t *testing.T) {
 		t.Errorf("low off-run = %q", off)
 	}
 
-	on, off = EffortBarSegments(EffortMedium)
+	on, off = EffortBarSegmentsN(EffortMedium, 3)
 	if !strings.HasSuffix(on, "◉") || strings.Contains(on, "─") {
 		t.Errorf("medium on-run = %q", on)
 	}
@@ -201,7 +201,7 @@ func TestEffortBarColourBoundary(t *testing.T) {
 		t.Errorf("medium off-run = %q", off)
 	}
 
-	on, off = EffortBarSegments(EffortHigh)
+	on, off = EffortBarSegmentsN(EffortHigh, 3)
 	if off != strings.Repeat(" ", 7) {
 		t.Errorf("high off-run = %q", off)
 	}

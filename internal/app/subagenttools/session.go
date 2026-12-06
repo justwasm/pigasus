@@ -16,6 +16,7 @@ import (
 	taskregistry "github.com/justwasm/pigasus/internal/app/task"
 	"github.com/justwasm/pigasus/internal/core/confhome"
 	"github.com/justwasm/pigasus/internal/features/checkpoint"
+	"github.com/justwasm/pigasus/internal/features/models/catalog"
 )
 
 // SubagentMessage represents a single message in the subagent transcript.
@@ -510,7 +511,7 @@ func invModel(inv Invocation, deps Deps) string {
 	case "pro":
 		return "gemini-4-argon"
 	case "flash", "flash_lite":
-		return "gemini-3.8-flash"
+		return catalog.DefaultModelID
 	default:
 		return m
 	}

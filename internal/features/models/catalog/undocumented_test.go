@@ -1,15 +1,9 @@
 // undocumented_test.go — the gate and the row for the model the CloudCode
 // endpoint serves without advertising.
 //
-// The three things pinned here:
-//
-//  1. a stock run (Google's own host, or a loopback harness) lists nothing
-//     extra — the reference's catalogue stays byte-comparable;
-//  2. a run talking to a reverse-proxied CloudCode host lists the Sonar row,
-//     and the row is selectable by id and by label;
-//  3. the row is a fixed model: it publishes no reasoning tier, so the /effort
-//     slider stays off and an explicit --effort conflicts, the way the
-//     reference's own tier-spelled ids do.
+// Sonar is additional to the normal Hydrogen family and enabled by default.
+// Its tiers resolve through the catalogue, and an explicit opt-out hides every
+// builtin spelling without removing user-configured models.
 package catalog
 
 import (
@@ -19,7 +13,7 @@ import (
 )
 
 // withGate puts the gate in a known state: the explicit switch, and the
-// CloudCode host the auto rule looks at.
+// CloudCode host (which must not affect the default).
 func withGate(t *testing.T, env, cloudCodeURL string) {
 	t.Helper()
 	configtest.Isolate(t)
@@ -156,5 +150,59 @@ func TestReferenceModelsIsUntouched(t *testing.T) {
 				t.Fatalf("ReferenceModels() carries %s with the gate %q", SonarModelID, env)
 			}
 		}
+	}
+}
+
+// TestSonarDefaultIsHostIndependent keeps Sonar additional on stock and relayed runs.
+func TestSonarDefaultIsHostIndependent(t *testing.T) {
+	for _, host := range []string{"", "https://daily-cloudcode-pa.googleapis.com", "http://127.0.0.1:8080", "https://relay.example.com"} {
+		t.Run(host, func(t *testing.T) {
+			withGate(t, "", host)
+			if !UndocumentedModelsEnabled() || !containsRow(t) {
+				t.Fatal("Sonar not enabled by default")
+			}
+			if !ModelAvailable("gemini-4-hydrogen-high") || DefaultModel != "Gemini 4 Hydrogen (High)" {
+				t.Fatal("Sonar replaced normal Hydrogen")
+			}
+		})
+	}
+}
+
+// TestSonarOptOutRejectsAliases ensures saved names cannot bypass explicit opt-out.
+func TestSonarOptOutRejectsAliases(t *testing.T) {
+	for _, off := range []string{"0", "false", "off", "no", "disable", "disabled", " FALSE "} {
+		t.Run(off, func(t *testing.T) {
+			withGate(t, off, "https://relay.example.com")
+			names := []string{"gemini-4-sonar", "hydrogen-sonar", "gemini 4 hydrogen sonar"}
+			for _, row := range undocumentedModels {
+				names = append(names, row.ID, row.Label)
+			}
+			for _, name := range names {
+				if CanonicalModelLabel(name) != "" || ModelAvailable(name) {
+					t.Errorf("disabled Sonar name %q still available", name)
+				}
+				if got, from := ResolveEffectiveModel(name); got != DefaultModel || from != name {
+					t.Errorf("effective(%q) = %q, %q; want fallback", name, got, from)
+				}
+				if got, err := ResolveModelSelection(name, ""); err == nil || got != "" {
+					t.Errorf("selection(%q) = %q, %v; want refusal", name, got, err)
+				}
+			}
+		})
+	}
+}
+
+// TestConfiguredSonarSurvivesOptOut preserves user configuration with the same id.
+func TestConfiguredSonarSurvivesOptOut(t *testing.T) {
+	withGate(t, "off", "")
+	configtest.WriteProviders(t, `{"providers":{"custom":{"type":"openai","base_url":"https://host/v1","models":[{"id":"gemini-4-hydrogen-sonar","name":"Custom Sonar","model":"upstream-sonar","reasoning_efforts":["low","high"],"reasoning_effort":"low"}]}}}`)
+	if got, from := ResolveEffectiveModel(SonarModelID); got != "Custom Sonar (Low)" || from != "" {
+		t.Errorf("effective configured Sonar = %q, %q", got, from)
+	}
+	if got, err := ResolveModelSelection(SonarModelID, ""); err != nil || got != SonarModelLowID {
+		t.Errorf("configured Sonar selection = %q, %v", got, err)
+	}
+	if got, err := ResolveModelSelection(SonarModelID, "low"); err != nil || got != SonarModelLowID {
+		t.Errorf("configured Sonar effort = %q, %v", got, err)
 	}
 }

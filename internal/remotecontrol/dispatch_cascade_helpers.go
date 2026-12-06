@@ -34,6 +34,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justwasm/pigasus/internal/features/models/catalog"
 	"github.com/justwasm/pigasus/internal/remotecontrol/cascades"
 	"github.com/justwasm/pigasus/internal/remotecontrol/rpc"
 )
@@ -138,7 +139,7 @@ func decodeSendRemoteAgentCascadeMessageParams(params json.RawMessage) (*sendRem
 func buildSendPrompt(c *cascades.Cascade, p *sendRemoteAgentCascadeMessageParams) cascades.Prompt {
 	model := firstNonEmpty(p.Model, c.Model)
 	if model == "" {
-		model = "gemini-3.8-flash-high"
+		model = catalog.DefaultModelID
 	}
 	return cascades.Prompt{
 		ConversationID: c.ConversationID,

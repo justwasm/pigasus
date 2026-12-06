@@ -81,8 +81,8 @@ func availableAHPModels() []ahptypes.SessionModelInfo {
 	}
 	if len(res) == 0 {
 		res = append(res, ahptypes.SessionModelInfo{
-			Id:   "gemini-3.8-flash",
-			Name: "Gemini 3.8 Flash",
+			Id:   catalog.DefaultModelID,
+			Name: catalog.DefaultModel,
 		})
 	}
 	return res

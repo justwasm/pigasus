@@ -71,7 +71,7 @@ func TestPanel_RowsListProvidersModelsAndBuiltins(t *testing.T) {
 	}
 	var builtin bool
 	for _, r := range rows {
-		if r.Kind == RowBuiltin && r.Model == "gemini-3.8-flash-high" {
+		if r.Kind == RowBuiltin && r.Model == "gemini-4-hydrogen-high" {
 			builtin = true
 		}
 	}

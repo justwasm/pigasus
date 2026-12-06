@@ -99,7 +99,7 @@ func resolveModelName(modelName string) string {
 	if configured := defaultConfiguredModel(); configured != "" {
 		return configured
 	}
-	return "gemini-3.8-flash-high"
+	return catalog.DefaultModelID
 }
 
 // defaultConfiguredModel returns the model the user selected in settings.json,
@@ -130,7 +130,7 @@ func defaultConfiguredModel() string {
 
 // hostListModels returns models supported by reference, filtered by backend.
 //
-// The reference's own catalogue comes first: Gemini 3.8 Flash (High)
+// The reference's own catalogue comes first: Gemini 4 Hydrogen (High)
 // is the reference default model and the top recommendation in the Web UI picker.
 // The user's configured models follow.
 //
@@ -147,21 +147,21 @@ func hostListModels(backend, filter, defaultModel string) ([]remotecontrol.Model
 
 	targetDefault := strings.TrimSpace(os.Getenv("OPENAGY_MODEL"))
 	if targetDefault == "" {
-		targetDefault = "gemini-3.8-flash-high"
+		targetDefault = catalog.DefaultModelID
 	}
 
 	out := make([]remotecontrol.ModelInfo, 0, 16)
 	defaultSet := false
 
-	// Reference models come first so the default reference model (Gemini 3.8 Flash High)
+	// Reference models come first so the default reference model (Gemini 4 Hydrogen High)
 	// is the top choice in the model picker.
-	entries := catalog.ReferenceModels()
+	entries := catalog.ReferenceServedModels()
 	for _, e := range entries {
 		// The reference's own catalogue states nothing about pictures:
 		// the family table decides (remotecontrol.modelTakesImages).
 		isDef := false
 		if !defaultSet {
-			isDef = strings.EqualFold(e.ID, targetDefault) || (targetDefault == "gemini-3.8-flash-high" && e.ID == "gemini-3.8-flash-high")
+			isDef = strings.EqualFold(e.ID, targetDefault) || strings.EqualFold(e.Label, targetDefault)
 			if isDef {
 				defaultSet = true
 			}

@@ -17,7 +17,6 @@ type BaseModelSpec struct {
 
 // BaseModelEfforts maps a base model slug to its BaseModelSpec.
 var BaseModelEfforts = map[string]BaseModelSpec{
-	"gemini-3.8-flash":        {Levels: []string{"low", "medium", "high"}, Def: "high"},
 	"gemini-4-carbon":         {Levels: []string{"low", "medium", "high"}, Def: "high"},
 	"gemini-4-hydrogen":       {Levels: []string{"low", "medium", "high", "xhigh"}, Def: "high"},
 	"gemini-4-hydrogen-sonar": {Levels: []string{"low", "medium", "high", "xhigh"}, Def: "high"},
@@ -26,7 +25,7 @@ var BaseModelEfforts = map[string]BaseModelSpec{
 }
 
 // ReferenceEffortTiers are the reasoning tiers the reference's own
-// three-tier model publishes.
+// default model publishes.
 //
 // The /effort slider draws the tiers the catalogue publishes, so the list
 // is the catalogue's and not the slider's: the slider asks, and the answer
@@ -35,7 +34,7 @@ var BaseModelEfforts = map[string]BaseModelSpec{
 // (models.EffortLevels) — and the slider's geometry is written for any
 // number of tiers.
 func ReferenceEffortTiers() []string {
-	return BaseModelEfforts["gemini-3.8-flash"].Levels
+	return BaseModelEfforts[models.BaseModelID(DefaultModelID)].Levels
 }
 
 // ResolveDefaultEffort returns the effort the CLI should pick when
@@ -154,7 +153,7 @@ func baseModelSpec(name string) (BaseModelSpec, bool) {
 }
 
 func resolveModelWithEffort(model, effort string) (string, error) {
-	base := "gemini-3.8-flash"
+	base := models.BaseModelID(DefaultModelID)
 	if model != "" {
 		if _, ok := baseModelSpec(model); ok {
 			base = model
@@ -193,17 +192,14 @@ func resolveModelWithoutEffort(model string) (string, error) {
 	if model == "" {
 		return "", nil
 	}
-	if spec, ok := baseModelSpec(model); ok {
-		if def := ResolveDefaultEffort(spec); def != "" {
-			return model + "-" + def, nil
+	if base := ModelSlug(model); base != "" {
+		if spec, ok := baseModelSpec(base); ok {
+			if def := ResolveDefaultEffort(spec); def != "" {
+				return base + "-" + def, nil
+			}
 		}
 	}
 	if id, ok := CatalogueID(model); ok {
-		if spec, ok := baseModelSpec(id); ok {
-			if def := ResolveDefaultEffort(spec); def != "" {
-				return id + "-" + def, nil
-			}
-		}
 		return id, nil
 	}
 	// A model the user configured, with tiers: its bare id stands for

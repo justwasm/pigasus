@@ -26,9 +26,9 @@ func TestEffortBarSegmentsLevels(t *testing.T) {
 }
 
 func TestEffortBarSegmentsBounds(t *testing.T) {
-	litHigh, dimHigh := EffortBarSegments(EffortHigh)
+	litHigh, dimHigh := EffortBarSegmentsN(EffortHigh, 3)
 	for _, bad := range []int{-5, -1, 3, 10} {
-		lit, dim := EffortBarSegments(bad)
+		lit, dim := EffortBarSegmentsN(bad, 3)
 		if lit != litHigh || dim != dimHigh {
 			t.Errorf("level %d did not default to EffortHigh", bad)
 		}
@@ -37,7 +37,7 @@ func TestEffortBarSegmentsBounds(t *testing.T) {
 
 func TestEffortSliderBar(t *testing.T) {
 	colours := [3]string{PanelEffLowOpen, PanelEffMedOpen, PanelEffHighOpen}
-	lowBar := EffortSliderBar(EffortLow, colours)
+	lowBar := EffortSliderBarN(EffortLow, 3, colours[:])
 	if !strings.Contains(lowBar, PanelGray238+"◂"+PanelGray238C) {
 		t.Errorf("lowBar should have dim left arrow: %q", lowBar)
 	}
@@ -45,7 +45,7 @@ func TestEffortSliderBar(t *testing.T) {
 		t.Errorf("lowBar should have lit right arrow: %q", lowBar)
 	}
 
-	highBar := EffortSliderBar(EffortHigh, colours)
+	highBar := EffortSliderBarN(EffortHigh, 3, colours[:])
 	if !strings.Contains(highBar, palette.BlueOpen+"◂"+palette.BlueClose) {
 		t.Errorf("highBar should have lit left arrow: %q", highBar)
 	}
@@ -119,7 +119,7 @@ func TestEffortSliderBarMatchesTheReference(t *testing.T) {
 		{2, "  ◂        ●━━━━━━━━━━━━━━●━━━━━━━━━━━━━━◉        ▸"},
 	}
 	for _, c := range cases {
-		got := stripSGR(EffortSliderBar(c.level, colours))
+		got := stripSGR(EffortSliderBarN(c.level, 3, colours[:]))
 		if got != c.want {
 			t.Errorf("level %d: bar = %q, want %q", c.level, got, c.want)
 		}
@@ -132,7 +132,7 @@ func TestEffortSliderLabelsMatchTheReference(t *testing.T) {
 	colours := [3]string{PanelEffLowOpen, PanelEffMedOpen, PanelEffHighOpen}
 	want := "          low          medium          high      "
 	for level := 0; level < 3; level++ {
-		got := stripSGR(EffortSliderLabels(level, colours))
+		got := stripSGR(EffortSliderLabelsN(level, []string{"low", "medium", "high"}, colours[:]))
 		if got != want {
 			t.Errorf("level %d: labels = %q, want %q", level, got, want)
 		}
@@ -250,12 +250,32 @@ func TestEffortTiersComeFromTheCatalogue(t *testing.T) {
 			t.Errorf("EffortTiers[%d] = %q, want %q", i, EffortTiers[i], want[i])
 		}
 	}
-	if len(EffortTiers) != 3 {
-		t.Fatalf("the reference's slider has three places, got %v", EffortTiers)
+	if len(EffortTiers) != 4 {
+		t.Fatalf("the default Hydrogen slider has four places, got %v", EffortTiers)
 	}
-	for i, w := range []string{"low", "medium", "high"} {
+	for i, w := range []string{"low", "medium", "high", "xhigh"} {
 		if EffortTiers[i] != w {
 			t.Errorf("EffortTiers[%d] = %q, want %q", i, EffortTiers[i], w)
 		}
+	}
+}
+
+// TestDefaultHydrogenSliderRendersFourTiers pins the active default without changing historical captures.
+func TestDefaultHydrogenSliderRendersFourTiers(t *testing.T) {
+	p := New(Seams{Current: func() string { return "high" }})
+	lines := plainLines(p)
+	if got, want := lines[2], "  ◂      ●━━━━━━━━━━●━━━━━━━━━━◉──────────○      ▸"; got != want {
+		t.Errorf("default bar = %q, want %q", got, want)
+	}
+	if got, want := lines[3], "        low      medium      high       xhigh   "; got != want {
+		t.Errorf("default labels = %q, want %q", got, want)
+	}
+	p.SetCursor(3)
+	lines = plainLines(p)
+	if got, want := lines[2], "  ◂      ●━━━━━━━━━━●━━━━━━━━━━●━━━━━━━━━━◉      ▸"; got != want {
+		t.Errorf("xhigh bar = %q, want %q", got, want)
+	}
+	if raw := p.Lines()[2]; !strings.Contains(raw, PanelGray238+"▸"+PanelGray238C) {
+		t.Errorf("xhigh right arrow is not dim: %q", raw)
 	}
 }

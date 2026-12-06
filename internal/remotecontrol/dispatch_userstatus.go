@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/justwasm/pigasus/internal/features/auth"
+	"github.com/justwasm/pigasus/internal/features/models/catalog"
 	"github.com/justwasm/pigasus/internal/remotecontrol/rpc"
 )
 
@@ -90,14 +91,15 @@ func (d *Dispatcher) userStatusModels() []ModelInfo {
 	if len(models) > 0 {
 		return models
 	}
-	return []ModelInfo{
-		{ID: "gemini-3.8-flash-high", Label: "Gemini 3.8 Flash (High)", EffortSupported: true, Default: true},
-		{ID: "gemini-3.8-flash-medium", Label: "Gemini 3.8 Flash (Medium)", EffortSupported: true},
-		{ID: "gemini-3.8-flash-low", Label: "Gemini 3.8 Flash (Low)", EffortSupported: true},
-		{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6 (Thinking)", EffortSupported: true},
-		{ID: "claude-opus-4-6-thinking", Label: "Claude Opus 4.6 (Thinking)", EffortSupported: true},
-		{ID: "gpt-oss-120b-medium", Label: "GPT-OSS 120B (Medium)", EffortSupported: true},
+	for _, m := range catalog.ReferenceServedModels() {
+		models = append(models, ModelInfo{
+			ID:              m.ID,
+			Label:           m.Label,
+			EffortSupported: catalog.EffortAdjustableFor(m.ID),
+			Default:         m.ID == catalog.DefaultModelID,
+		})
 	}
+	return models
 }
 
 // userStatusClientModelConfigs renders the catalogue as the

@@ -497,7 +497,7 @@ func (m *RootModel) turnModel() string {
 	if m.session.model != "" {
 		return m.session.model
 	}
-	return "gemini-3.8-flash-high"
+	return modelcatalog.DefaultModelID
 }
 
 func (m *RootModel) streamPrompt(prompt string) tea.Cmd {

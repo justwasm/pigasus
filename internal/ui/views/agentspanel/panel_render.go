@@ -18,6 +18,7 @@ import (
 	taskregistry "github.com/justwasm/pigasus/internal/app/task"
 	"github.com/justwasm/pigasus/internal/core/confhome"
 	"github.com/justwasm/pigasus/internal/core/lifecycle"
+	"github.com/justwasm/pigasus/internal/features/models/catalog"
 	tuiviewport "github.com/justwasm/pigasus/internal/ui/foundations/viewport"
 	"github.com/justwasm/pigasus/internal/ui/tuilib"
 	"github.com/justwasm/pigasus/palette"
@@ -217,7 +218,7 @@ func BuildSubagentDetail(t *taskregistry.Task, width int, expanded bool, pending
 		model = fmt.Sprintf("%s (%s)", model, strings.Title(effort))
 	}
 	if model == "" {
-		model = "Gemini 3.8 Flash (High)"
+		model = catalog.DefaultModel
 	}
 
 	elapsed := "worked 0s"

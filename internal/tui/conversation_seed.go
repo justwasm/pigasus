@@ -288,7 +288,7 @@ func parseSubagentTaskRecord(subID, name, transcriptPath string) *taskregistry.T
 		Name:      name,
 		Kind:      taskregistry.KindSubagent,
 		State:     taskregistry.StateDone,
-		Model:     "Gemini 3.8 Flash (High)",
+		Model:     session.DefaultModel,
 		Prompt:    name,
 		StepCount: 2,
 	}

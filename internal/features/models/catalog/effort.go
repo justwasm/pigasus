@@ -60,10 +60,7 @@ func EffortTiersFor(name string) []string {
 	// ("gemini-3.8-flash-high"), so the table is keyed by the base id.
 	for _, n := range names {
 		baseID := models.BaseModelID(n)
-		if spec, ok := BaseModelEfforts[baseID]; ok {
-			if strings.HasPrefix(baseID, "gemini-4-hydrogen-sonar") && !UndocumentedModelsEnabled() {
-				continue
-			}
+		if spec, ok := baseModelSpec(baseID); ok {
 			return spec.Levels
 		}
 	}

@@ -73,7 +73,7 @@ func TestRenderHelpGeneralQuickRef(t *testing.T) {
 // quick reference and the keyboard line.
 func TestRenderHelpGeneral(t *testing.T) {
 	var b strings.Builder
-	RenderHelpGeneral(&b, "Gemini 3.8 Flash (High)", "Starter", "~/x", "u@t", "uuid")
+	RenderHelpGeneral(&b, "Gemini 4 Hydrogen (High)", "Starter", "~/x", "u@t", "uuid")
 	got := b.String()
 	for _, want := range []string{
 		"understands your codebase",
@@ -161,12 +161,12 @@ func TestRenderModelWarning(t *testing.T) {
 // part of the model's name and stays on the status row.
 func TestStripTier(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
-		{"Gemini 3.8 Flash (High)", "Gemini 3.8 Flash"},
+		{"Gemini 4 Hydrogen (High)", "Gemini 4 Hydrogen"},
 		{"Gemini 4 Hydrogen (XHigh)", "Gemini 4 Hydrogen"},
 		{"Claude Sonnet 4.6 (Thinking)", "Claude Sonnet 4.6 (Thinking)"},
 		{"DeepSeek V4.1 Flash (1017)", "DeepSeek V4.1 Flash (1017)"},
 		{"DeepSeek V4.1 Flash (alias)", "DeepSeek V4.1 Flash (alias)"},
-		{"Gemini 3.8 Flash", "Gemini 3.8 Flash"},
+		{"Gemini 4 Hydrogen", "Gemini 4 Hydrogen"},
 		{"Model (unclosed", "Model (unclosed"},
 	} {
 		if got := StripTier(tc.in); got != tc.want {

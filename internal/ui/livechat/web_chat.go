@@ -16,6 +16,7 @@ import (
 	"github.com/justwasm/pigasus/endpoints"
 	"github.com/justwasm/pigasus/geminicode"
 	accountrouting "github.com/justwasm/pigasus/internal/features/accounts/routing"
+	"github.com/justwasm/pigasus/internal/features/models/catalog"
 	"github.com/justwasm/pigasus/internal/infra/livevoice"
 )
 
@@ -41,9 +42,13 @@ var webHTTPClient = &http.Client{
 	Timeout: 90 * time.Second,
 }
 
+// normalizeCloudCodeModel supplies the active default while retaining explicit legacy wire spellings.
 func normalizeCloudCodeModel(model string) string {
 	model = strings.TrimSpace(model)
-	if model == "" || model == "gemini-3.8-flash" {
+	if model == "" {
+		return catalog.DefaultModelID
+	}
+	if model == "gemini-3.8-flash" {
 		return "gemini-3.8-flash-high"
 	}
 	return model
@@ -57,7 +62,7 @@ func HandleChat(ctx context.Context, w http.ResponseWriter, req *ChatRequest) er
 
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
-		model = "gemini-3.8-flash"
+		model = catalog.DefaultModelID
 	}
 
 	switch strings.ToLower(strings.TrimSpace(req.AuthMode)) {

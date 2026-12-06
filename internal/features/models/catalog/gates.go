@@ -54,11 +54,6 @@ var referenceGatedModels = []GatedModel{
 		Reason: "Gemini 4 Argon is currently available to Ultra and paid Pro plan subscribers",
 	},
 	{
-		ID:     "gemini-4-hydrogen-disabled",
-		Label:  "Gemini 4 Hydrogen",
-		Reason: "Gemini 4 Hydrogen is currently available to paid Pro and Ultra subscribers",
-	},
-	{
 		ID:     "gemini-4-neon-disabled",
 		Label:  "Gemini 4 Neon",
 		Reason: "Gemini 4 Neon is currently available to paid Pro and Ultra subscribers",

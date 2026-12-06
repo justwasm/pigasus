@@ -8,7 +8,7 @@ import (
 )
 
 // availableAll is the "Available models:" block the clone appends — the
-// fourteen the reference prints.
+// currently available builtin catalogue.
 //
 // The provider configuration is isolated in these tests, so the block is the
 // reference's own catalogue and nothing else: a test that depended on what
@@ -16,9 +16,10 @@ import (
 // everywhere else. A gated model is not in the block: the plan gate is not
 // an advertisement.
 const availableAll = "Available models:\n" +
-	"  Gemini 3.8 Flash (High)\n" +
-	"  Gemini 3.8 Flash (Medium)\n" +
-	"  Gemini 3.8 Flash (Low)\n" +
+	"  Gemini 4 Hydrogen (High)\n" +
+	"  Gemini 4 Hydrogen (Medium)\n" +
+	"  Gemini 4 Hydrogen (Low)\n" +
+	"  Gemini 4 Hydrogen (XHigh)\n" +
 	"  Gemini 3.7 Flash (High)\n" +
 	"  Gemini 3.7 Flash (Medium)\n" +
 	"  Gemini 3.7 Flash (Low)\n" +
@@ -31,8 +32,8 @@ const availableAll = "Available models:\n" +
 	"  Claude Opus 4.6 (Thinking)\n" +
 	"  GPT-OSS 120B (Medium)"
 
-// TestResolveModelSelection pins the 1.3.6 --model/--effort validation. Every
-// "wantErr" string below was captured verbatim from the reference binary.
+// TestResolveModelSelection pins --model/--effort validation against the
+// currently available builtin catalogue.
 func TestResolveModelSelection(t *testing.T) {
 	configtest.Isolate(t)
 	for _, tc := range []struct {
@@ -43,41 +44,40 @@ func TestResolveModelSelection(t *testing.T) {
 	}{
 		// Valid selections.
 		{"", "", "", ""},
-		{"gemini-3.8-flash", "", "gemini-3.8-flash-high", ""},
-		{"gemini-3.8-flash", "low", "gemini-3.8-flash-low", ""},
-		{"gemini-3.8-flash", "medium", "gemini-3.8-flash-medium", ""},
-		{"gemini-3.8-flash", "high", "gemini-3.8-flash-high", ""},
+		{"gemini-4-hydrogen", "", "gemini-4-hydrogen-high", ""},
+		{"gemini-4-hydrogen", "low", "gemini-4-hydrogen-low", ""},
+		{"gemini-4-hydrogen", "medium", "gemini-4-hydrogen-medium", ""},
+		{"gemini-4-hydrogen", "high", "gemini-4-hydrogen-high", ""},
 		{"gpt-oss-120b", "", "gpt-oss-120b-medium", ""},
 		{"gpt-oss-120b", "medium", "gpt-oss-120b-medium", ""},
-		{"gemini-3.8-flash-high", "", "gemini-3.8-flash-high", ""},
+		{"gemini-4-hydrogen-high", "", "gemini-4-hydrogen-high", ""},
 		{"claude-opus-4-6-thinking", "", "claude-opus-4-6-thinking", ""},
 		{"Claude Sonnet 4.6 (Thinking)", "", "claude-sonnet-4-6", ""},
-		{"Gemini 3.8 Flash (High)", "", "gemini-3.8-flash-high", ""},
+		{"Gemini 4 Hydrogen (High)", "", "gemini-4-hydrogen-high", ""},
 		// --effort with no --model resolves against the default base model.
-		{"", "low", "gemini-3.8-flash-low", ""},
-		{"", "high", "gemini-3.8-flash-high", ""},
+		{"", "low", "gemini-4-hydrogen-low", ""},
+		{"", "high", "gemini-4-hydrogen-high", ""},
 		// Unknown effort name.
 		{"", "bogus", "",
 			`error: invalid model selection (--model "" --effort "bogus"): invalid --effort "bogus" (valid: low, medium, high, xhigh, max)`},
 		// Known effort name the base model does not expose.
-		{"", "xhigh", "",
-			`error: invalid model selection (--model "" --effort "xhigh"): gemini-3.8-flash has no "xhigh" effort (available: low, medium, high)`},
+		{"", "xhigh", "gemini-4-hydrogen-xhigh", ""},
 		{"", "max", "",
-			`error: invalid model selection (--model "" --effort "max"): gemini-3.8-flash has no "max" effort (available: low, medium, high)`},
+			`error: invalid model selection (--model "" --effort "max"): gemini-4-hydrogen has no "max" effort (available: low, medium, high, xhigh)`},
 		{"gpt-oss-120b", "high", "",
 			`error: invalid model selection (--model "gpt-oss-120b" --effort "high"): gpt-oss-120b has no "high" effort (available: medium)`},
 		{"gpt-oss-120b", "low", "",
 			`error: invalid model selection (--model "gpt-oss-120b" --effort "low"): gpt-oss-120b has no "low" effort (available: medium)`},
 		// --effort with a full slug conflicts; with a label or an unknown name
 		// it is "not supported".
-		{"gemini-3.8-flash-high", "low", "",
-			`error: invalid model selection (--model "gemini-3.8-flash-high" --effort "low"): --model gemini-3.8-flash-high conflicts with --effort=low`},
-		{"Gemini 3.8 Flash (High)", "low", "",
-			`error: invalid model selection (--model "Gemini 3.8 Flash (High)" --effort "low"): --effort is not supported for model "Gemini 3.8 Flash (High)"`},
+		{"gemini-4-hydrogen-high", "low", "",
+			`error: invalid model selection (--model "gemini-4-hydrogen-high" --effort "low"): --model gemini-4-hydrogen-high conflicts with --effort=low`},
+		{"Gemini 4 Hydrogen (High)", "low", "",
+			`error: invalid model selection (--model "Gemini 4 Hydrogen (High)" --effort "low"): --effort is not supported for model "Gemini 4 Hydrogen (High)"`},
 		{"bogus", "low", "",
 			`error: invalid model selection (--model "bogus" --effort "low"): --effort is not supported for model "bogus"`},
-		{"Gemini 3.8 Flash", "low", "",
-			`error: invalid model selection (--model "Gemini 3.8 Flash" --effort "low"): --effort is not supported for model "Gemini 3.8 Flash"`},
+		{"Gemini 4 Hydrogen", "low", "",
+			`error: invalid model selection (--model "Gemini 4 Hydrogen" --effort "low"): --effort is not supported for model "Gemini 4 Hydrogen"`},
 		// Unknown model without --effort: message plus the available list.
 		{"Gemini", "", "",
 			"error: invalid model selection (--model \"Gemini\" --effort \"\"): model Gemini is not recognized as a known model or custom model in settings\n" + availableAll},
@@ -162,15 +162,15 @@ func TestCatalogueHelpers(t *testing.T) {
 	}
 }
 
-// TestReferenceEffortTiers pins the tiers the reference's own three-tier
+// TestReferenceEffortTiers pins the tiers the default builtin
 // model publishes — the set the /effort slider draws.
 //
 // The catalogue's closed vocabulary is five words wide (models.EffortLevels)
 // and a model the user configured may declare any of them, but the
-// reference publishes exactly three for Gemini 3.8 Flash.
+// default publishes four for Gemini 4 Hydrogen.
 func TestReferenceEffortTiers(t *testing.T) {
 	got := ReferenceEffortTiers()
-	want := []string{"low", "medium", "high"}
+	want := []string{"low", "medium", "high", "xhigh"}
 	if len(got) != len(want) {
 		t.Fatalf("ReferenceEffortTiers() = %v, want %v", got, want)
 	}

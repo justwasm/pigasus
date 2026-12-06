@@ -86,9 +86,9 @@ func TestModels_SignedIn(t *testing.T) {
 	}
 	// Every line after the banner is "<id>\t<label>".
 	for _, want := range []string{
-		"gemini-3.8-flash-high",
-		"gemini-3.8-flash-medium",
-		"gemini-3.8-flash-low",
+		"gemini-4-hydrogen-high",
+		"gemini-4-hydrogen-medium",
+		"gemini-4-hydrogen-low",
 		"claude-sonnet-4-6",
 	} {
 		if !strings.Contains(out, want) {

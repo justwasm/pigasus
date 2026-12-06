@@ -99,9 +99,9 @@ func extractHistory(session *mockremoteagent.CascadeSession) []cascades.HistoryT
 // model selection only affects its TUI, while the local mock decides which
 // provider credential actually serves the turn.
 type AgentHandlerConfig struct {
-	// Model is a reference model id/label (gemini-3.8-flash-high) or a
+	// Model is a reference model id/label (gemini-4-hydrogen-high) or a
 	// configured model name from providers.json. Empty reads
-	// OPENAGY_MODEL, then falls back to gemini-3.8-flash-high.
+	// OPENAGY_MODEL, then falls back to gemini-4-hydrogen-high.
 	Model string
 	// Workspace overrides the workspace URI the remote client sends.
 	Workspace string
@@ -123,9 +123,9 @@ func resolveAgentModel(requested string) (model string, reference bool, ok bool)
 		requested = strings.TrimSpace(os.Getenv("OPENAGY_MODEL"))
 	}
 	if requested == "" {
-		requested = "gemini-3.8-flash-high"
+		requested = catalog.DefaultModelID
 	}
-	for _, e := range catalog.ReferenceModels() {
+	for _, e := range catalog.ReferenceServedModels() {
 		if e.ID == requested || e.Label == requested {
 			return e.ID, true, true
 		}
@@ -199,7 +199,7 @@ func NewPigasusAgentTurnHandler(cfg AgentHandlerConfig) mockremoteagent.CustomTu
 			resolvedModel, reference, ok := resolveAgentModel(cfg.Model)
 			if !ok {
 				msg := fmt.Sprintf("Model %q is not available on this machine. "+
-					"Set --model to a reference model (for example gemini-3.8-flash-high) "+
+					"Set --model to a reference model (for example gemini-4-hydrogen-high) "+
 					"or configure the model in providers.json.", cfg.Model)
 				log.Printf("[AgentHandler] %s", msg)
 				session.AddStep("PLANNER_RESPONSE", msg, "", nil)

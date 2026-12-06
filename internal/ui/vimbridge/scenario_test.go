@@ -261,7 +261,7 @@ func newHarness() *harness {
 		editor:  &scenarioEditor{},
 		picker:  &scenarioPicker{},
 		atFile:  &scenarioAtFile{},
-		session: &scenarioSession{model: "Gemini 3.8 Flash (High)"},
+		session: &scenarioSession{model: "Gemini 4 Hydrogen (High)"},
 		history: &scenarioHistory{},
 		pastes:  &scenarioPastes{},
 		undo:    &scenarioUndo{},
@@ -567,10 +567,10 @@ func TestApplyModelArgumentResolves(t *testing.T) {
 
 func TestApplyModelArgumentAlreadySelected(t *testing.T) {
 	h := newHarness()
-	h.session.model = "Gemini 3.8 Flash (High)"
-	h.bridge.ApplyModelArgument("Gemini 3.8 Flash (High)")
+	h.session.model = "Gemini 4 Hydrogen (High)"
+	h.bridge.ApplyModelArgument("Gemini 4 Hydrogen (High)")
 	if len(h.host.responses) != 1 ||
-		!strings.Contains(h.host.responses[0], "Model already set to Gemini 3.8 Flash (High)") {
+		!strings.Contains(h.host.responses[0], "Model already set to Gemini 4 Hydrogen (High)") {
 		t.Fatalf("responses = %v", h.host.responses)
 	}
 	if h.host.cancels != 0 || len(h.host.persisted) != 0 {
@@ -604,7 +604,7 @@ func TestApplyModelArgumentReportsModelWarning(t *testing.T) {
 	h.bridge = New(Ports{
 		Input: h.editor,
 		Session: &scenarioSession{
-			model:   "Gemini 3.8 Flash (High)",
+			model:   "Gemini 4 Hydrogen (High)",
 			warning: `Model "X" is not configured. Falling back to mock shim.`,
 		},
 		Host:     h.host,

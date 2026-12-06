@@ -121,15 +121,15 @@ func TestSlashContent_ModelAndEffort(t *testing.T) {
 	m := newSlashModel(t)
 	m.handleSlashCommand("/model")
 	got := strings.Join(afterEcho(m), "\n")
-	want := "gemini-3.8-flash-high  Gemini 3.8 Flash (High)"
+	want := "gemini-4-hydrogen-high  Gemini 4 Hydrogen (High)"
 	if got != want {
 		t.Errorf("/model rendered %q, want %q", got, want)
 	}
 
 	m = newSlashModel(t)
-	m.session.flags = newStandardFlagSetForTest(t, []string{"--model", "gemini-3.8-flash", "--effort", "low"})
+	m.session.flags = newStandardFlagSetForTest(t, []string{"--model", "gemini-4-hydrogen", "--effort", "low"})
 	m.handleSlashCommand("/model")
-	if got := strings.Join(afterEcho(m), "\n"); got != "gemini-3.8-flash-low  Gemini 3.8 Flash (Low)" {
+	if got := strings.Join(afterEcho(m), "\n"); got != "gemini-4-hydrogen-low  Gemini 4 Hydrogen (Low)" {
 		t.Errorf("/model with --effort rendered %q", got)
 	}
 

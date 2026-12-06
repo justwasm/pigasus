@@ -134,7 +134,7 @@ func TestHostListModelsCarriesTheModelAttributes(t *testing.T) {
 	}
 }
 
-func TestHostListModelsDefaultsToGeminiFlashHigh(t *testing.T) {
+func TestHostListModelsDefaultsToHydrogenHigh(t *testing.T) {
 	configtest.WriteProviders(t, `{"providers": {"agw": {
 	  "type": "openai",
 	  "api_url": "https://gw.example/v1/chat/completions",
@@ -152,7 +152,7 @@ func TestHostListModelsDefaultsToGeminiFlashHigh(t *testing.T) {
 			break
 		}
 	}
-	if defModel != "gemini-3.8-flash-high" {
-		t.Errorf("default model = %q, want gemini-3.8-flash-high", defModel)
+	if defModel != "gemini-4-hydrogen-high" {
+		t.Errorf("default model = %q, want gemini-4-hydrogen-high", defModel)
 	}
 }

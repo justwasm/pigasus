@@ -26,16 +26,17 @@ func isolate(t *testing.T) {
 //
 // The six rows the reference printed at 1.4.6 are still there, in the
 // same order; the three families the reference's own binary carries
-// between Gemini 3.8 Flash and the Claude rows come with them
+// between Gemini 4 Hydrogen and the Claude rows come with them
 // (internal/features/models/catalog/reference_models_test.go pins the
 // catalogue itself).
 func TestRows_ListsTheCatalogue(t *testing.T) {
 	isolate(t)
 	rows := Rows()
 	want := []struct{ label, id string }{
-		{"Gemini 3.8 Flash (High)", "gemini-3.8-flash-high"},
-		{"Gemini 3.8 Flash (Medium)", "gemini-3.8-flash-medium"},
-		{"Gemini 3.8 Flash (Low)", "gemini-3.8-flash-low"},
+		{"Gemini 4 Hydrogen (High)", "gemini-4-hydrogen-high"},
+		{"Gemini 4 Hydrogen (Medium)", "gemini-4-hydrogen-medium"},
+		{"Gemini 4 Hydrogen (Low)", "gemini-4-hydrogen-low"},
+		{"Gemini 4 Hydrogen (XHigh)", "gemini-4-hydrogen-xhigh"},
 		{"Gemini 3.7 Flash (High)", "gemini-3.7-flash-high"},
 		{"Gemini 3.7 Flash (Medium)", "gemini-3.7-flash-medium"},
 		{"Gemini 3.7 Flash (Low)", "gemini-3.7-flash-low"},
@@ -104,8 +105,8 @@ func TestResolve_NamesNoModel(t *testing.T) {
 // reference's binary knows as well.
 func TestInvalidMessage_IsTheReferenceText(t *testing.T) {
 	isolate(t)
-	want := `Invalid model "zzz" (available: gemini-3.8-flash-high, ` +
-		`gemini-3.8-flash-medium, gemini-3.8-flash-low, gemini-3.7-flash-high, ` +
+	want := `Invalid model "zzz" (available: gemini-4-hydrogen-high, ` +
+		`gemini-4-hydrogen-medium, gemini-4-hydrogen-low, gemini-4-hydrogen-xhigh, gemini-3.7-flash-high, ` +
 		`gemini-3.7-flash-medium, gemini-3.7-flash-low, gemini-3.6-flash-high, ` +
 		`gemini-3.6-flash-medium, gemini-3.6-flash-low, gemini-3.1-pro-high, ` +
 		`gemini-3.1-pro-low, claude-sonnet-4-6, ` +

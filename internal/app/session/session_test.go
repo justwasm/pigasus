@@ -95,8 +95,8 @@ func TestSession_Persistence(t *testing.T) {
 
 func TestSession_DefaultModel(t *testing.T) {
 	sess := New(Config{})
-	if sess.Model() != "gemini-3.8-flash-high" {
-		t.Errorf("Model() = %q, want gemini-3.8-flash-high", sess.Model())
+	if sess.Model() != "gemini-4-hydrogen-high" {
+		t.Errorf("Model() = %q, want gemini-4-hydrogen-high", sess.Model())
 	}
 }
 

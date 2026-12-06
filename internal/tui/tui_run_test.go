@@ -798,7 +798,7 @@ func Test_SlashNonSlashFallsThrough(t *testing.T) {
 // bold prefix + true-colour blue keys + dim gray labels.
 func Test_HelpGeneralPanelStyling(t *testing.T) {
 	var b strings.Builder
-	tuilib.RenderHelpGeneral(&b, "Gemini 3.8 Flash (High)", "Antigravity Starter Quota", "~/workspace/openagy", "user@example.com", "test-uuid-0000-0000-0000-000000000000")
+	tuilib.RenderHelpGeneral(&b, "Gemini 4 Hydrogen (High)", "Antigravity Starter Quota", "~/workspace/openagy", "user@example.com", "test-uuid-0000-0000-0000-000000000000")
 	out := b.String()
 
 	// Description block must be wrapped in dim gray.
@@ -2751,7 +2751,7 @@ func TestTurnDoneMsg_StreamingClearReturnsClearScreenCmd(t *testing.T) {
 	}
 
 	_, cmd := m.Update(toolsteps.TurnDoneMsg{
-		Reply:     "mock reply from model=Gemini 3.8 Flash (Medium): analyze pwd",
+		Reply:     "mock reply from model=Gemini 4 Hydrogen (Medium): analyze pwd",
 		Steps:     nil,
 		Reasoning: "",
 	})
@@ -5173,7 +5173,7 @@ func queueTestMode(t *testing.T) *RootModel {
 	// it at this test's own empty home so "no command" means "nothing
 	// happened", not "nobody is signed in here".
 	t.Setenv("OPENAGY_ACCOUNTS_CONFIG", filepath.Join(dir, "accounts.json"))
-	m := newRootModel(&fakeClient{}, "u@t", "Gemini 3.8 Flash (High)", "", "/tmp", true)
+	m := newRootModel(&fakeClient{}, "u@t", "Gemini 4 Hydrogen (High)", "", "/tmp", true)
 	m.session.store.QueueMode = true
 	return m
 }
@@ -7316,7 +7316,7 @@ func TestScrollCacheHit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing test")
 	}
-	m := newRootModel(nil, "", "Gemini 3.8 Flash (High)", "", "/tmp", true)
+	m := newRootModel(nil, "", "Gemini 4 Hydrogen (High)", "", "/tmp", true)
 	m.viewport.width = 100
 	m.viewport.height = 30
 	long := strings.Repeat("the quick brown fox jumps over the lazy dog ", 800) // ~35 KB
@@ -7434,7 +7434,7 @@ func TestSeedThenScroll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := newRootModel(nil, "", "Gemini 3.8 Flash (High)", "", "/tmp", true)
+	m := newRootModel(nil, "", "Gemini 4 Hydrogen (High)", "", "/tmp", true)
 	m.seedConversation(c)
 	m.viewport.width = 100
 	m.viewport.height = 30
@@ -7447,7 +7447,7 @@ func TestSeedThenScroll(t *testing.T) {
 
 // newBenchModel builds a RootModel with the fields View() needs.
 func newBenchModel() *RootModel {
-	return newRootModel(nil, "", "Gemini 3.8 Flash (High)", "", "/tmp", true)
+	return newRootModel(nil, "", "Gemini 4 Hydrogen (High)", "", "/tmp", true)
 }
 
 func TestCycle124_ClipToScreenRows(t *testing.T) {
@@ -7516,10 +7516,10 @@ func TestCycle124_ClipToScreenRows(t *testing.T) {
 }
 
 func TestCycle124_BannerPreservedAtTop(t *testing.T) {
-	m := newRootModel(&fakeClient{}, "u@t", "Gemini 3.8 Flash (High)", "Antigravity Starter Quota", "/workspace/openagy", true)
+	m := newRootModel(&fakeClient{}, "u@t", "Gemini 4 Hydrogen (High)", "Antigravity Starter Quota", "/workspace/openagy", true)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m.session.fallbackFrom = "MiniMax-M3"
-	m.session.fallbackTo = "Gemini 3.8 Flash (High)"
+	m.session.fallbackTo = "Gemini 4 Hydrogen (High)"
 	m.conversation.response = append(m.conversation.response,
 		"line one",
 		"line two with embedded\nnewline inside an entry",
@@ -7565,7 +7565,7 @@ func containsBannerLine(content, marker string) bool {
 }
 
 func TestCycle152_ChromeAnchoredAtBottom(t *testing.T) {
-	m := newRootModel(&fakeClient{}, "u@t", "Gemini 3.8 Flash (High)", "Antigravity Starter Quota", "/workspace/openagy", true)
+	m := newRootModel(&fakeClient{}, "u@t", "Gemini 4 Hydrogen (High)", "Antigravity Starter Quota", "/workspace/openagy", true)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m.session.fallbackFrom = ""
 	m.session.fallbackTo = ""
@@ -7605,7 +7605,7 @@ func TestCycle152_ChromeAnchoredAtBottom(t *testing.T) {
 }
 
 func TestCycle152_ChromeAnchoredEmptyTranscript(t *testing.T) {
-	m := newRootModel(&fakeClient{}, "u@t", "Gemini 3.8 Flash (High)", "Antigravity Starter Quota", "/workspace/openagy", true)
+	m := newRootModel(&fakeClient{}, "u@t", "Gemini 4 Hydrogen (High)", "Antigravity Starter Quota", "/workspace/openagy", true)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m.session.fallbackFrom = ""
 	m.session.fallbackTo = ""
@@ -7916,7 +7916,7 @@ func renderBannerForTest(t *testing.T) string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		cwd = home + "/workspace/openagy"
 	}
-	renderBanner(&b, "u@example.com", "Gemini 3.8 Flash (High)", "Antigravity Starter Quota", cwd)
+	renderBanner(&b, "u@example.com", "Gemini 4 Hydrogen (High)", "Antigravity Starter Quota", cwd)
 	return b.String()
 }
 
@@ -8116,7 +8116,7 @@ func TestBanner_VersionAndAccountStillShown(t *testing.T) {
 		t.Errorf("AGY_CLI_HIDE_LOGO=1: account line missing, banner = %q", got)
 	}
 	// Model row (banner row 3): the active model name.
-	if !bannerHasText(got, "Gemini 3.8 Flash") {
+	if !bannerHasText(got, "Gemini 4 Hydrogen") {
 		t.Errorf("AGY_CLI_HIDE_LOGO=1: model row missing, banner = %q", got)
 	}
 	// Cwd row (banner row 4): the working directory. The
@@ -8173,7 +8173,7 @@ func announcementModel(t *testing.T) *RootModel {
 	t.Helper()
 	t.Setenv("ANTIGRAVITY_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
-	m := newRootModel(&fakeClient{}, "u@t", "Gemini 3.8 Flash (High)", "t", "/", true)
+	m := newRootModel(&fakeClient{}, "u@t", "Gemini 4 Hydrogen (High)", "t", "/", true)
 	m.overlays.announceQueue.Load()
 	return m
 }
@@ -8191,7 +8191,7 @@ func announcementModelWithDismissals(t *testing.T) *RootModel {
 			t.Fatalf("SaveDismissed(%q): %v", c.ID, err)
 		}
 	}
-	m := newRootModel(&fakeClient{}, "u@t", "Gemini 3.8 Flash (High)", "t", "/", true)
+	m := newRootModel(&fakeClient{}, "u@t", "Gemini 4 Hydrogen (High)", "t", "/", true)
 	m.overlays.announceQueue.Load()
 	return m
 }
@@ -8404,7 +8404,7 @@ func TestAnnouncementRestart_RespectsPersistedDismiss(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_HOME", home)
 	t.Setenv("HOME", t.TempDir())
 
-	m := newRootModel(&fakeClient{}, "u@t", "Gemini 3.8 Flash (High)", "t", "/", true)
+	m := newRootModel(&fakeClient{}, "u@t", "Gemini 4 Hydrogen (High)", "t", "/", true)
 	m.overlays.announceQueue.Load()
 	m.overlays.announceQueue.Dismiss()
 	if got := m.overlays.announceQueue.Active(); got == nil || got.ID != "deprecate-gemini-2-0-flash" {
@@ -8412,7 +8412,7 @@ func TestAnnouncementRestart_RespectsPersistedDismiss(t *testing.T) {
 	}
 	// New session, same ANTIGRAVITY_HOME — the persisted dismissal
 	// must be honoured.
-	m2 := newRootModel(&fakeClient{}, "u@t", "Gemini 3.8 Flash (High)", "t", "/", true)
+	m2 := newRootModel(&fakeClient{}, "u@t", "Gemini 4 Hydrogen (High)", "t", "/", true)
 	m2.overlays.announceQueue.Load()
 	if m2.overlays.announceQueue.Active() == nil {
 		t.Fatal("new session has no active announcement after one dismiss; expected two left")
@@ -8484,7 +8484,7 @@ func TestAnnouncementRender_CardRowNotInTranscript(t *testing.T) {
 func bashModeRootModel(t *testing.T) *RootModel {
 	t.Helper()
 	t.Setenv("ANTIGRAVITY_HOME", t.TempDir())
-	m := newRootModel(&fakeClient{}, "u@t", "Gemini 3.8 Flash (Medium)", "", "/tmp", false)
+	m := newRootModel(&fakeClient{}, "u@t", "Gemini 4 Hydrogen (Medium)", "", "/tmp", false)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	return m
 }

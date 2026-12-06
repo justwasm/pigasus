@@ -53,7 +53,6 @@ func TestRowsFilteredReferenceOrder(t *testing.T) {
 	rows := labelOrder(RowsFiltered("s"))
 	want := []string{
 		"Claude Sonnet 4.6 (Thinking)",
-		"Gemini 3.8 Flash",
 		"GPT-OSS 120B (Medium)",
 		"Claude Opus 4.6 (Thinking)",
 	}
@@ -93,12 +92,12 @@ func TestRowsFilteredDimSortsLast(t *testing.T) {
 	// may be shorter than selectable rows.
 	rows := labelOrder(RowsFiltered("4"))
 	want := []string{
+		"Gemini 4 Hydrogen",
 		"Claude Opus 4.6 (Thinking)",
 		"Claude Sonnet 4.6 (Thinking)",
 		"Gemini 4 Neon",
 		"Gemini 4 Argon",
 		"Gemini 4 Carbon",
-		"Gemini 4 Hydrogen",
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("4 → %v, want %v", rows, want)
@@ -174,10 +173,10 @@ func TestEffortSlugForCursor(t *testing.T) {
 }
 
 func TestResolveCatalogueID(t *testing.T) {
-	if got := ResolveCatalogueID("gemini-3.8-flash-high"); got != "gemini-3.8-flash-high" {
+	if got := ResolveCatalogueID("gemini-4-hydrogen-high"); got != "gemini-4-hydrogen-high" {
 		t.Errorf("ResolveCatalogueID = %q, want the catalogue id", got)
 	}
-	if got := ResolveCatalogueID("  gemini-3.8-flash-high  "); got != "gemini-3.8-flash-high" {
+	if got := ResolveCatalogueID("  gemini-4-hydrogen-high  "); got != "gemini-4-hydrogen-high" {
 		t.Errorf("ResolveCatalogueID = %q, want it trimmed", got)
 	}
 	if got := ResolveCatalogueID("no such model"); got != "" {
@@ -186,8 +185,8 @@ func TestResolveCatalogueID(t *testing.T) {
 }
 
 func TestBaseSlug(t *testing.T) {
-	if got := BaseSlug("Gemini 3.8 Flash (High)"); got != "gemini-3.8-flash" {
-		t.Errorf("BaseSlug = %q, want %q", got, "gemini-3.8-flash")
+	if got := BaseSlug("Gemini 4 Hydrogen (High)"); got != "gemini-4-hydrogen" {
+		t.Errorf("BaseSlug = %q, want %q", got, "gemini-4-hydrogen")
 	}
 	if got := BaseSlug("Claude Sonnet 4.6 (Thinking)"); got != "claude-sonnet-4-6" {
 		t.Errorf("BaseSlug = %q, want %q", got, "claude-sonnet-4-6")

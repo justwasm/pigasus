@@ -158,6 +158,16 @@ func (e catalogueEntry) limit() Limit {
 var catalogue = map[string]catalogueEntry{
 	// --- the models the reference lets the CLI select ---
 
+	// The captured Hydrogen family is MODEL_PLACEHOLDER_M529, with input
+	// 1048576 / output 262144 (devutils/tuialign/fixtures/models.json).
+	// Its M432 alias in model_profiles_1.5.25.json supplies the current
+	// 512000 / 32768 checkpoint budget; all reasoning tiers share it.
+	"gemini-4-hydrogen":        {enum: "MODEL_PLACEHOLDER_M529", inputLimit: 1_048_576, outputCap: 262_144},
+	"gemini-4-hydrogen-low":    {enum: "MODEL_PLACEHOLDER_M529", inputLimit: 1_048_576, outputCap: 262_144},
+	"gemini-4-hydrogen-medium": {enum: "MODEL_PLACEHOLDER_M529", inputLimit: 1_048_576, outputCap: 262_144},
+	"gemini-4-hydrogen-high":   {enum: "MODEL_PLACEHOLDER_M529", inputLimit: 1_048_576, outputCap: 262_144},
+	"gemini-4-hydrogen-xhigh":  {enum: "MODEL_PLACEHOLDER_M529", inputLimit: 1_048_576, outputCap: 262_144},
+
 	// MODEL_PLACEHOLDER_M322 — maxTokens 1048576, max_output 65536,
 	// checkpoint limit 256000 / output 32768. All three 3.8 Flash tiers fold
 	// onto it in the 1.5.21 document; M318/M319/M320 are gone.
@@ -251,6 +261,9 @@ var catalogue = map[string]catalogueEntry{
 // profile map carries is budgeted from that profile, and the 1.4.4
 // capture is the fallback for the models the profile map does not know.
 func For(modelID string) Limit {
+	if l, ok := configuredBudgetOverride(modelID); ok {
+		return l
+	}
 	id := normalize(modelID)
 	for _, cand := range candidates(modelID, id) {
 		if l, ok := lookup(cand); ok {
@@ -317,6 +330,22 @@ func configuredLimit(modelID string) (Limit, bool) {
 		return limitFromModel(m), true
 	}
 	return Limit{}, false
+}
+
+// configuredBudgetOverride keeps historical metadata from overriding a custom model.
+// Current builtins retain their profiles, including configured threshold overrides.
+func configuredBudgetOverride(modelID string) (Limit, bool) {
+	m, ok := configuredModel(modelID)
+	if !ok {
+		return Limit{}, false
+	}
+	name := normalize(modelID)
+	for _, row := range catalog.ReferenceServedModels() {
+		if name == normalize(row.ID) || name == normalize(row.Label) || name == models.BaseModelID(row.ID) {
+			return Limit{}, false
+		}
+	}
+	return limitFromModel(m), true
 }
 
 // ConfiguredCompactThreshold returns the model's soft auto-compaction trigger in tokens,
@@ -444,11 +473,16 @@ func limitFromModel(m *models.Model) Limit {
 // internal checkpointer experiment clamp. This is what the reference's
 // status line reports in context_window.context_window_size.
 func PublishedContextWindow(modelID string) int {
-	id := normalize(modelID)
-	for _, cand := range candidates(modelID, id) {
+	if l, ok := configuredBudgetOverride(modelID); ok {
+		return l.ContextWindow
+	}
+	ids := candidates(modelID, normalize(modelID))
+	for _, cand := range ids {
 		if m, ok := catalogue[cand]; ok && m.inputLimit > 0 {
 			return m.inputLimit
 		}
+	}
+	for _, cand := range ids {
 		if p, ok := ProfileFor(cand); ok && p.MaxTokenLimit > 0 {
 			return p.MaxTokenLimit
 		}

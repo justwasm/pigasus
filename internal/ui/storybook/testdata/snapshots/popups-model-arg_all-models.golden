@@ -3,12 +3,12 @@
 00: |Model Completion Popup Simulation:                                              |
 01: |  Input Buffer: /model                                                          |
 02: |                                                                                |
-03: |> Gemini 3.8 Flash (High)       gemini-3.8-flash-high                           |
-04: |  Gemini 3.8 Flash (Medium)     gemini-3.8-flash-medium                         |
-05: |  Gemini 3.8 Flash (Low)        gemini-3.8-flash-low                            |
-06: |  Gemini 3.7 Flash (High)       gemini-3.7-flash-high                           |
-07: |  Gemini 3.7 Flash (Medium)     gemini-3.7-flash-medium                         |
-08: |   ↓ 14 more                                                                    |
+03: |> Gemini 4 Hydrogen (High)      gemini-4-hydrogen-high                          |
+04: |  Gemini 4 Hydrogen (Medium)    gemini-4-hydrogen-medium                        |
+05: |  Gemini 4 Hydrogen (Low)       gemini-4-hydrogen-low                           |
+06: |  Gemini 4 Hydrogen (XHigh)     gemini-4-hydrogen-xhigh                         |
+07: |  Gemini 3.7 Flash (High)       gemini-3.7-flash-high                           |
+08: |   ↓ 15 more                                                                    |
 09: |                                                                                |
 10: |  ↑/↓ Navigate · enter Select · tab Complete                                    |
 11: |                                                                                |
@@ -28,11 +28,11 @@
 00: [0:34] bold
 01: [16:23] fg=#268bd2
 02: (plain)
-03: [0:30] fg=#268bd2 | [32:53] fg=#586e75
-04: [32:55] fg=#586e75
-05: [32:52] fg=#586e75
-06: [32:53] fg=#586e75
-07: [32:55] fg=#586e75
+03: [0:30] fg=#268bd2 | [32:54] fg=#586e75
+04: [32:56] fg=#586e75
+05: [32:53] fg=#586e75
+06: [32:55] fg=#586e75
+07: [32:53] fg=#586e75
 08: [0:12] fg=#586e75
 09: (plain)
 10: [2:5] fg=#268bd2,bold | [5:17] fg=#657b83 | [17:22] fg=#268bd2,bold | [22:32] fg=#657b83 | [32:35] fg=#268bd2,bold | [35:44] fg=#657b83

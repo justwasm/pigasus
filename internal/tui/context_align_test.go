@@ -27,7 +27,7 @@ import (
 // 5. Subsequent completed turns reset the header to "Token usage by category".
 func TestCompactAndContextAlignment(t *testing.T) {
 	m := mkPanel(panelregistry.Context, "/context", 0)
-	m.session.model = "Gemini 3.8 Flash (High)"
+	m.session.model = "Gemini 4 Hydrogen (High)"
 	m.viewport.width = 120
 
 	// 1. Initial conversation before compaction with large tool and agent usage.
@@ -194,7 +194,7 @@ func TestAutoCompactionStepBoundarySoftThreshold(t *testing.T) {
 
 	// Verify local engine / policy triggers compaction when threshold is exceeded.
 	env := agentturn.Env{
-		Model:        "gemini-3.8-flash-high",
+		Model:        "gemini-4-hydrogen-high",
 		SystemPrompt: "test system prompt",
 	}
 
@@ -248,7 +248,7 @@ func TestContextAllCategoriesAndSystemOverheadAlignedWithAgy(t *testing.T) {
 
 	m := mkPanel(panelregistry.Context, "/context", 0)
 	m.session.cwd = dir
-	m.session.model = "Gemini 3.8 Flash (High)"
+	m.session.model = "Gemini 4 Hydrogen (High)"
 	m.viewport.width = 120
 
 	// Set messages representing user messages, agent responses, and system messages
@@ -331,7 +331,7 @@ func TestContextAllCategoriesAndSystemOverheadAlignedWithAgy(t *testing.T) {
 // TestContextPanelMouseSelectionAndCopy verifies mouse drag selection and copying on the /context panel.
 func TestContextPanelMouseSelectionAndCopy(t *testing.T) {
 	m := mkPanel(panelregistry.Context, "/context", 0)
-	m.session.model = "Gemini 3.8 Flash (High)"
+	m.session.model = "Gemini 4 Hydrogen (High)"
 	m.viewport.width = 120
 	m.viewport.height = 30
 	m.viewport.altScreen = true
@@ -440,7 +440,7 @@ func TestContextPanelMouseSelectionAndCopy(t *testing.T) {
 // 2. Keyboard navigation (Up, Down, PgUp, PgDown, Home, End) scrolls the /context breakdown.
 func TestContextInlineMouseSelectionAndKeyboardScroll(t *testing.T) {
 	m := mkPanel(panelregistry.Context, "/context", 0)
-	m.session.model = "Gemini 3.8 Flash (High)"
+	m.session.model = "Gemini 4 Hydrogen (High)"
 	m.viewport.width = 120
 	m.viewport.height = 30
 	m.viewport.altScreen = false // strictly inline mode
@@ -509,7 +509,7 @@ func TestContextInlineMouseSelectionAndKeyboardScroll(t *testing.T) {
 
 func TestContextPanel_AutoCompactOverride(t *testing.T) {
 	m := mkPanel(panelregistry.Context, "/context", 0)
-	m.session.model = "Gemini 3.8 Flash (High)"
+	m.session.model = "Gemini 4 Hydrogen (High)"
 	m.viewport.width = 120
 
 	t.Setenv("AGY_CLI_AUTO_COMPACT_OVERRIDE", "")

@@ -17,28 +17,9 @@
 //     `--model gemini-4-hydrogen-sonar` against that host, with the id passed
 //     through verbatim. The model is served, it is simply not advertised.
 //
-// So the row is real, and hiding it forever would mean the picker cannot
-// reach a model the transport serves. Listing it everywhere would mean the
-// clone's catalogue stops matching the reference's on a stock machine, which
-// is the parity this package exists to keep (reference_models_test.go pins the
-// reference's fourteen rows byte for byte).
-//
-// # The gate
-//
-// The rows are offered only when the run is demonstrably *not* a stock one:
-//
-//   - OPENAGY_UNDOCUMENTED_MODELS=1/true/on/yes turns them on explicitly, and
-//     =0/false/off/no turns them off explicitly (the explicit answer always
-//     wins, so a user can pin either side);
-//   - otherwise they follow the CloudCode host: a host that is neither
-//     Google's own nor a loopback listener is a reverse proxy, and a reverse
-//     proxy is exactly the setup the model is reachable through.
-//
-// Loopback is excluded on purpose. The alignment harnesses boot the clone
-// against a local mock CloudCode proxy (tuialign) and `pigasus agy` points the
-// vendor binary at the clone's own loopback relay; a row that appeared there
-// would make the clone's picker differ from the reference's for a reason that
-// has nothing to do with the model.
+// These additional rows are enabled by default, independently of the CloudCode
+// host and authentication method. OPENAGY_UNDOCUMENTED_MODELS=0/false/off/no
+// (also disable/disabled) explicitly hides them; configured models are unaffected.
 package catalog
 
 import (

@@ -86,7 +86,7 @@ func TestAgentTurnHandler_MockBackend(t *testing.T) {
 	session := mockremoteagent.NewCascadeSession("test-cascade-id", "test-project", "test-model", []string{tmpDir}, nil)
 
 	handler := NewPigasusAgentTurnHandler(AgentHandlerConfig{
-		Model:     "gemini-3.8-flash-high",
+		Model:     "gemini-4-hydrogen-high",
 		Workspace: tmpDir,
 	})
 
@@ -122,8 +122,8 @@ func TestResolveAgentModel(t *testing.T) {
 		reference bool
 		ok        bool
 	}{
-		{"gemini-3.8-flash-high", "gemini-3.8-flash-high", true, true},
-		{"Gemini 3.8 Flash (High)", "gemini-3.8-flash-high", true, true},
+		{"gemini-4-hydrogen-high", "gemini-4-hydrogen-high", true, true},
+		{"Gemini 4 Hydrogen (High)", "gemini-4-hydrogen-high", true, true},
 		{"definitely-not-a-model", "definitely-not-a-model", false, false},
 	}
 	for _, tc := range cases {
@@ -134,8 +134,8 @@ func TestResolveAgentModel(t *testing.T) {
 		}
 	}
 
-	t.Setenv("OPENAGY_MODEL", "Gemini 3.8 Flash (High)")
-	if got, _, ok := resolveAgentModel(""); !ok || got != "gemini-3.8-flash-high" {
+	t.Setenv("OPENAGY_MODEL", "Gemini 4 Hydrogen (High)")
+	if got, _, ok := resolveAgentModel(""); !ok || got != "gemini-4-hydrogen-high" {
 		t.Errorf("OPENAGY_MODEL fallback = (%q, %v)", got, ok)
 	}
 }

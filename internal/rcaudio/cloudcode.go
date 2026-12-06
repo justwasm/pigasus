@@ -20,15 +20,16 @@ import (
 	"strings"
 
 	"github.com/justwasm/pigasus/internal/core/backend"
+	"github.com/justwasm/pigasus/internal/features/models/catalog"
 	"github.com/justwasm/pigasus/internal/infra/backend/cloudcode"
 )
 
 // DefaultTranscriptionModel is the model the transcriber asks when
 // nothing else is configured.
 //
-// 【一手】 2026-10-27: this model answered a transcription request
-// with the sample's own words.
-const DefaultTranscriptionModel = "gemini-3.8-flash-high"
+// The current catalog default replaces the retired Gemini 3.8 Flash
+// used in the historical 2026-10-27 transcription measurement.
+const DefaultTranscriptionModel = catalog.DefaultModelID
 
 // EnvTranscriptionModel is the env var that overrides the model.
 const EnvTranscriptionModel = "OPENAGY_AUDIO_MODEL"

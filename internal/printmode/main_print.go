@@ -28,6 +28,7 @@ import (
 	"github.com/justwasm/pigasus/internal/core/settings"
 	"github.com/justwasm/pigasus/internal/features/agents"
 	"github.com/justwasm/pigasus/internal/features/auth"
+	modelcatalog "github.com/justwasm/pigasus/internal/features/models/catalog"
 	"github.com/justwasm/pigasus/internal/features/personas"
 	"github.com/justwasm/pigasus/internal/rchost"
 	"github.com/justwasm/pigasus/internal/remotecontrol"
@@ -82,10 +83,7 @@ func initPrintRunConfig(w io.Writer, fs *flag.FlagSet, prompt string) (*printRun
 	if missing := missingConversation(fs); missing != "" {
 		return nil, refuseMissingConversation(w, fs, missing)
 	}
-	modelName := flagStringValue(fs, "model")
-	if modelName == "" {
-		modelName = settings.ResolveModel("Gemini 3.8 Flash (High)")
-	}
+	modelName := initialPrintModel(fs, os.Stderr)
 	rcSess := remotecontrol.NewSessionState(Version)
 	rcSess.Model = modelName
 	rcDaemon := rchost.MaybeStartDaemon(context.Background(), fs, rcSess)
@@ -110,6 +108,18 @@ func initPrintRunConfig(w io.Writer, fs *flag.FlagSet, prompt string) (*printRun
 		rcSess:          rcSess,
 		rcDaemon:        rcDaemon,
 	}, nil
+}
+
+// initialPrintModel falls back only for saved selections; explicit flags keep their refusal path.
+func initialPrintModel(fs *flag.FlagSet, warn io.Writer) string {
+	if model := flagStringValue(fs, "model"); model != "" {
+		return model
+	}
+	model, unavailable := modelcatalog.ResolveEffectiveModel("")
+	if unavailable != "" {
+		fmt.Fprintf(warn, "%q is no longer available. Using %q.\n", unavailable, model)
+	}
+	return model
 }
 
 func handlePrintSlashEarly(w io.Writer, prompt string, fs *flag.FlagSet, format string) (bool, string, error) {

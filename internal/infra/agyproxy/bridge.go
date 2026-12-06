@@ -20,6 +20,7 @@ import (
 	"github.com/justwasm/pigasus/geminicode"
 	accountrouting "github.com/justwasm/pigasus/internal/features/accounts/routing"
 	"github.com/justwasm/pigasus/internal/features/auth"
+	"github.com/justwasm/pigasus/internal/features/models/catalog"
 	"github.com/justwasm/pigasus/internal/infra/agyproxy/codec"
 )
 
@@ -45,38 +46,52 @@ func (s *Server) handleModelsList(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusMethodNotAllowed, "method_not_allowed", "GET required for /v1/models")
 		return
 	}
-	now := time.Now().Unix()
-	data := []map[string]any{
-		{"id": "gemini-3.8-flash-high", "object": "model", "created": now, "owned_by": "google"},
-		{"id": "gemini-3.8-flash", "object": "model", "created": now, "owned_by": "google"},
-		{"id": "gemini-3.1-pro-high", "object": "model", "created": now, "owned_by": "google"},
-		{"id": "gemini-3.1-pro", "object": "model", "created": now, "owned_by": "google"},
-		{"id": "gemini-3.8-flash-medium", "object": "model", "created": now, "owned_by": "google"},
-		{"id": "gemini-3.8-flash-low", "object": "model", "created": now, "owned_by": "google"},
-		{"id": "gemini-2.5-pro", "object": "model", "created": now, "owned_by": "google"},
-		{"id": "gemini-2.5-flash", "object": "model", "created": now, "owned_by": "google"},
-		{"id": "gpt-5", "object": "model", "created": now, "owned_by": "openai"},
-		{"id": "gpt-5.5", "object": "model", "created": now, "owned_by": "openai"},
-		{"id": "codex", "object": "model", "created": now, "owned_by": "openai"},
-		{"id": "o3", "object": "model", "created": now, "owned_by": "openai"},
-		{"id": "gpt-oss-120b-medium", "object": "model", "created": now, "owned_by": "openai"},
-		{"id": "claude-sonnet-4-6", "object": "model", "created": now, "owned_by": "anthropic"},
-		{"id": "claude-opus-4-6-thinking", "object": "model", "created": now, "owned_by": "anthropic"},
-	}
-	for _, m := range s.models() {
-		data = append(data, map[string]any{
-			"id":       m.Name,
-			"object":   "model",
-			"created":  now,
-			"owned_by": "custom",
-		})
-	}
+	data := s.bridgeModelList(time.Now().Unix())
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"object": "list",
 		"data":   data,
 	})
+}
+
+// bridgeModelList combines active Hydrogen tiers, legacy bridge models and configured models.
+func (s *Server) bridgeModelList(now int64) []map[string]any {
+	var data []map[string]any
+	seen := make(map[string]bool)
+	appendModel := func(id, owner string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		data = append(data, map[string]any{"id": id, "object": "model", "created": now, "owned_by": owner})
+	}
+	for _, m := range catalog.ReferenceServedModels() {
+		if strings.HasPrefix(m.ID, "gemini-4-hydrogen-") {
+			appendModel(m.ID, "google")
+		}
+	}
+	// Keep the base alias selectable as well as the explicit reasoning tiers.
+	appendModel("gemini-4-hydrogen", "google")
+	for _, m := range []struct{ id, owner string }{
+		{"gemini-3.1-pro-high", "google"},
+		{"gemini-3.1-pro", "google"},
+		{"gemini-2.5-pro", "google"},
+		{"gemini-2.5-flash", "google"},
+		{"gpt-5", "openai"},
+		{"gpt-5.5", "openai"},
+		{"codex", "openai"},
+		{"o3", "openai"},
+		{"gpt-oss-120b-medium", "openai"},
+		{"claude-sonnet-4-6", "anthropic"},
+		{"claude-opus-4-6-thinking", "anthropic"},
+	} {
+		appendModel(m.id, m.owner)
+	}
+	for _, m := range s.models() {
+		appendModel(m.Name, "custom")
+	}
+	return data
 }
 
 // ---- OpenAI Chat Completions ---------------------------------------------

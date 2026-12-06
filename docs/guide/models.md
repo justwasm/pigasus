@@ -65,18 +65,23 @@ The CloudCode wire was transcribed from live 1.4.3 traffic (report:
   consumes for MiniMax — the TUI renders `▸ Thought for …` and ctrl+o expands
   the body, while print mode strips it.
 
-The catalogue is the reference's own set — the fourteen ids `agy models` prints
-(`gemini-3.8-flash-{high,medium,low}`, `gemini-3.7-flash-{high,medium,low}`,
+The built-in catalogue follows current availability rather than retaining retired
+reference defaults. **Gemini 4 Hydrogen (High)** is the default model; its
+XHigh, High, Medium and Low tiers are available without `AGY_ADC_AUTH` or
+`GEMINI_API_KEY`. **Gemini 3.8 Flash is retired** and is not listed as a
+selectable built-in model. A saved selection that no longer resolves falls back
+to the default with the existing unavailable-model warning. Models explicitly
+configured in `providers.json` remain selectable, including an operator's own
+model with a retired built-in name.
+
+The remaining built-in families include `gemini-3.7-flash-{high,medium,low}`,
 `gemini-3.6-flash-{high,medium,low}`, `gemini-3.1-pro-{high,low}`,
-`claude-sonnet-4-6`, `claude-opus-4-6-thinking`, `gpt-oss-120b-medium`).
-Configured models (MiniMax M3 and friends) are **not** in it: they come from
-the user's configuration. The server advertises **24** ids in
-`fetchAvailableModels`; everything outside the selectable set is rejected by
-the reference's own validator (`model X is not recognized…`), so accepting it
-would diverge. The one exception is **`gemini-4-argon-disabled`** ("Gemini 4
-Argon"): it is *known* and refused with a plan reason — `"Gemini 4 Argon" is
-unavailable: Gemini 4 Argon is currently available to Ultra and paid Pro plan
-subscribers` — which `internal/features/models/catalog.ReferenceGatedModels` reproduces. Report:
+`claude-sonnet-4-6`, `claude-opus-4-6-thinking` and `gpt-oss-120b-medium`.
+Neon and Carbon retain their ADC/API-key gates; other advertised-but-unavailable
+rows retain their explicit plan reasons in
+`internal/features/models/catalog.ReferenceGatedModels`.
+
+Historical catalogue captures are documented in
 `docs/cycles/model-catalogue-argon-gate/`.
 
 The three Gemini families the documentation names (`official-docs/models.md:23-25`)
@@ -99,33 +104,26 @@ ships one of them today:
 |---|---|---|
 | `gemini-4-hydrogen-sonar` | Gemini 4 Hydrogen (Sonar) | 【一手】 2026-11-17: a Jio account reached through a reverse-proxied CloudCode host answers it; the vendor tier table has no `sonar` tier and `agy models` prints none |
 
-The row is **gated**, because `agy models` parity is the point of the
-catalogue:
+Sonar is an **additional** model, not an alias or replacement for ordinary
+Hydrogen. It is enabled by default on stock, loopback and reverse-proxied
+CloudCode hosts. `OPENAGY_UNDOCUMENTED_MODELS=0|false|off|no` explicitly hides
+the undocumented rows; it does not disable ordinary Hydrogen. Being listed
+means selectable by this client, not that every account has upstream access;
+a server-side permission or account suspension still fails the request.
 
-- `OPENAGY_UNDOCUMENTED_MODELS=1|true|on|yes` turns it on,
-  `=0|false|off|no` turns it off — the explicit answer always wins;
-- otherwise it follows `endpoints.Current().CloudCode`: a host that is neither
-  Google's own nor a **loopback** listener is a reverse proxy, and the row
-  appears. Loopback is excluded on purpose — tuialign boots the clone against a
-  local mock CloudCode proxy and `pigasus agy` points the vendor binary at the
-  clone's own loopback relay; a row that appeared there would make the clone's
-  picker differ from the reference's for a reason unrelated to the model.
-
-When the gate is open the row appears in `/model` (appended after the
-reference's rows, with no effort slider — the id carries the variant, so
-`--effort` conflicts the way the reference's tier-spelled ids do), in
-`pigasus models`, and it resolves by id and by label. The dispatch sends it to
-CloudCode (`catalog.ReferenceServedModels`, consumed by
-`backendselect.IsReferenceModel`) rather than looking for a configured
-endpoint and falling through to the shim. `ReferenceModels()` itself is
-untouched either way.
+When enabled, Sonar's base row and XHigh, High, Medium and Low tier rows appear
+in `/model` and `pigasus models`. The base id resolves to the default tier;
+`--effort` selects an offered tier. The dispatch sends it to CloudCode
+(`catalog.ReferenceServedModels`, consumed by `backendselect.IsReferenceModel`)
+rather than falling through to an unconfigured endpoint. Sonar remains outside
+`ReferenceModels()` and is appended as an extension.
 
 ```sh
-# a reverse-proxied host is enough
-CLOUD_CODE_URL=https://relay.example.com pigasus --model gemini-4-hydrogen-sonar -p "ping"
+# Ordinary Hydrogen is the default, and Sonar is independently selectable.
+pigasus --model gemini-4-hydrogen-sonar -p "ping"
 
-# or pin the gate on an otherwise stock run
-OPENAGY_UNDOCUMENTED_MODELS=1 pigasus --model "Gemini 4 Hydrogen (Sonar)" -p "ping"
+# Hide Sonar while retaining ordinary Hydrogen.
+OPENAGY_UNDOCUMENTED_MODELS=0 pigasus models
 ```
 
 ---
@@ -153,6 +151,18 @@ The two agree on every number the clone uses:
 |---|---|
 | **window** | `min(model input limit, checkpoint max_token_limit)` — the checkpoint's limit is ignored when the checkpoint is disabled |
 | **reserve** | the checkpoint's `max_output_tokens`; for a model with no checkpoint experiment, the catalogue's own output cap |
+
+Normal **Gemini 4 Hydrogen**, including its four reasoning tiers, publishes
+**1,048,576 input tokens**, but its effective checkpoint window is **512,000**
+with a **32,768-token reserve** (479,232 tokens before that reserve). The
+captured Hydrogen family row in
+[`devutils/tuialign/fixtures/models.json`](../../devutils/tuialign/fixtures/models.json)
+identifies `MODEL_PLACEHOLDER_M529`; the current pinned
+[`model_profiles_1.5.25.json`](../../internal/features/models/modelctx/testdata/model_profiles_1.5.25.json)
+folds that enum onto `M432`, which supplies the checkpoint numbers. This is
+normal Hydrogen's metadata, not an alias of Sonar's context policy. Configured
+models using retired 3.8 IDs or labels retain their configured budgets rather
+than inheriting historical builtin profiles.
 
 The table is pinned to **agy 1.5.20**'s document
 (`testdata/model_profiles_1.5.20.json`: 13 families, 56 aliases). Its numbers
@@ -364,9 +374,9 @@ Report: `docs/cycles/cycle-333-model-config-alignment/deliverable.md`.
 
 A **tier** is the reasoning level a model runs at. The reference has one
 vocabulary for it — `low` `medium` `high` `xhigh` `max` — and it spells the
-tier into the model's own catalogue id: `gemini-3.8-flash-high` is the
-**high** tier of `gemini-3.8-flash`, and the catalogue lists one row per
-tier (`Gemini 3.8 Flash (High)`).
+tier into the model's own catalogue id: `gemini-4-hydrogen-high` is the
+**high** tier of `gemini-4-hydrogen`, and the catalogue lists one row per
+tier (`Gemini 4 Hydrogen (High)`).
 
 A model the operator configured has no such id, so it declares its tiers:
 
@@ -434,7 +444,7 @@ load-bearing: a configured model that missed the catalogue fell through to
 the reference's default model, and the request went to the **CloudCode
 account** instead of the configured endpoint — so the quota that ran out was
 the Google account's, not the reader's. The reference resolves a bare id the
-same way (`gemini-3.8-flash` answers `Gemini 3.8 Flash (High)`).
+same way (`gemini-4-hydrogen` answers `Gemini 4 Hydrogen (High)`).
 
 **The dispatch resolves the same way.** `backendselect` is handed whatever
 spelling the caller had — the picker's label, the catalogue id, the upstream
