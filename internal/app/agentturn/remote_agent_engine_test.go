@@ -211,8 +211,8 @@ func TestRemoteAgentEngineStreamsTextAndResult(t *testing.T) {
 }
 
 // TestRemoteAgentEngineSendsWireModelID pins /model: the TUI stores the
-// catalog label ("Gemini 3.8 Flash (High)"), but the proxy expects the wire
-// id ("gemini-3.8-flash-high").
+// catalog label ("Claude Sonnet 4.6 (Thinking)"), but the proxy expects the wire
+// id ("claude-sonnet-4-6").
 func TestRemoteAgentEngineSendsWireModelID(t *testing.T) {
 	proxy := &engineProxy{scripts: [][]map[string]any{{
 		updateFrame(true, userStep("hi"), plannerStep(1, 3, "ok")),
@@ -222,7 +222,7 @@ func TestRemoteAgentEngineSendsWireModelID(t *testing.T) {
 	defer engine.Close()
 
 	ch, err := engine.Turn(context.Background(), Turn{
-		Model:   "Gemini 3.8 Flash (High)",
+		Model:   "Claude Sonnet 4.6 (Thinking)",
 		History: []agentlink.Message{{Role: "user", Content: "hi"}},
 	})
 	if err != nil {
@@ -230,8 +230,8 @@ func TestRemoteAgentEngineSendsWireModelID(t *testing.T) {
 	}
 	collectFrames(t, ch)
 
-	if got := proxy.startBody["model"]; got != "gemini-3.8-flash-high" {
-		t.Errorf("start model = %v, want gemini-3.8-flash-high", got)
+	if got := proxy.startBody["model"]; got != "claude-sonnet-4-6" {
+		t.Errorf("start model = %v, want claude-sonnet-4-6", got)
 	}
 }
 
