@@ -11,25 +11,31 @@ package rcmesh
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// scriptedSignaler answers the first poll with the given messages and then
-// nothing, counting how many times it was asked.
+// scriptedSignaler serves the initial messages and cancels on the third poll.
 type scriptedSignaler struct {
-	once  atomic.Bool
-	first []SignalingMessageDetails
-	polls atomic.Int32
+	first  []SignalingMessageDetails
+	polls  int
+	cancel context.CancelFunc
 }
 
-func (s *scriptedSignaler) Poll(context.Context, PollRequest) (PollResponse, error) {
-	s.polls.Add(1)
-	if s.once.CompareAndSwap(false, true) {
+// Poll returns the scripted messages once and signals that the loop survived.
+func (s *scriptedSignaler) Poll(ctx context.Context, _ PollRequest) (PollResponse, error) {
+	s.polls++
+	switch s.polls {
+	case 1:
 		return PollResponse{Messages: s.first}, nil
+	case 3:
+		s.cancel()
+		return PollResponse{}, ctx.Err()
+	default:
+		return PollResponse{}, nil
 	}
-	return PollResponse{}, nil
 }
 
 func (s *scriptedSignaler) Send(context.Context, SendRequest) error { return nil }
@@ -48,19 +54,14 @@ func envelope(t *testing.T, payloadType, sender, recipient, session string) Sign
 	return SignalingMessageDetails{SessionID: session, Payload: string(body), CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 }
 
-// runFor runs the manager for a while and fails if it stops before then.
-func runFor(t *testing.T, mgr *Manager, d time.Duration) {
+// requireContinuedPolling checks that the manager stays alive after the first response.
+func requireContinuedPolling(t *testing.T, mgr *Manager, signaler *scriptedSignaler) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), d)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- mgr.Run(ctx) }()
-	select {
-	case err := <-done:
-		t.Fatalf("manager stopped early (the loop must survive) : %v", err)
-	case <-time.After(d):
-		cancel()
-		<-done
+	signaler.cancel = cancel
+	if err := mgr.Run(ctx); !errors.Is(err, context.Canceled) || signaler.polls != 3 {
+		t.Fatalf("manager returned %v after %d polls, want cancellation at poll 3", err, signaler.polls)
 	}
 }
 
@@ -87,9 +88,9 @@ func TestManagerDropsMessageForAnotherInstanceAndKeepsPolling(t *testing.T) {
 		IdlePollInterval: 5 * time.Millisecond,
 		Answer:           answerer.answer,
 	}
-	runFor(t, mgr, 120*time.Millisecond)
-	if got := signaler.polls.Load(); got < 3 {
-		t.Fatalf("polls = %d, want the loop to keep going past the misdirected message", got)
+	requireContinuedPolling(t, mgr, signaler)
+	if answerer.calls.Load() != 0 {
+		t.Error("an offer addressed to another instance must not be answered")
 	}
 }
 
@@ -109,10 +110,7 @@ func TestManagerDropsOfferWithoutKeysAndKeepsPolling(t *testing.T) {
 		IdlePollInterval: 5 * time.Millisecond,
 		Answer:           answerer.answer,
 	}
-	runFor(t, mgr, 120*time.Millisecond)
-	if got := signaler.polls.Load(); got < 3 {
-		t.Fatalf("polls = %d, want the loop to keep going past the unkeyed offer", got)
-	}
+	requireContinuedPolling(t, mgr, signaler)
 	if answerer.calls.Load() != 0 {
 		t.Error("an unkeyed offer must not be answered")
 	}

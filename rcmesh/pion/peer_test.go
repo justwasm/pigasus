@@ -359,7 +359,9 @@ func TestSetSessionPinAllowsLateKeyUpdate(t *testing.T) {
 	dummyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 
 	// Start with an unrelated authorized key so client key would be untrusted
-	p := newPairWithKeys(t, http.NotFoundHandler(), 0, []string{dummyPEM})
+	p := newPairWithKeys(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "authenticated")
+	}), 0, []string{dummyPEM})
 	pinner, ok := p.server.(rcmesh.SessionPinner)
 	if !ok {
 		t.Fatal("peer does not implement SessionPinner")
@@ -369,6 +371,16 @@ func TestSetSessionPinAllowsLateKeyUpdate(t *testing.T) {
 		t.Fatalf("SetSessionPin error: %v", err)
 	}
 	p.authenticate(t)
+	// The success frame can arrive before the server publishes its state.
+	// An authenticated RPC response is evidence that publication completed.
+	p.send(t, request("1", "GetStatus"))
+	var reply rcmesh.ResponseEnvelope
+	if err := json.Unmarshal(p.receive(t), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if r := reply.ProxyResponse; r == nil || r.RequestID != "1" || r.StatusCode != http.StatusOK || r.PayloadText != "authenticated" {
+		t.Fatalf("RPC failed after late key pinning: %+v", r)
+	}
 	if !p.server.Authenticated() {
 		t.Fatal("peer not authenticated after late key pinning")
 	}
