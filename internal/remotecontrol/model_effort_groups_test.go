@@ -52,18 +52,19 @@ func TestModelEffortGroupsSurviveProtoAndNativePicker(t *testing.T) {
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const data = JSON.parse(fs.readFileSync(0, 'utf8'));
 const source = fs.readFileSync('../rcfrontend/assets/main.js', 'utf8');
-const start = source.indexOf('const R8b='), end = source.indexOf('function c9b(', start);
+// These minified helpers belong to the verbatim agy 1.5.25 bundle.
+const start = source.indexOf('var Htc='), end = source.indexOf('function Ttc(', start);
 assert(start >= 0 && end > start, 'native grouping code moved; update extraction');
 vm.runInThisContext(source.slice(start, end));
 const options = data.clientModelConfigs.map(c => ({label:c.label, modelId:c.modelId, value:c.modelOrAlias.model}));
-const index = Z8b(options, data.groupedModels);
+const index = Ptc(options, data.groupedModels);
 assert.equal(index.size, 2);
 assert.equal(index.get('custom').size, 2);
 assert.equal(index.get('other').size, 2);
-assert.equal($W(options[0], index).base, 'Custom (Astra)');
-assert.equal(a9b(index, undefined, 'custom'), 'max');
-assert.equal(a9b(index, options[0], 'custom'), 'low');
-assert.equal(ZW(options[2], index), undefined);
+assert.equal(EU(options[0], index).base, 'Custom (Astra)');
+assert.equal(Rtc(index, undefined, 'custom'), 'max');
+assert.equal(Rtc(index, options[0], 'custom'), 'low');
+assert.equal(DU(options[2], index), undefined);
 assert.equal(options[2].modelId, 'plain-upstream');
 assert.equal(index.get('custom').get('max').value, options[1].value);
 assert.notEqual(options[0].value, options[1].value);

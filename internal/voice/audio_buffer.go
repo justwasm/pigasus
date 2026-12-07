@@ -2,10 +2,8 @@ package voice
 
 // audio_buffer.go — the jitter buffer behind the live-voice speaker.
 //
-// It is pure Go and carries no build constraint: the android stub player
-// (oto_player_android.go) owns the same buffer, so its behaviour — pre-buffering,
-// flush, barge-in clear — is identical on a platform whose sound card backend
-// the cgo-free build cannot reach.
+// It is pure Go and carries no build constraint, so pre-buffering, flush, and
+// barge-in clear can be tested without opening a platform sound-card backend.
 
 import (
 	"io"

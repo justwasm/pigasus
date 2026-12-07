@@ -14,6 +14,12 @@
 - 入口仍是 `pigasus terminal --workbench`；`Alt+A` 新开 agent 标签，`Alt+N` 新开 shell 标签，`Alt+←/→`/`Alt+1..9` 切换，`Alt+W` 关闭。
 - 已删除 `internal/ui/agentworkbench`（自绘标签行与最小 turn 模型），避免与上面的实现并存。
 
+## Live 语音诊断
+
+- `/wire on` 中的 `Tx Wire` / `Rx Wire` 来自模型 turn 与文本 chunk 计数，不是音频设备流量。当前 `Tx Wire` 不累计请求字节，`0 B` 不能作为麦克风或 speaker 故障的依据。
+- `Voice Tx` / `Voice Rx` 才是当前 Live 会话发送/接收的音频块与字节；`txt` 是收到的语音转写片段。收到音频不等于扬声器已出声，仍需分别验证播放端与实际听感。
+- Live 会话由 `voicebridge.Model` 持有；HUD、composer 输入与 thinker 回传读取同一个当前会话，不维护另一份可失同步的引用。
+
 ## P0：本轮原生纵向切片
 通过 `terminal --workbench` 显式启用，保留现有默认行为。
 - 复用已有 prompt、工具、权限、sandbox、subagent 组装，提供无 HTTP 监听的嵌入式会话。
@@ -76,7 +82,7 @@ pigasus terminal --workbench --model <已配置模型> -C <工作目录>
 - 工作台入口的历史恢复仍未完成产品验收；复用主 TUI 的记录实现不等于此入口已具备可靠的恢复流程。
 - 目前所有标签共用启动工作区及模型；agent 正文复用主 TUI，而不是此前的精简会话 UI。
 - shell IPC/MCP、鼠标操作及完整复制/菜单体验未对齐。普通 `terminal` 和 `terminal mcp` 保持原有通路。
-- 后台 turn 会持续运行；但后台 shell task / subagent 的完成通知尚未接入自动 follow-up。不能把后台 turn 能力等同于完整主 TUI 的任务通知生命周期。
+- 后台 turn 会持续运行；shell task、schedule 的通知按创建时捕获的 task registry 投递，subagent 消息投递所属 root 的 inbox。受控 engine 回归覆盖通知触发 follow-up 后的双标签实际渲染；这不代表真实 provider 或完整耐久化生命周期已经验收。
 - 检测到 hooks 条目或加载问题时，预览入口拒绝启动，提示使用普通主 TUI；不允许为了预览静默跳过用户或组织 hooks。
 - 使用现有 provider dispatch，不对未配置模型静默退回 mock；真实凭据和 provider 端到端运行尚未验证。
 - session factory 只进行一次 MCP 全局初始化，避免新建标签替换已有连接池。多工作区 MCP 隔离属于后续工作。

@@ -165,6 +165,8 @@ type ConnectDoneMsg struct {
 	FallbackDictation bool
 	// LiveStarted indicates live full-duplex session was established.
 	LiveStarted bool
+	// LiveAttempted marks a live connection failure without dictation fallback.
+	LiveAttempted bool
 }
 
 // DictationDoneMsg reports the result of the audio transcription.
@@ -229,9 +231,9 @@ func (s *Surface) Start(trigger string) tea.Cmd {
 					}
 					return ConnectDoneMsg{Err: dictErr, FallbackDictation: true}
 				}
-				return ConnectDoneMsg{Err: err}
+				return ConnectDoneMsg{Err: err, LiveAttempted: true}
 			}
-			return ConnectDoneMsg{Err: nil, LiveStarted: true}
+			return ConnectDoneMsg{LiveStarted: true}
 		}
 	}
 
@@ -420,7 +422,7 @@ func (s *Surface) HandleConnectDone(msg ConnectDoneMsg) tea.Cmd {
 	if msg.Err != nil {
 		s.active = false
 		s.phase = PhaseNone
-		if s.trigger == "/voice live" {
+		if s.trigger == "/voice live" || msg.LiveAttempted {
 			s.respond(msg.Err.Error())
 		} else if strings.Contains(msg.Err.Error(), "cannot reach the mic server") {
 			s.respond("Could not start transcription: " + msg.Err.Error())

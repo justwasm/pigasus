@@ -106,7 +106,7 @@ func TestSlashVoice_ThinkerHandoffDispatch(t *testing.T) {
 	mockBackend := voicebackend.NewMockLiveBackend()
 	handler := m.NewLiveHandler()
 	liveSess := voicebackend.NewNativeLiveSession(mockBackend, handler)
-	m.setLiveSession(liveSess)
+	m.SetLiveSession(liveSess)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

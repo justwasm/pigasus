@@ -221,6 +221,14 @@ func (m *RootModel) saveSessionStreamDebounced() {
 }
 
 func (m *RootModel) updateStreamingMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
+	var isCurrentVoiceSession func() bool
+	if event, ok := msg.(voiceSessionMsg); ok {
+		if !event.isCurrent() {
+			return m, nil, true
+		}
+		isCurrentVoiceSession = event.isCurrent
+		msg = event.msg
+	}
 	switch msg := msg.(type) {
 	case terminalStartedMsg:
 		if msg.RunOnly && msg.Info.TerminalID != "" {
@@ -382,11 +390,25 @@ func (m *RootModel) updateStreamingMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			}
 		}
 		return m, nil, true
+	case voiceLiveErrorMsg:
+		m.slashRespond("/voice", "Live error: "+msg.err.Error())
+		// Native sessions close their devices before reporting a failure. A
+		// replacement may already be live when this queued event is applied.
+		if sess := m.LiveSession(); sess == nil || !sess.IsActive() {
+			m.audio.forgetLiveSession()
+			if m.audio.Surface != nil && m.audio.Surface.Active() {
+				m.audio.Surface.Discard()
+			}
+			m.audio.thinking = false
+			m.conversation.streaming = false
+		}
+		m.syncVoiceWireHUD()
+		return m, nil, true
 	case voiceInterruptedMsg:
 		m.handleVoiceInterrupted()
 		return m, nil, true
 	case voiceThinkerHandoffMsg:
-		cmd := m.handleVoiceThinkerHandoff(msg.invocationID, msg.task)
+		cmd := m.handleVoiceThinkerHandoff(msg.invocationID, msg.task, isCurrentVoiceSession)
 		return m, cmd, true
 	case voiceThinkerDoneMsg:
 		m.handleVoiceThinkerDone(msg)

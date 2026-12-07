@@ -30,7 +30,6 @@ import (
 	taskregistry "github.com/justwasm/pigasus/internal/app/task"
 	"github.com/justwasm/pigasus/internal/app/toolrunner"
 	"github.com/justwasm/pigasus/internal/app/tools"
-	"github.com/justwasm/pigasus/internal/app/tools/browser"
 	"github.com/justwasm/pigasus/internal/app/tools/surface"
 	"github.com/justwasm/pigasus/internal/app/tools/tasks"
 	terminaltool "github.com/justwasm/pigasus/internal/app/tools/terminal"
@@ -328,6 +327,7 @@ func (m *RootModel) subAgentExtras(_ context.Context, be backend.Client, modelLa
 		Definitions:       m.agents.defs,
 		Tasks:             m.tasks.reg,
 		Registry:          m.ensureSubagentRegistry(),
+		Builtins:          builtinsubagent.Default(),
 		ConversationID:    m.session.conversationID,
 		PermissionGateFor: m.subagentGateFactory,
 		SystemPrompt:      m.systemPrompt,
@@ -336,22 +336,16 @@ func (m *RootModel) subAgentExtras(_ context.Context, be backend.Client, modelLa
 		OnAsk:             m.requestAskQuestion,
 		ImageGenerator:    imageProvider,
 	}
-	subTools := subagenttools.Tools(subDeps)
-	subDir := filepath.Join(agentDir, "subagents")
-	_, _ = subagenttools.RehydrateSubagents(subDir, subDeps.Registry, m.tasks.reg, subDeps)
 	if m.tools.catalog != nil {
-		browser.SetBrowserSubagentProvider(browsersubagent.New(subagenttools.Deps{
+		surface.ConfigureBrowserSubagent(m.tools.catalog, browsersubagent.New(subagenttools.Deps{
 			Provider: provider,
 			Backend:  be,
 			Model:    modelLabel,
 			CWD:      workspace,
 			AgentDir: agentDir,
 		}, browsersubagent.Tools(m.tools.catalog)))
-		reg := builtinsubagent.Default()
-		if err := browsersubagent.InstallBuiltin(reg, subDeps, m.tools.catalog); err != nil {
+		if err := browsersubagent.InstallBuiltin(subDeps.Builtins, subDeps, m.tools.catalog); err != nil {
 			tuiSilenceLogger.Printf("[tui] browser built-in: %v", err)
-		} else {
-			subagenttools.SetBuiltinSubagentRegistry(reg)
 		}
 		surface.ConfigureWorkflow(m.tools.catalog, func(wf *workflow.RunWorkflow) {
 			wf.ConversationID = m.session.conversationID
@@ -424,7 +418,9 @@ func (m *RootModel) subAgentExtras(_ context.Context, be backend.Client, modelLa
 			}
 		})
 	}
-	return subTools, func() {}
+	subDir := filepath.Join(agentDir, "subagents")
+	_, _ = subagenttools.RehydrateSubagents(subDir, subDeps.Registry, m.tasks.reg, subDeps)
+	return subagenttools.Tools(subDeps), func() {}
 }
 
 func workflowStepType(t int64) string {

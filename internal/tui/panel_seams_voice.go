@@ -82,11 +82,23 @@ func (r liveRouter) SendText(text string) error { return r.router.SendText(text)
 
 // voiceProgressSink is the host's ProgressSink: it turns the bridge's events
 // into the program messages the transcript already understands.
-type voiceProgressSink struct{ m *RootModel }
+type voiceProgressSink struct {
+	m         *RootModel
+	isCurrent func() bool
+}
+
+// ScopedLiveProgress preserves the callback's session identity across the UI queue.
+func (s voiceProgressSink) ScopedLiveProgress(isCurrent func() bool) voicebridge.ProgressSink {
+	s.isCurrent = isCurrent
+	return s
+}
 
 func (s voiceProgressSink) send(msg tea.Msg) {
 	if s.m == nil {
 		return
+	}
+	if s.isCurrent != nil {
+		msg = voiceSessionMsg{isCurrent: s.isCurrent, msg: msg}
 	}
 	s.m.turn.Send(msg)
 }
@@ -113,16 +125,10 @@ func (s voiceProgressSink) ThinkerDone(invocationID, answer string, err error) {
 	s.send(voiceThinkerDoneMsg{invocationID: invocationID, answer: answer, err: err})
 }
 
-// LiveError echoes a live-session failure into the conversation and drops the
-// session that failed. The session hangs itself up on the way out.
+// LiveError delivers a live-session failure to the owning model's update loop.
 func (s voiceProgressSink) LiveError(err error) {
-	if s.m == nil || err == nil {
-		return
-	}
-	s.m.slashRespond("/voice", "Live error: "+err.Error())
-	s.m.audio.forgetLiveSession()
-	if s.m.audio.Surface != nil && s.m.audio.Surface.Active() {
-		s.m.audio.Surface.Discard()
+	if err != nil {
+		s.send(voiceLiveErrorMsg{err: err})
 	}
 }
 
@@ -197,17 +203,14 @@ func (h *tuiLiveHandler) OnThinkerCancel(invocationID string) {
 }
 
 // voiceBridge returns the session's voice bridge, building it on first use.
-//
-// The ports are re-assembled on every call, so a bridge built before the
-// composer or the transcript exists still writes to the live ones.
+// The ports refer to the owning model and must stay stable while audio
+// callbacks read them from the receive goroutine.
 func (m *RootModel) voiceBridge() *voicebridge.Model {
 	if m == nil {
 		return nil
 	}
 	if m.audio.bridge == nil {
 		m.audio.bridge = voicebridge.New(m.voicePorts(), voicebridge.Config{})
-	} else {
-		m.audio.bridge.SetPorts(m.voicePorts())
 	}
 	return m.audio.bridge
 }
@@ -284,16 +287,8 @@ func (m *RootModel) SetLiveVoice(name string) {
 // LiveVoice returns the configured persona.
 func (m *RootModel) LiveVoice() string { return m.audio.voice }
 
-// adoptLiveSession points the bridge and the audio model's mirror at a
-// session the host already started. Installing nil clears the mirror too, so
-// a dropped session is never left behind for the host files that read it.
+// adoptLiveSession installs an already-started session in the bridge.
 func (m *RootModel) adoptLiveSession(sess voicebridge.LiveSession) {
-	if sess == nil {
-		m.audio.liveSession = nil
-		m.voiceBridge().SetLive(nil)
-		return
-	}
-	m.audio.liveSession, _ = sess.(*voicebackend.NativeLiveSession)
 	m.voiceBridge().AdoptLive(sess)
 }
 
@@ -314,26 +309,14 @@ func (a *AudioModel) syncBridgeFromHost() {
 func (m *RootModel) LiveSession() voicebridge.LiveSession { return m.voiceBridge().Live() }
 
 // SetLiveSession installs a live session the host built itself; the remote
-// host and the tests do this. The audio model keeps a typed mirror because
-// the rest of the host reads it.
+// host and the tests do this.
 func (m *RootModel) SetLiveSession(sess voicebridge.LiveSession) { m.adoptLiveSession(sess) }
 
-// setLiveSession installs an already-built session without starting it, so a
-// host that dialled the transport itself keeps ownership of the dial.
-func (m *RootModel) setLiveSession(sess *voicebackend.NativeLiveSession) {
-	m.adoptLiveSession(sess)
-}
-
-// forgetLiveSession drops the session the bridge holds. The rest of the host
-// reads the audio model's mirror, so it is cleared too.
+// forgetLiveSession drops the bridge's active session.
 func (a *AudioModel) forgetLiveSession() {
-	if a == nil {
-		return
-	}
-	if a.bridge != nil {
+	if a != nil && a.bridge != nil {
 		a.bridge.SetLive(nil)
 	}
-	a.setLiveSession(nil)
 }
 
 func formatPermissionForVoice(req permissionprompt.Request) string {

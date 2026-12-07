@@ -86,11 +86,48 @@ func (h *mockLiveHandler) OnReconnected() {
 	h.reconnected++
 }
 
+// newTestNativeLiveSession isolates session tests from local audio hardware.
+func newTestNativeLiveSession(backend LiveBackend, handler NativeLiveHandler) *NativeLiveSession {
+	return NewNativeLiveSessionWithConfig(backend, handler, NativeLiveSessionConfig{
+		NewSpeaker: func(int, int) (LiveSpeaker, error) {
+			return &testLiveSpeaker{audioBuffer: newAudioBuffer()}, nil
+		},
+		NewCapture: func(int, func([]byte)) (LiveMicrophone, error) {
+			return &AudioCapture{disabled: true}, nil
+		},
+	})
+}
+
+// testLiveSpeaker provides deterministic queueing and output failure injection.
+type testLiveSpeaker struct {
+	*audioBuffer
+	writeErr   error
+	shortWrite bool
+	closed     bool
+}
+
+// Write injects output failure or queues samples without a hardware reader.
+func (p *testLiveSpeaker) Write(pcm []byte) (int, error) {
+	if p.writeErr != nil {
+		return 0, p.writeErr
+	}
+	if p.shortWrite {
+		return len(pcm) - 1, nil
+	}
+	return p.audioBuffer.Write(pcm)
+}
+
+// Close records cleanup and closes the deterministic stream.
+func (p *testLiveSpeaker) Close() error {
+	p.closed = true
+	return p.audioBuffer.Close()
+}
+
 func TestNativeLiveSession_Lifecycle(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	handler := &mockLiveHandler{}
 
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 	if sess.IsActive() {
 		t.Fatal("session should not be active initially")
 	}
@@ -140,7 +177,7 @@ func TestNativeLiveSession_Lifecycle(t *testing.T) {
 
 func TestEchoGuard_HalfDuplexSuppression(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
-	sess := NewNativeLiveSession(mockBackend, nil)
+	sess := newTestNativeLiveSession(mockBackend, nil)
 	sess.echoGracePeriod = 50 * time.Millisecond
 
 	// Synthesize 100ms of active speech (> 600 amplitude)
@@ -177,7 +214,7 @@ func TestEchoGuard_HalfDuplexSuppression(t *testing.T) {
 
 func TestEchoGuard_FullDuplexBypass(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
-	sess := NewNativeLiveSession(mockBackend, nil)
+	sess := newTestNativeLiveSession(mockBackend, nil)
 	sess.SetDuplex(true)
 
 	if !sess.IsDuplex() {
@@ -199,7 +236,7 @@ func TestEchoGuard_FullDuplexBypass(t *testing.T) {
 
 func TestEchoGuard_SilencePassesForServerVAD(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
-	sess := NewNativeLiveSession(mockBackend, nil)
+	sess := newTestNativeLiveSession(mockBackend, nil)
 
 	// Low-amplitude ambient silence (< 600)
 	silenceBuf := make([]byte, 3200)
@@ -217,7 +254,7 @@ func TestEchoGuard_SilencePassesForServerVAD(t *testing.T) {
 func TestNativeLiveSession_ErrorStopsCleanlyWithoutLoop(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -258,7 +295,7 @@ func TestNativeLiveSession_TranscriptAccumulationAndDispatch(t *testing.T) {
 	})
 
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -310,7 +347,7 @@ func TestNativeLiveSession_ThinkerTalkerBridge(t *testing.T) {
 	})
 
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -373,21 +410,22 @@ func TestNativeLiveSession_ThinkerTalkerBridge(t *testing.T) {
 }
 
 func TestNativeLiveSession_WithRemoteMicServer(t *testing.T) {
+	mockBackend := NewMockLiveBackend()
+	handler := &mockLiveHandler{}
+	sess := newTestNativeLiveSession(mockBackend, handler)
 	server, err := NewMicServer("127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("NewMicServer failed: %v", err)
 	}
 	defer server.Close()
+	server.newSpeaker = sess.newSpeaker
+	server.newCapture = sess.newCapture
 
 	go func() {
 		_ = server.Serve()
 	}()
 
 	t.Setenv("ANTIGRAVITY_MIC", server.Addr().String())
-
-	mockBackend := NewMockLiveBackend()
-	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -407,7 +445,7 @@ func TestNativeLiveSession_WithRemoteMicServer(t *testing.T) {
 
 func TestNativeLiveSession_WireStatsTracking(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
-	sess := NewNativeLiveSession(mockBackend, nil)
+	sess := newTestNativeLiveSession(mockBackend, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -467,7 +505,7 @@ func TestFormatBytes(t *testing.T) {
 
 func TestEchoGuard_DeadlockSelfHealingWatchdog(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
-	sess := NewNativeLiveSession(mockBackend, nil)
+	sess := newTestNativeLiveSession(mockBackend, nil)
 	sess.duplex.Store(false) // half-duplex
 
 	// Agent was speaking
@@ -505,7 +543,7 @@ func TestComputeRMSLevel(t *testing.T) {
 func TestNativeLiveSession_AutoReconnectOnNetworkDrop(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 	sess.SetReconnectConfig(ReconnectConfig{
 		Enabled:        true,
 		MaxAttempts:    3,
@@ -574,7 +612,7 @@ func TestNativeLiveSession_AutoReconnectOnNetworkDrop(t *testing.T) {
 func TestNativeLiveSession_ContextRehydrationOnReconnect(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 	sess.SetReconnectConfig(ReconnectConfig{
 		Enabled:        true,
 		MaxAttempts:    3,
@@ -641,7 +679,7 @@ func TestNativeLiveSession_ContextRehydrationOnReconnect(t *testing.T) {
 func TestNativeLiveSession_ReconnectExhaustionFailsGracefully(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 	sess.SetReconnectConfig(ReconnectConfig{
 		Enabled:        true,
 		MaxAttempts:    2,
@@ -693,7 +731,7 @@ func TestNativeLiveSession_ReconnectExhaustionFailsGracefully(t *testing.T) {
 func TestNativeLiveSession_UserHangupDuringReconnect(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 	sess.SetReconnectConfig(ReconnectConfig{
 		Enabled:        true,
 		MaxAttempts:    5,
@@ -733,7 +771,7 @@ func TestNativeLiveSession_UserHangupDuringReconnect(t *testing.T) {
 func TestNativeLiveSession_ContinuousReconnectAndManualTrigger(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 	sess.SetReconnectConfig(ReconnectConfig{
 		Enabled:        true,
 		MaxAttempts:    2,
@@ -806,7 +844,7 @@ func TestNativeLiveSession_ContinuousReconnectAndManualTrigger(t *testing.T) {
 func TestNativeLiveSession_SwitchModel(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -837,7 +875,7 @@ func TestNativeLiveSession_FatalErrorDoesNotLoop(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	mockBackend.SetFailAttempts(1, errors.New("websocket: close 1008 (policy violation): Request had insufficient authentication scopes"))
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -855,7 +893,7 @@ func TestNativeLiveSession_FatalErrorDoesNotLoop(t *testing.T) {
 func TestNativeLiveSession_ThinkerCues(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -884,7 +922,7 @@ func TestNativeLiveSession_ThinkerCues(t *testing.T) {
 func TestNativeLiveSession_VisualAndTerminalFrame(t *testing.T) {
 	mockBackend := NewMockLiveBackend()
 	handler := &mockLiveHandler{}
-	sess := NewNativeLiveSession(mockBackend, handler)
+	sess := newTestNativeLiveSession(mockBackend, handler)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -935,7 +973,7 @@ func TestNativeLiveSession_NonDuplicateToolAndHandoffDispatch(t *testing.T) {
 		})
 
 		handler := &mockCancelAwareHandler{}
-		sess := NewNativeLiveSession(mockBackend, handler)
+		sess := newTestNativeLiveSession(mockBackend, handler)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -990,7 +1028,7 @@ func TestNativeLiveSession_NonDuplicateToolAndHandoffDispatch(t *testing.T) {
 		})
 
 		handler := &mockLiveHandler{}
-		sess := NewNativeLiveSession(mockBackend, handler)
+		sess := newTestNativeLiveSession(mockBackend, handler)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -1031,7 +1069,7 @@ func TestNativeLiveSession_NonDuplicateToolAndHandoffDispatch(t *testing.T) {
 		})
 
 		handler := &mockLiveHandler{}
-		sess := NewNativeLiveSession(mockBackend, handler)
+		sess := newTestNativeLiveSession(mockBackend, handler)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -1078,7 +1116,7 @@ func TestNativeLiveSession_NonDuplicateToolAndHandoffDispatch(t *testing.T) {
 			},
 		})
 		handler2 := &mockLiveHandler{}
-		sess2 := NewNativeLiveSession(mockBackend2, handler2)
+		sess2 := newTestNativeLiveSession(mockBackend2, handler2)
 		if err := sess2.Start(ctx, LiveSessionConfig{Voice: "Aoede"}); err != nil {
 			t.Fatalf("Start failed: %v", err)
 		}
@@ -1214,5 +1252,158 @@ func TestGeminiLiveToolSpecContract(t *testing.T) {
 		if !strings.Contains(promptLines, "'"+required+"':") {
 			t.Fatalf("expected %q in DirectToolPromptLines(), got:\n%s", required, promptLines)
 		}
+	}
+}
+
+func TestNativeLiveSession_SpeakerInitializationFailure(t *testing.T) {
+	backend := NewMockLiveBackend()
+	sess := newTestNativeLiveSession(backend, nil)
+	wantErr := errors.New("speaker device unavailable")
+	sess.newSpeaker = func(rate, channels int) (LiveSpeaker, error) {
+		if rate != 24000 || channels != 1 {
+			t.Fatalf("speaker format = %d/%d, want 24000/1", rate, channels)
+		}
+		return nil, wantErr
+	}
+	sess.newCapture = func(int, func([]byte)) (LiveMicrophone, error) {
+		t.Fatal("microphone initialized after speaker failure")
+		return nil, nil
+	}
+	for _, key := range []string{"ANTIGRAVITY_MIC", "OPENAGY_MIC", "PIGASUS_MIC"} {
+		t.Setenv(key, "")
+	}
+
+	err := sess.Start(context.Background(), LiveSessionConfig{})
+	if !errors.Is(err, wantErr) || !strings.Contains(err.Error(), "init speaker player") {
+		t.Fatalf("Start error = %v, want wrapped speaker failure", err)
+	}
+	if sess.IsActive() || sess.ConnectionState() != StateClosed {
+		t.Fatalf("failed startup left active=%v state=%v", sess.IsActive(), sess.ConnectionState())
+	}
+	select {
+	case <-backend.LastSession().closedCh:
+	default:
+		t.Fatal("backend session not closed after speaker failure")
+	}
+	if backend.LastSession().ctx.Err() == nil {
+		t.Fatal("backend context not canceled after speaker failure")
+	}
+}
+
+func TestNativeLiveSession_ReceivePumpRejectsSpeakerFailures(t *testing.T) {
+	deviceErr := errors.New("speaker device disconnected")
+	for _, tc := range []struct {
+		name    string
+		player  *testLiveSpeaker
+		wantErr error
+	}{
+		{name: "device error", player: &testLiveSpeaker{writeErr: deviceErr}, wantErr: deviceErr},
+		{name: "canceled output", player: &testLiveSpeaker{writeErr: context.Canceled}, wantErr: context.Canceled},
+		{name: "short write", player: &testLiveSpeaker{shortWrite: true}, wantErr: io.ErrShortWrite},
+		{name: "missing speaker"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := &mockLiveHandler{}
+			backend := NewMockLiveBackend()
+			pcm := []byte{1, 2, 3, 4}
+			backend.SetCustomEvents([]*LiveServerEvent{{Audio: pcm, TurnComplete: true}})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			wire, err := backend.CreateSession(ctx, LiveSessionConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess := NewNativeLiveSession(backend, handler)
+			sess.session = wire
+			sess.cancelCtx = cancel
+			if tc.player != nil {
+				tc.player.audioBuffer = newAudioBuffer()
+				sess.player = tc.player
+			}
+			sess.active.Store(true)
+			sess.state.Store(int32(StateConnected))
+
+			// Run synchronously: output failure must stop the pump before TurnComplete.
+			sess.receivePump(ctx, wire)
+			if len(handler.errs) != 1 || !strings.Contains(handler.errs[0].Error(), "speaker output") {
+				t.Fatalf("handler errors = %v, want one speaker output failure", handler.errs)
+			}
+			if tc.wantErr != nil && !errors.Is(handler.errs[0], tc.wantErr) {
+				t.Fatalf("handler error = %v, want %v", handler.errs[0], tc.wantErr)
+			}
+			if handler.turnComplete != 0 || sess.WireStats().TurnsCompleted != 0 {
+				t.Fatal("failed output was reported as a completed turn")
+			}
+			if sess.IsActive() || sess.Speaking() || sess.ConnectionState() != StateClosed {
+				t.Fatal("speaker failure did not terminate live playback")
+			}
+			if tc.player != nil && !tc.player.closed {
+				t.Fatal("failed speaker was not closed")
+			}
+			if backend.CreatedCount() != 1 || sess.IsReconnecting() {
+				t.Fatal("local output failure attempted a backend reconnect")
+			}
+			// RX measures wire receipt even when the output device rejects those bytes.
+			if got := sess.WireStats(); got.AudioRecvBytes != int64(len(pcm)) || got.AudioRecvChunks != 1 {
+				t.Fatalf("wire receipt statistics = %+v", got)
+			}
+		})
+	}
+}
+
+func TestNativeLiveSession_BenignFailureStillClosesSpeaker(t *testing.T) {
+	backend := NewMockLiveBackend()
+	handler := &mockLiveHandler{}
+	sess := newTestNativeLiveSession(backend, handler)
+	player := &testLiveSpeaker{audioBuffer: newAudioBuffer()}
+	sess.newSpeaker = func(int, int) (LiveSpeaker, error) { return player, nil }
+	for _, key := range []string{"ANTIGRAVITY_MIC", "OPENAGY_MIC", "PIGASUS_MIC"} {
+		t.Setenv(key, "")
+	}
+	if err := sess.Start(context.Background(), LiveSessionConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	sess.fail(context.Canceled)
+	if !player.closed || sess.ConnectionState() != StateClosed || sess.IsActive() {
+		t.Fatal("benign close skipped speaker cleanup")
+	}
+	if len(handler.errs) != 0 {
+		t.Fatalf("benign close reported errors: %v", handler.errs)
+	}
+}
+
+func TestNativeLiveSession_ConfigInjectsAudioDevices(t *testing.T) {
+	for _, key := range []string{"ANTIGRAVITY_MIC", "OPENAGY_MIC", "PIGASUS_MIC"} {
+		t.Setenv(key, "")
+	}
+	backend := NewMockLiveBackend()
+	player := &testLiveSpeaker{audioBuffer: newAudioBuffer()}
+	capture := &AudioCapture{disabled: true}
+	var onAudio func([]byte)
+	sess := NewNativeLiveSessionWithConfig(backend, nil, NativeLiveSessionConfig{
+		NewSpeaker: func(rate, channels int) (LiveSpeaker, error) {
+			if rate != 24000 || channels != 1 {
+				t.Fatalf("speaker format = %d/%d, want 24000/1", rate, channels)
+			}
+			return player, nil
+		},
+		NewCapture: func(rate int, callback func([]byte)) (LiveMicrophone, error) {
+			if rate != 16000 {
+				t.Fatalf("capture rate = %d, want 16000", rate)
+			}
+			onAudio = callback
+			return capture, nil
+		},
+	})
+	if err := sess.Start(context.Background(), LiveSessionConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	defer sess.HangUp()
+	if sess.player != player || sess.capture != capture || onAudio == nil {
+		t.Fatal("session did not retain the injected audio devices and callback")
+	}
+	onAudio([]byte{0, 0, 0, 0})
+	if backend.LastSession().InAudioCount() != 1 {
+		t.Fatal("injected capture callback did not route microphone PCM to backend")
 	}
 }

@@ -114,6 +114,7 @@ func (m *RootModel) releaseEmbedded() {
 	m.turn.CancelTurn()
 	m.permissionPrompts().Close()
 	m.remote.StopControl()
+	m.tasks.reg.SetNotifier(nil)
 	if m.agents.registry != nil {
 		m.agents.registry.SetNotify(nil)
 	}

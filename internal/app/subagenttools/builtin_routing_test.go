@@ -178,3 +178,45 @@ func TestSetBuiltinSubagentRegistrySurvivesTheFirstRead(t *testing.T) {
 		t.Errorf("the installed registry did not survive the first read; catalogue:\n%s", catalog)
 	}
 }
+
+// TestBuiltinHandlersStayWithOriginatingDeps covers both accepted builtin names.
+func TestBuiltinHandlersStayWithOriginatingDeps(t *testing.T) {
+	previous := builtinSubagentRegistry()
+	t.Cleanup(func() { SetBuiltinSubagentRegistry(previous) })
+	tools := make([]*invokeTool, 2)
+	for i, owner := range []string{"first", "second"} {
+		registry := builtinsubagent.NewRegistry()
+		if err := registry.Register(builtinsubagent.Spec{
+			Name: builtinsubagent.KindBrowser, Description: "owned browser",
+			Handler: func(context.Context, string) (builtinsubagent.Result, error) {
+				return builtinsubagent.Result{Text: owner}, nil
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tools[i] = &invokeTool{deps: Deps{Builtins: registry}}
+		// Replacing the legacy singleton must not redirect an existing tool.
+		SetBuiltinSubagentRegistry(registry)
+	}
+	for i, tool := range tools {
+		for _, field := range []string{"TypeName", "agent_name"} {
+			args, err := json.Marshal(map[string]string{field: string(builtinsubagent.KindBrowser), "Prompt": "identify owner"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := tool.Execute(context.Background(), string(args))
+			if err != nil || result.Error != "" {
+				t.Fatalf("builtin execution failed: %+v, %v", result, err)
+			}
+			var envelope struct {
+				Text string `json:"text"`
+			}
+			if err := json.Unmarshal([]byte(result.Output), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"first", "second"}[i]; envelope.Text != want {
+				t.Fatalf("%s routed session %d to %q, want %q", field, i, envelope.Text, want)
+			}
+		}
+	}
+}

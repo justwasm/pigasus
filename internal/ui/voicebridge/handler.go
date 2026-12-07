@@ -2,6 +2,7 @@ package voicebridge
 
 import (
 	"strings"
+	"sync"
 
 	voicebackend "github.com/justwasm/pigasus/internal/voice"
 )
@@ -15,6 +16,64 @@ import (
 type BridgeHandler struct {
 	// Bridge is the model the handler reports into.
 	Bridge *Model
+
+	bind       sync.Once
+	generation uint64
+	closed     bool // guarded by Bridge.liveMu
+	progress   ProgressSink
+}
+
+// NewLiveHandler reserves the next live generation before connecting or adopting
+// a session. Legacy struct literals bind to the current generation on first use.
+func (m *Model) NewLiveHandler() *BridgeHandler {
+	return m.newLiveHandler(false)
+}
+
+// newLiveHandler optionally retires the old session before reserving a generation.
+// A failed replacement must not leave an active session with stale callbacks.
+func (m *Model) newLiveHandler(replace bool) *BridgeHandler {
+	m.liveMu.Lock()
+	var previous LiveSession
+	if replace {
+		previous = m.Live()
+		if previous != nil {
+			m.setLive(nil)
+		}
+	}
+	m.liveGeneration++
+	h := &BridgeHandler{Bridge: m, generation: m.liveGeneration}
+	m.liveMu.Unlock()
+	if previous != nil {
+		_ = previous.HangUp()
+	}
+	h.bind.Do(h.scopeProgress)
+	return h
+}
+
+// bindCurrent captures the generation for handlers constructed as struct literals.
+func (h *BridgeHandler) bindCurrent() {
+	h.bind.Do(func() {
+		h.Bridge.liveMu.Lock()
+		h.generation = h.Bridge.liveGeneration
+		h.Bridge.liveMu.Unlock()
+		h.scopeProgress()
+	})
+}
+
+// scopeProgress lets an asynchronous host retain validity through its event queue.
+func (h *BridgeHandler) scopeProgress() {
+	h.progress = h.Bridge.sink()
+	if sink, ok := h.progress.(ScopedProgressSink); ok {
+		h.progress = sink.ScopedLiveProgress(h.isCurrent)
+	}
+}
+
+// isCurrent remains valid after a natural close until a new lifecycle supersedes it.
+// Already queued final speech should survive the close, but not a restart.
+func (h *BridgeHandler) isCurrent() bool {
+	h.Bridge.liveMu.Lock()
+	defer h.Bridge.liveMu.Unlock()
+	return h.generation == h.Bridge.liveGeneration
 }
 
 // compile-time proof that the adapter satisfies both handler contracts.
@@ -90,7 +149,8 @@ func (h *BridgeHandler) OnThinkerCancel(invocationID string) {
 	if h == nil || h.Bridge == nil {
 		return
 	}
-	h.Bridge.CancelThinker(invocationID)
+	h.bindCurrent()
+	h.Bridge.cancelThinkerForLive(h, invocationID)
 }
 
 // OnError rewrites the transport's authentication rejection into the
@@ -114,7 +174,15 @@ func (h *BridgeHandler) OnClose() {
 	if h == nil || h.Bridge == nil {
 		return
 	}
-	h.Bridge.SetLive(nil)
+	h.bindCurrent()
+	m := h.Bridge
+	m.liveMu.Lock()
+	defer m.liveMu.Unlock()
+	if h.generation != m.liveGeneration || h.closed {
+		return
+	}
+	h.closed = true
+	m.setLive(nil)
 }
 
 // OnReconnecting is a no-op: a reconnection is seamless and surfaces through
@@ -128,7 +196,15 @@ func (h *BridgeHandler) sink() ProgressSink {
 	if h == nil || h.Bridge == nil {
 		return nil
 	}
-	return h.Bridge.sink()
+	h.bindCurrent()
+	m := h.Bridge
+	m.liveMu.Lock()
+	current := h.generation == m.liveGeneration && !h.closed
+	m.liveMu.Unlock()
+	if !current {
+		return nil
+	}
+	return h.progress
 }
 
 // errorString carries an already-formatted failure message, so the sink

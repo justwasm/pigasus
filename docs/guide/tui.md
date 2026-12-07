@@ -32,9 +32,14 @@ for questions and live progress events.
 Each root also owns its task registry and task controller. The inline task tray,
 `/tasks` list and task count read only that registry. Shell commands and schedules
 capture the registry at creation, so completion and cancellation update the owning
-session even after focus changes or tool catalogue replacement. Restored schedules
-use the resuming root's registry. Task management tools list, inspect, stop and
-send input only to tasks captured by that root's registry. Closing a tab detaches
+session even after focus changes or tool catalogue replacement. Completion,
+cancellation, timeout and schedule notifications also use that captured registry's
+inbox sink, not the last process-wide notifier installed by another tab. Closing a
+tab detaches its sink without returning late results to a global listener; timer
+cancellation conditions only observe notifications from their owning registry.
+Restored schedules and expired-schedule catch-up use the resuming root's registry.
+Task management tools list, inspect, stop and send input only to tasks captured by
+that root's registry. Closing a tab detaches
 its subscriptions without killing its independent background tasks.
 
 Each root owns its permission prompt state. Local tool approval, ACP bridge

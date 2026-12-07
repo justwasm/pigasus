@@ -172,6 +172,9 @@ type Registry struct {
 	// subscriber may miss events, which is acceptable for /tasks
 	// since the panel can re-render from List() any time.
 	subs []chan TaskEvent
+	// notifierSet retains ownership after the host detaches its notifier.
+	notifierSet bool
+	notifier    func(TaskNotification)
 	// closed is set by Close(); once true, every subsequent
 	// Subscribe call returns a closed channel so callers cannot
 	// accidentally observe a half-dead registry.

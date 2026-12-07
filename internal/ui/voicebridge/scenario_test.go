@@ -572,3 +572,14 @@ func TestScenarioLiveStopRejectsLateConnection(t *testing.T) {
 		})
 	}
 }
+
+func TestScenarioLiveCloseClearsRouter(t *testing.T) {
+	sc := newScenario(t)
+	if err := sc.bridge.StartLive(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	(&BridgeHandler{Bridge: sc.bridge}).OnClose()
+	if sc.bridge.Live() != nil || sc.session.router != nil {
+		t.Fatal("closed live session left an active router")
+	}
+}

@@ -306,3 +306,19 @@ func TestSurface_BareVoiceLiveFallbackDictation(t *testing.T) {
 		t.Fatalf("expected phase to be PhaseRecording after fallback, got %v", s.Phase())
 	}
 }
+
+// TestSurface_BareVoiceReportsLiveStartupError keeps speaker failures separate from dictation errors.
+func TestSurface_BareVoiceReportsLiveStartupError(t *testing.T) {
+	const want = "native live: init speaker player: audio device unavailable"
+	var lines []string
+	s := New(Seams{
+		IsLiveAvailable: func() bool { return true },
+		StartLive:       func() error { return errors.New(want) },
+		Connect:         func() error { t.Fatal("speaker failure fell back to dictation"); return nil },
+		Respond:         func(msg string, extra ...string) { lines = append(append(lines, msg), extra...) },
+	})
+	s.HandleConnectDone(s.Start("/voice")().(ConnectDoneMsg))
+	if s.Active() || len(lines) != 1 || lines[0] != want {
+		t.Fatalf("active=%v, response=%q, want only the speaker error", s.Active(), lines)
+	}
+}

@@ -68,6 +68,7 @@ import (
 	"time"
 
 	"github.com/justwasm/pigasus/actor"
+	builtinsubagent "github.com/justwasm/pigasus/internal/app/subagent/builtin"
 	subagentquestions "github.com/justwasm/pigasus/internal/app/subagent/questions"
 	taskregistry "github.com/justwasm/pigasus/internal/app/task"
 	"github.com/justwasm/pigasus/internal/app/tools/web"
@@ -139,6 +140,8 @@ type Deps struct {
 	PermissionGateFor func(worktree string) BeforeToolCallGate
 	// Registry is the conversation's live-subagent registry.
 	Registry *Registry
+	// Builtins owns session-bound builtin handlers; nil uses legacy defaults.
+	Builtins *builtinsubagent.Registry
 	// ConversationID is the id of the conversation that owns this tool
 	// set — the parent's own id.
 	ConversationID string

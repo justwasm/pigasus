@@ -125,7 +125,12 @@ func (p *RemoteAudioPlayer) Clear() {
 }
 
 func (p *RemoteAudioPlayer) Flush() {
-	// Remote audio streams over TCP drain naturally
+	if p.stream == nil || p.stream.closed.Load() {
+		return
+	}
+	p.stream.writeMu.Lock()
+	defer p.stream.writeMu.Unlock()
+	_ = WriteFrame(p.stream.conn, FrameControl, []byte("flush"))
 }
 
 func (p *RemoteAudioPlayer) Buffered() int {
@@ -203,6 +208,9 @@ func (s *RemoteAudioStream) Close() error {
 
 // MicServer serves a local microphone and speaker over the JETSKI-AUDIO/1 protocol.
 type MicServer struct {
+	newSpeaker func(int, int) (LiveSpeaker, error)
+	newCapture func(int, func([]byte)) (LiveMicrophone, error)
+
 	addr       string
 	ln         net.Listener
 	closed     atomic.Bool
@@ -223,9 +231,11 @@ func NewMicServer(addr string) (*MicServer, error) {
 		return nil, fmt.Errorf("mic-serve: cannot listen on %s: %w", addr, err)
 	}
 	return &MicServer{
-		addr:   addr,
-		ln:     ln,
-		stopCh: make(chan struct{}),
+		addr:       addr,
+		ln:         ln,
+		stopCh:     make(chan struct{}),
+		newSpeaker: newLocalLiveSpeaker,
+		newCapture: newLocalLiveCapture,
 	}, nil
 }
 
@@ -266,12 +276,8 @@ func (s *MicServer) handleConn(conn net.Conn) {
 		_ = ReplyErr(conn, "invalid hello: %v", err)
 		return
 	}
-	if err := ReplyOK(conn); err != nil {
-		return
-	}
-
-	// 2. Initialize speaker player for incoming audio
-	player, err := NewOtoPlayer(rate, 1)
+	// 2. Initialize devices before acknowledging a usable audio connection.
+	player, err := s.newSpeaker(rate, 1)
 	if err != nil {
 		_ = ReplyErr(conn, "cannot init player: %v", err)
 		return
@@ -280,19 +286,39 @@ func (s *MicServer) handleConn(conn net.Conn) {
 
 	// 3. Initialize mic capture to stream to client
 	var writeMu sync.Mutex
-	capture, err := NewAudioCapture(16000, func(pcm16k []byte) {
+	var ready atomic.Bool
+	capture, err := s.newCapture(16000, func(pcm16k []byte) {
+		if !ready.Load() {
+			return
+		}
 		writeMu.Lock()
 		defer writeMu.Unlock()
+		if !ready.Load() {
+			return
+		}
 		if err := WriteFrame(conn, FrameAudio, pcm16k); err == nil {
 			s.sentFrames.Add(1)
 			s.sentBytes.Add(int64(len(pcm16k)))
 		}
 	})
 	if err != nil {
+		_ = ReplyErr(conn, "cannot init microphone: %v", err)
 		return
 	}
-	_ = capture.Start()
-	defer capture.Close()
+	defer func() {
+		ready.Store(false)
+		// Unblock microphone writes before capture shutdown waits for callbacks.
+		_ = conn.Close()
+		_ = capture.Close()
+	}()
+	if err := capture.Start(); err != nil {
+		_ = ReplyErr(conn, "cannot start microphone: %v", err)
+		return
+	}
+	if err := ReplyOK(conn); err != nil {
+		return
+	}
+	ready.Store(true)
 
 	// 4. Read frames from client (speaker audio playback + control)
 	for {
@@ -304,10 +330,15 @@ func (s *MicServer) handleConn(conn net.Conn) {
 		s.recvBytes.Add(int64(len(payload)))
 		switch frameType {
 		case FrameAudio:
-			_, _ = player.Write(payload)
+			if err := writeSpeakerAudio(player, payload); err != nil {
+				return
+			}
 		case FrameControl:
-			if string(payload) == "clear" {
+			switch string(payload) {
+			case "clear":
 				player.Clear()
+			case "flush":
+				player.Flush()
 			}
 		}
 	}

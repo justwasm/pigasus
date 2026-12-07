@@ -159,7 +159,7 @@ func (m *RootModel) restoreActiveSchedules(sStore *session.Store, convID string)
 		} else {
 			// Schedule expired while offline: remove from active and fire immediate catch-up wakeup
 			_ = sStore.RemoveSchedule(convID, taskID)
-			shell.NotifyTask(shell.TaskNotification{
+			shell.NotifyTaskForRegistry(m.tasks.reg, shell.TaskNotification{
 				TaskID:   convID + "/" + taskID,
 				Priority: shell.TaskPriorityHigh,
 				Body:     fmt.Sprintf("[Scheduled wakeup: timer catch-up (scheduled for %s)]\n%s", s.TargetTime.Format("15:04:05"), s.Prompt),

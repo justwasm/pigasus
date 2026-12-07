@@ -330,38 +330,34 @@ func (m *RootModel) statusRow() string {
 // inbox's own ordering.
 type taskNotificationMsg struct{}
 
-// installTaskNotifier wires the tools layer's notification hook to the
-// session's inbox.
-//
-// The hook is process-wide (internal/shell.SetTaskNotifier), so the last
-// run mode to install it owns the notifications. That is the TUI's case:
-// there is one run mode per process.
+// installTaskNotifier binds background notifications to this root's task owner.
 func (m *RootModel) installTaskNotifier() {
-	if m.tasks.ctrl != nil {
-		shell.SetTaskNotifier(func(n shell.TaskNotification) {
-			m.tasks.ctrl.Inbox().Add(taskregistry.TaskNotification{
-				TaskID:   n.TaskID,
-				Title:    n.Title,
-				Body:     n.Body,
-				LogPath:  n.LogPath,
-				Priority: n.Priority,
-				At:       n.At,
-			})
-			if m.turn.CanSend() {
-				m.turn.Send(taskNotificationMsg{})
-			}
-		})
-		return
+	if m.tasks.reg == nil {
+		if m.tasks.ctrl != nil {
+			m.tasks.reg = m.tasks.ctrl.Registry()
+		} else {
+			m.tasks.reg = taskregistry.New()
+		}
 	}
-	if m.tasks.inbox == nil {
+	if m.tasks.ctrl == nil && m.tasks.inbox == nil {
 		m.tasks.inbox = agentturn.NewTaskInbox()
 	}
-	shell.SetTaskNotifier(func(n shell.TaskNotification) {
-		m.tasks.inbox.Add(n)
-		if m.turn.CanSend() {
-			m.turn.Send(taskNotificationMsg{})
+	m.tasks.reg.SetNotifier(m.enqueueTaskNotification)
+}
+
+// enqueueTaskNotification hands an owned background result to the next turn.
+func (m *RootModel) enqueueTaskNotification(n taskregistry.TaskNotification) {
+	if m.tasks.ctrl != nil {
+		m.tasks.ctrl.Inbox().Add(n)
+	} else {
+		if m.tasks.inbox == nil {
+			m.tasks.inbox = agentturn.NewTaskInbox()
 		}
-	})
+		m.tasks.inbox.Add(shell.TaskNotification(n))
+	}
+	if m.turn.CanSend() {
+		m.turn.Send(taskNotificationMsg{})
+	}
 }
 
 // hasPendingTaskNotifications reports whether any background task or subagent
@@ -568,30 +564,12 @@ func (m *RootModel) notifySubagentMessage(sender, content string) {
 		m.agents.subagentSenders = make(map[string]bool)
 	}
 	m.agents.subagentSenders[sender] = true
-	if m.tasks.ctrl != nil {
-		m.tasks.ctrl.Inbox().Add(taskregistry.TaskNotification{
-			TaskID:   sender,
-			Body:     content,
-			Priority: shell.TaskPriorityHigh,
-			At:       time.Now(),
-		})
-		if m.turn.CanSend() {
-			m.turn.Send(taskNotificationMsg{})
-		}
-		return
-	}
-	if m.tasks.inbox == nil {
-		m.tasks.inbox = agentturn.NewTaskInbox()
-	}
-	m.tasks.inbox.Add(shell.TaskNotification{
+	m.enqueueTaskNotification(taskregistry.TaskNotification{
 		TaskID:   sender,
 		Body:     content,
 		Priority: shell.TaskPriorityHigh,
 		At:       time.Now(),
 	})
-	if m.turn.CanSend() {
-		m.turn.Send(taskNotificationMsg{})
-	}
 }
 
 // subagentPermissionGate judges a subagent's tool calls.

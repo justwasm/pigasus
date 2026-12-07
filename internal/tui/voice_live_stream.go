@@ -15,6 +15,12 @@ import (
 	"github.com/justwasm/pigasus/palette"
 )
 
+// voiceSessionMsg carries the origin check for an event queued by a live callback.
+type voiceSessionMsg struct {
+	isCurrent func() bool
+	msg       tea.Msg
+}
+
 type voiceUserSpeechMsg struct {
 	text string
 }
@@ -32,6 +38,8 @@ type voiceAgentDoneMsg struct {
 }
 
 type voiceInterruptedMsg struct{}
+
+type voiceLiveErrorMsg struct{ err error }
 
 type voiceThinkerHandoffMsg struct {
 	invocationID string
@@ -172,7 +180,7 @@ func (m *RootModel) handleVoiceInterrupted() {
 	m.syncVoiceWireHUD()
 }
 
-func (m *RootModel) handleVoiceThinkerHandoff(invocationID string, task string) tea.Cmd {
+func (m *RootModel) handleVoiceThinkerHandoff(invocationID string, task string, isCurrent func() bool) tea.Cmd {
 	task = strings.TrimSpace(task)
 	if task == "" {
 		return nil
@@ -185,18 +193,22 @@ func (m *RootModel) handleVoiceThinkerHandoff(invocationID string, task string) 
 	m.syncVoiceWireHUD()
 
 	taskCtx, taskCancel := context.WithCancel(context.Background())
-	m.voiceBridge().SetThinkerCancel(invocationID, taskCancel)
-
+	bridge := m.voiceBridge()
+	bridge.SetThinkerCancel(invocationID, taskCancel)
+	sink := voiceProgressSink{m: m, isCurrent: isCurrent}
+	sess := bridge.Live()
 	go func() {
 		defer taskCancel()
-		sess := m.audio.liveSession
 		throttler := voicebackend.NewNoteThrottler(endpoints.CurrentVoiceNoteInterval())
 		result, err := m.RunThinkerTaskWithContext(taskCtx, task, func(note string) {
 			if sess != nil && sess.IsActive() && throttler.ShouldSend(time.Now(), note, false) {
 				_ = sess.SendThinkerNote(note)
 			}
 		})
-		alreadySent := m.voiceBridge().ClearThinkerCancel(invocationID)
+		if isCurrent != nil && !isCurrent() {
+			return
+		}
+		alreadySent := bridge.ClearThinkerCancel(invocationID)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				if !alreadySent && sess != nil && sess.IsActive() {
@@ -211,11 +223,8 @@ func (m *RootModel) handleVoiceThinkerHandoff(invocationID string, task string) 
 					_ = sess.CompleteHandoff(invocationID, map[string]any{"error": err.Error()})
 				}
 			}
-			if !alreadySent && m.turn.CanSend() {
-				m.turn.Send(voiceThinkerDoneMsg{
-					invocationID: invocationID,
-					err:          err,
-				})
+			if !alreadySent {
+				sink.ThinkerDone(invocationID, "", err)
 			}
 			return
 		}
@@ -225,12 +234,7 @@ func (m *RootModel) handleVoiceThinkerHandoff(invocationID string, task string) 
 			}
 			_ = sess.SendThinkerAnswer(result)
 		}
-		if m.turn.CanSend() {
-			m.turn.Send(voiceThinkerDoneMsg{
-				invocationID: invocationID,
-				answer:       result,
-			})
-		}
+		sink.ThinkerDone(invocationID, result, nil)
 	}()
 
 	if wasWorking {
@@ -251,7 +255,10 @@ func (m *RootModel) syncVoiceWireHUD() {
 	if m == nil || m.overlays.wireHUD == nil {
 		return
 	}
-	sess := m.audio.liveSession
+	var sess *voicebackend.NativeLiveSession
+	if m.audio.bridge != nil {
+		sess, _ = m.audio.bridge.Live().(*voicebackend.NativeLiveSession)
+	}
 	if sess == nil {
 		m.overlays.wireHUD.UpdateVoiceMetrics(false, "", 0, 0, 0, 0, 0, 0, 0, 0)
 		return

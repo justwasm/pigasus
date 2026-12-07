@@ -6,47 +6,36 @@
 // for android/arm64 failed with `undefined: oboe.Play` the moment the live
 // voice session gained a speaker.
 //
-// The speaker is not something a cgo-free android build can reach, and the live
-// voice session already tolerates a silent device: NewOtoPlayer answers a
-// disabled player when there is no sound card (headless CI, a container). This
-// file gives that same answer without the driver, and keeps the type's surface
-// identical so every caller compiles unchanged. Nothing is queued, and every
-// method is safe to call.
+// Speaker playback is unavailable in this variant. Construction and writes
+// report that limitation explicitly rather than claiming silently discarded audio.
+// The public surface remains identical to the driven player's.
 //
 //go:build android && !cgo
 
 package voice
 
-import "sync"
+import (
+	"errors"
+	"sync"
+)
 
-// OtoPlayer is the disabled speaker handle a cgo-free android build carries.
-// The field set matches the driven player's so a value built here cannot be
-// mistaken for one that owns a driver.
+var errAndroidSpeakerUnavailable = errors.New("oto: speaker playback requires cgo on android")
+
+// OtoPlayer preserves the speaker API on cgo-free android builds.
 type OtoPlayer struct {
-	mu       sync.Mutex
-	stream   *audioBuffer
-	disabled bool
-	volume   float64
+	mu     sync.Mutex
+	stream *audioBuffer
+	volume float64
 }
 
-// NewOtoPlayer returns a disabled player: the platform backend needs cgo, so
-// this build has no sound card to write to. The signature matches the driven
-// player's, and no error is returned — a device the build cannot reach is the
-// same state as a machine without one, which the caller already handles.
+// NewOtoPlayer reports that this build cannot access the platform speaker backend.
 func NewOtoPlayer(sampleRate int, channels int) (*OtoPlayer, error) {
-	return &OtoPlayer{
-		stream:   newAudioBuffer(),
-		disabled: true,
-		volume:   1.0,
-	}, nil
+	return nil, errAndroidSpeakerUnavailable
 }
 
-// Write discards the samples and reports them accepted, the contract the
-// driven player keeps for a disabled device.
+// Write rejects audio because this build has no speaker backend.
 func (p *OtoPlayer) Write(pcm []byte) (int, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(pcm), nil
+	return 0, errAndroidSpeakerUnavailable
 }
 
 // Clear resets the buffer — a barge-in on a silent device still has to drop

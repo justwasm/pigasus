@@ -59,7 +59,7 @@ func TestVoiceLive_SpinnerTicks(t *testing.T) {
 	m.conversation.streaming = false
 
 	// Trigger Thinker handoff
-	cmd := m.handleVoiceThinkerHandoff("inv-1", "examine directory")
+	cmd := m.handleVoiceThinkerHandoff("inv-1", "examine directory", nil)
 	if cmd == nil {
 		t.Fatal("expected handleVoiceThinkerHandoff to return tickCmd, got nil")
 	}
@@ -109,7 +109,7 @@ func TestVoiceLive_TypedPromptRoutesToLiveSession(t *testing.T) {
 	mockBackend := voicebackend.NewMockLiveBackend()
 	handler := m.NewLiveHandler()
 	liveSess := voicebackend.NewNativeLiveSession(mockBackend, handler)
-	m.setLiveSession(liveSess)
+	m.SetLiveSession(liveSess)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -224,7 +224,7 @@ func TestVoiceLive_ContextIntegratedWithTextChat(t *testing.T) {
 		t.Fatalf("StartLiveVoice failed: %v", err)
 	}
 	defer func() {
-		if sess := m.audio.liveSession; sess != nil {
+		if sess := m.LiveSession(); sess != nil {
 			_ = sess.HangUp()
 		}
 	}()
@@ -321,7 +321,7 @@ func TestVoiceLive_QueuedMessageDispatchedOnAgentDone(t *testing.T) {
 	mockBackend := voicebackend.NewMockLiveBackend()
 	handler := m.NewLiveHandler()
 	liveSess := voicebackend.NewNativeLiveSession(mockBackend, handler)
-	m.setLiveSession(liveSess)
+	m.SetLiveSession(liveSess)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -372,7 +372,7 @@ func TestVoiceLive_QueuedMessageDispatchedOnThinkerDone(t *testing.T) {
 	mockBackend := voicebackend.NewMockLiveBackend()
 	handler := m.NewLiveHandler()
 	liveSess := voicebackend.NewNativeLiveSession(mockBackend, handler)
-	m.setLiveSession(liveSess)
+	m.SetLiveSession(liveSess)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -382,7 +382,7 @@ func TestVoiceLive_QueuedMessageDispatchedOnThinkerDone(t *testing.T) {
 	defer liveSess.HangUp()
 
 	// 1. Trigger Thinker handoff
-	m.handleVoiceThinkerHandoff("inv-1", "check system status")
+	m.handleVoiceThinkerHandoff("inv-1", "check system status", nil)
 	if !m.audio.thinking {
 		t.Fatal("expected audio.thinking=true")
 	}
@@ -452,6 +452,28 @@ func TestVoiceLive_DeltaStartsSpinnerTick(t *testing.T) {
 	}
 }
 
+// voiceSpinnerSample captures spinner state without sharing the live model.
+type voiceSpinnerSample struct {
+	frame int
+	view  string
+}
+
+// voiceSpinnerProbe asks the event loop to capture the current frame.
+type voiceSpinnerProbe chan voiceSpinnerSample
+
+// voiceSpinnerTestModel adds a test-only probe to the production event loop.
+type voiceSpinnerTestModel struct{ *RootModel }
+
+// Update samples spinner state on the same goroutine as the spinner ticks.
+func (m voiceSpinnerTestModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if probe, ok := msg.(voiceSpinnerProbe); ok {
+		probe <- voiceSpinnerSample{frame: m.conversation.spinFrame, view: m.conversation.spinner.View()}
+		return m, nil
+	}
+	_, cmd := m.RootModel.Update(msg)
+	return m, cmd
+}
+
 func TestVoiceLive_ProgramSpinnerContinuousAnimation(t *testing.T) {
 	be := &slowFakeClient{delay: 50 * time.Millisecond}
 	m := newRootModel(be, "u@t", "m", "t", "/", true)
@@ -463,7 +485,7 @@ func TestVoiceLive_ProgramSpinnerContinuousAnimation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	prog := tea.NewProgram(m, tea.WithoutRenderer(), tea.WithInput(strings.NewReader("")), tea.WithContext(ctx))
+	prog := tea.NewProgram(voiceSpinnerTestModel{m}, tea.WithoutRenderer(), tea.WithInput(strings.NewReader("")), tea.WithContext(ctx))
 	m.turn.prog = prog
 
 	done := make(chan struct{})
@@ -472,8 +494,22 @@ func TestVoiceLive_ProgramSpinnerContinuousAnimation(t *testing.T) {
 		_, _ = prog.Run()
 	}()
 
-	// Wait for program to start
-	time.Sleep(50 * time.Millisecond)
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	sample := func() (int, string) {
+		t.Helper()
+		probe := make(voiceSpinnerProbe, 1)
+		prog.Send(probe)
+		select {
+		case got := <-probe:
+			return got.frame, got.view
+		case <-ctx.Done():
+			t.Fatalf("spinner probe: %v", ctx.Err())
+			return 0, ""
+		}
+	}
 
 	prog.Send(voiceviews.ConnectDoneMsg{})
 	prog.Send(voiceUserSpeechMsg{text: "Please search the web"})
@@ -481,8 +517,7 @@ func TestVoiceLive_ProgramSpinnerContinuousAnimation(t *testing.T) {
 	// Give it 350ms to tick (spinner FPS is 100ms, should tick 3+ times)
 	time.Sleep(350 * time.Millisecond)
 
-	frameA := m.conversation.spinFrame
-	viewA := m.conversation.spinner.View()
+	frameA, viewA := sample()
 	t.Logf("After 350ms user speech: spinFrame=%d, view=%q", frameA, viewA)
 
 	if frameA < 2 {
@@ -493,8 +528,7 @@ func TestVoiceLive_ProgramSpinnerContinuousAnimation(t *testing.T) {
 	prog.Send(voiceAgentDeltaMsg{delta: "Searching..."})
 	time.Sleep(350 * time.Millisecond)
 
-	frameB := m.conversation.spinFrame
-	viewB := m.conversation.spinner.View()
+	frameB, viewB := sample()
 	t.Logf("After 350ms delta: spinFrame=%d, view=%q", frameB, viewB)
 
 	if frameB <= frameA {
@@ -505,8 +539,7 @@ func TestVoiceLive_ProgramSpinnerContinuousAnimation(t *testing.T) {
 	prog.Send(voiceThinkerHandoffMsg{invocationID: "inv-99", task: "reading codebase"})
 	time.Sleep(350 * time.Millisecond)
 
-	frameC := m.conversation.spinFrame
-	viewC := m.conversation.spinner.View()
+	frameC, viewC := sample()
 	t.Logf("After 350ms thinker handoff: spinFrame=%d, view=%q", frameC, viewC)
 
 	if frameC <= frameB {
@@ -517,16 +550,14 @@ func TestVoiceLive_ProgramSpinnerContinuousAnimation(t *testing.T) {
 	prog.Send(voiceThinkerDoneMsg{invocationID: "inv-99", answer: "found results"})
 	time.Sleep(100 * time.Millisecond)
 
-	frameD := m.conversation.spinFrame
-	viewD := m.conversation.spinner.View()
+	frameD, viewD := sample()
 	t.Logf("After thinker done: spinFrame=%d, view=%q", frameD, viewD)
 
 	// Agent resumes streaming spoken response
 	prog.Send(voiceAgentDeltaMsg{delta: "I found the results in the codebase"})
 	time.Sleep(350 * time.Millisecond)
 
-	frameE := m.conversation.spinFrame
-	viewE := m.conversation.spinner.View()
+	frameE, viewE := sample()
 	t.Logf("After 350ms agent resumption delta: spinFrame=%d, view=%q", frameE, viewE)
 
 	if frameE <= frameD {

@@ -736,7 +736,7 @@ func (m *RootModel) startLiveVoiceTurn(prompt string) tea.Cmd {
 	m.resetLiveTurnState(prompt)
 	m.appendUserTurn(prompt)
 	m.saveSession()
-	sess := m.audio.liveSession
+	sess := m.LiveSession()
 	sendCmd := func() tea.Msg {
 		if sess != nil && sess.IsActive() {
 			_ = sess.SendText(prompt)

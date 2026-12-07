@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strings"
@@ -101,6 +102,13 @@ type LiveMicrophone interface {
 	IsMuted() bool
 }
 
+// NativeLiveSessionConfig provides optional audio device factories for embedding hosts.
+// Nil factories use local hardware; the remote microphone environment override still applies.
+type NativeLiveSessionConfig struct {
+	NewSpeaker func(sampleRate, channels int) (LiveSpeaker, error)
+	NewCapture func(sampleRate int, onAudio func([]byte)) (LiveMicrophone, error)
+}
+
 // WireStats holds real-time telemetry of audio and text frames traversing the live session wire.
 type WireStats struct {
 	AudioSentBytes   int64
@@ -121,6 +129,9 @@ type NativeLiveSession struct {
 	player  LiveSpeaker
 	capture LiveMicrophone
 	handler NativeLiveHandler
+
+	newSpeaker func(int, int) (LiveSpeaker, error)
+	newCapture func(int, func([]byte)) (LiveMicrophone, error)
 
 	active          atomic.Bool
 	muted           atomic.Bool
@@ -169,12 +180,25 @@ type NativeLiveSession struct {
 
 // NewNativeLiveSession creates a new terminal native live session manager.
 func NewNativeLiveSession(backend LiveBackend, handler NativeLiveHandler) *NativeLiveSession {
+	return NewNativeLiveSessionWithConfig(backend, handler, NativeLiveSessionConfig{})
+}
+
+// NewNativeLiveSessionWithConfig creates a session with optional host-owned audio devices.
+func NewNativeLiveSessionWithConfig(backend LiveBackend, handler NativeLiveHandler, cfg NativeLiveSessionConfig) *NativeLiveSession {
+	if cfg.NewSpeaker == nil {
+		cfg.NewSpeaker = newLocalLiveSpeaker
+	}
+	if cfg.NewCapture == nil {
+		cfg.NewCapture = newLocalLiveCapture
+	}
 	if backend == nil {
 		backend = NewMockLiveBackend()
 	}
 	n := &NativeLiveSession{
 		backend:          backend,
 		handler:          handler,
+		newSpeaker:       cfg.NewSpeaker,
+		newCapture:       cfg.NewCapture,
 		echoGracePeriod:  500 * time.Millisecond,
 		doneCh:           make(chan struct{}),
 		reconnectTrigger: make(chan struct{}, 1),
@@ -303,6 +327,11 @@ func (n *NativeLiveSession) Start(ctx context.Context, cfg LiveSessionConfig) er
 	n.callCtx = callCtx
 	n.cfg = cfg
 	n.state.Store(int32(StateConnecting))
+	defer func() {
+		if !n.active.Load() {
+			n.state.Store(int32(StateClosed))
+		}
+	}()
 
 	// 1. Establish full-duplex live session with AI engine
 	sess, err := n.backend.CreateSession(callCtx, cfg)
@@ -376,7 +405,7 @@ func (n *NativeLiveSession) Start(ctx context.Context, cfg LiveSessionConfig) er
 		player = NewRemoteAudioPlayer(remoteStream)
 		capture = NewRemoteAudioCapture(remoteStream)
 	} else {
-		localPlayer, err := NewOtoPlayer(24000, 1)
+		localPlayer, err := n.newSpeaker(24000, 1)
 		if err != nil {
 			sess.Close()
 			cancel()
@@ -384,7 +413,7 @@ func (n *NativeLiveSession) Start(ctx context.Context, cfg LiveSessionConfig) er
 		}
 		player = localPlayer
 
-		localCapture, err := NewAudioCapture(16000, onAudioChunk)
+		localCapture, err := n.newCapture(16000, onAudioChunk)
 		if err != nil {
 			localPlayer.Close()
 			sess.Close()
@@ -450,13 +479,18 @@ func isBenignClose(err error) bool {
 
 func (n *NativeLiveSession) fail(err error) {
 	if isBenignClose(err) || !n.active.Load() {
-		wasActive := n.active.Swap(false)
+		wasActive := n.active.Load()
 		_ = n.HangUp()
 		if wasActive && n.handler != nil {
 			n.handler.OnClose()
 		}
 		return
 	}
+	n.reportFailure(err)
+}
+
+// reportFailure terminates the session and emits one explicit terminal error.
+func (n *NativeLiveSession) reportFailure(err error) {
 	n.errOnce.Do(func() {
 		_ = n.HangUp()
 		if n.handler != nil {
@@ -568,10 +602,14 @@ func (n *NativeLiveSession) receivePump(ctx context.Context, sess LiveSession) {
 			}
 		}
 
-		if len(ev.Audio) > 0 && n.player != nil {
+		if len(ev.Audio) > 0 {
 			n.lastAudioRecvTime.Store(time.Now().UnixNano())
 			n.audioRecvBytes.Add(int64(len(ev.Audio)))
 			n.audioRecvChunks.Add(1)
+			if err := writeSpeakerAudio(n.player, ev.Audio); err != nil {
+				n.reportFailure(fmt.Errorf("native live: speaker output: %w", err))
+				return
+			}
 			n.speaking.Store(true)
 			// ev.Audio is 24kHz 16-bit mono = 48,000 bytes/sec
 			playDuration := time.Duration(len(ev.Audio)) * time.Second / 48000
@@ -579,7 +617,6 @@ func (n *NativeLiveSession) receivePump(ctx context.Context, sess LiveSession) {
 				playDuration = 200 * time.Millisecond
 			}
 			n.echoUntil.Store(time.Now().Add(playDuration + n.echoGracePeriod).UnixNano())
-			_, _ = n.player.Write(ev.Audio)
 		}
 
 		if ev.TurnComplete {
@@ -612,6 +649,28 @@ func (n *NativeLiveSession) receivePump(ctx context.Context, sess LiveSession) {
 			}
 		}
 	}
+}
+
+// newLocalLiveSpeaker adapts the local speaker constructor to the session device seam.
+func newLocalLiveSpeaker(rate, channels int) (LiveSpeaker, error) {
+	return NewOtoPlayer(rate, channels)
+}
+
+// newLocalLiveCapture adapts the local microphone constructor to the session device seam.
+func newLocalLiveCapture(rate int, onAudio func([]byte)) (LiveMicrophone, error) {
+	return NewAudioCapture(rate, onAudio)
+}
+
+// writeSpeakerAudio requires a complete write; received bytes alone are not playback success.
+func writeSpeakerAudio(player LiveSpeaker, pcm []byte) error {
+	if player == nil {
+		return errors.New("speaker is not initialized")
+	}
+	written, err := player.Write(pcm)
+	if err == nil && written != len(pcm) {
+		err = io.ErrShortWrite
+	}
+	return err
 }
 
 // HangUp terminates the active call cleanly.

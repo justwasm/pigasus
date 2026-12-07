@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	taskregistry "github.com/justwasm/pigasus/internal/app/task"
 )
 
 // The reference's "the command is still running" notification.
@@ -156,7 +158,17 @@ func NotifyTask(n TaskNotification) {
 }
 
 func notifyTask(n TaskNotification) {
-	checkTimerEarlyCancellation(n)
+	NotifyTaskForRegistry(nil, n)
+}
+
+// NotifyTaskForRegistry delivers to the captured runtime before legacy listeners.
+// Detached owners still consume delivery so late results cannot change sessions.
+func NotifyTaskForRegistry(registry *taskregistry.Registry, n TaskNotification) {
+	registry = owningTaskRegistry(registry)
+	checkTimerEarlyCancellation(registry, n)
+	if registry.Notify(taskregistry.TaskNotification(n)) {
+		return
+	}
 
 	var convFn func(TaskNotification)
 	taskNotifierMu.RLock()
@@ -209,7 +221,7 @@ func armNotificationTimeoutAfter(t *BackgroundTask, wait time.Duration, seconds 
 				// "still running" message would be a lie.
 				return
 			}
-			notifyTask(TaskNotification{
+			NotifyTaskForRegistry(t.registry, TaskNotification{
 				TaskID:   t.id,
 				Title:    notificationTimeoutTitle,
 				Body:     notificationTimeoutBody(seconds, t.command),

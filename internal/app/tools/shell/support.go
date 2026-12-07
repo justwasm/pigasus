@@ -336,7 +336,7 @@ func (t *BackgroundTask) NotifyCompletion() {
 	// command's own context was canceled — reports the reference's own
 	// status word and carries no result.
 	if killed || errors.Is(err, context.Canceled) || (exitErr != nil && exitErr.ExitCode() < 0) {
-		notifyTask(TaskNotification{
+		NotifyTaskForRegistry(t.registry, TaskNotification{
 			TaskID:   t.id,
 			Body:     taskNotification(t.id, "was canceled", "", t.logPath),
 			LogPath:  t.logPath,
@@ -350,7 +350,7 @@ func (t *BackgroundTask) NotifyCompletion() {
 	// "Completed At:" stamp the tool result carries: the reference's
 	// completion notification has no stamp.
 	result := commandResultBody(code, tools.NormalizeCommandOutput(t.out.String()), nil)
-	notifyTask(TaskNotification{
+	NotifyTaskForRegistry(t.registry, TaskNotification{
 		TaskID:   t.id,
 		Body:     taskCompletionNotification(t.id, result, t.logPath),
 		LogPath:  t.logPath,

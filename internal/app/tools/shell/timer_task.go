@@ -157,7 +157,7 @@ func runOneShotTimer(ctx context.Context, t *BackgroundTask, record *activeTimer
 		_ = appendTaskLogFile(opts.LogPath, fmt.Sprintf("Timer fired at %s\n", time.Now().Format(time.RFC3339)))
 
 		// Deliver high-priority task notification to wake up the agent
-		NotifyTask(TaskNotification{
+		NotifyTaskForRegistry(t.registry, TaskNotification{
 			TaskID:   t.id,
 			Priority: TaskPriorityHigh,
 			Body:     opts.Prompt,
@@ -205,15 +205,15 @@ func runRecurringCron(ctx context.Context, t *BackgroundTask, record *activeTime
 				}
 			}
 
-			NotifyTask(TaskNotification{
+			_ = appendTaskLogFile(opts.LogPath, fmt.Sprintf("Cron iteration %d fired at %s\n", iterations, time.Now().Format(time.RFC3339)))
+
+			NotifyTaskForRegistry(t.registry, TaskNotification{
 				TaskID:   t.id,
 				Priority: TaskPriorityHigh,
 				Body:     opts.Prompt,
 				LogPath:  opts.LogPath,
 				At:       time.Now(),
 			})
-
-			_ = appendTaskLogFile(opts.LogPath, fmt.Sprintf("Cron iteration %d fired at %s\n", iterations, time.Now().Format(time.RFC3339)))
 
 			if isFinal {
 				return
@@ -223,15 +223,18 @@ func runRecurringCron(ctx context.Context, t *BackgroundTask, record *activeTime
 }
 
 // checkTimerEarlyCancellation checks if any active timer's condition matches an incoming notification.
-func checkTimerEarlyCancellation(n TaskNotification) {
+func checkTimerEarlyCancellation(registry *taskregistry.Registry, n TaskNotification) {
 	schedTimersMu.Lock()
 	var toCancel []*activeTimerRecord
 	for _, rec := range schedTimers {
+		if registry != nil && rec.task.registry != registry {
+			continue
+		}
 		cond := strings.TrimSpace(rec.timerCondition)
 		if cond == "" || cond == "never" {
 			continue
 		}
-		// "any": cancels on any message from any sender
+		// "any": cancels on any message from a sender in this runtime
 		if cond == "any" {
 			toCancel = append(toCancel, rec)
 			continue

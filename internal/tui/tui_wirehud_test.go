@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"flag"
 	"strings"
 	"testing"
@@ -10,7 +9,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/justwasm/pigasus/internal/cli"
+	"github.com/justwasm/pigasus/internal/infra/livevoice"
 	"github.com/justwasm/pigasus/internal/ui/views/wirehud"
+	"github.com/justwasm/pigasus/internal/ui/voicebridge"
 	voicebackend "github.com/justwasm/pigasus/internal/voice"
 )
 
@@ -108,14 +109,17 @@ func TestRootModel_WireHUD_VoiceTelemetryRendered(t *testing.T) {
 			TurnComplete:    true,
 		},
 	})
-	sess := voicebackend.NewNativeLiveSession(mockBackend, nil)
-	sess.RecordSpeechActivity()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := sess.Start(ctx, voicebackend.LiveSessionConfig{Voice: "Aoede"}); err != nil {
-		t.Fatalf("sess.Start failed: %v", err)
+	m.audio.bridge = voicebridge.New(m.voicePorts(), voicebridge.Config{
+		Env: func() voicebridge.Env { return voicebridge.Env{MockVoice: true} },
+		ResolveBackend: func(livevoice.Options) (voicebackend.LiveBackend, error) {
+			return mockBackend, nil
+		},
+	})
+	if err := m.StartLiveVoice(); err != nil {
+		t.Fatalf("StartLiveVoice failed: %v", err)
 	}
-	defer sess.HangUp()
+	defer m.StopLiveVoice()
+	sess := m.LiveSession().(*voicebackend.NativeLiveSession)
 
 	deadline := time.Now().Add(1 * time.Second)
 	for time.Now().Before(deadline) {
@@ -126,13 +130,22 @@ func TestRootModel_WireHUD_VoiceTelemetryRendered(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	m.setLiveSession(sess)
+	stats := sess.WireStats()
+	if stats.AudioRecvChunks != 1 || stats.AudioRecvBytes != 1600 || stats.TurnsCompleted != 1 {
+		t.Fatalf("voice receive events not observed: %+v", stats)
+	}
 	m.overlays.wireHUD.SetVisible(true)
 
 	clean := ansi.Strip(m.View().Content)
-	for _, want := range []string{"WIRE DIAGNOSTICS", "Voice:", "Voice Tx:", "Voice Rx:", "Voice Lat:"} {
+	for _, want := range []string{"WIRE DIAGNOSTICS", "Voice:", "Voice Tx:", "Voice Rx:", "1 ch (1.6 KB)", "Voice Lat:"} {
 		if !strings.Contains(clean, want) {
 			t.Fatalf("expected rendered TUI view to contain %q, got:\n%s", want, clean)
 		}
+	}
+	if err := m.StopLiveVoice(); err != nil {
+		t.Fatalf("StopLiveVoice failed: %v", err)
+	}
+	if clean := ansi.Strip(m.View().Content); strings.Contains(clean, "Voice Rx:") {
+		t.Fatalf("stopped session left stale voice telemetry:\n%s", clean)
 	}
 }

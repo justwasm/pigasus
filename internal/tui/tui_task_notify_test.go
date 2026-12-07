@@ -29,7 +29,7 @@ func TestTheNotifierPutsTheNotificationInTheInbox(t *testing.T) {
 	m := &RootModel{tasks: TasksModel{ctrl: taskregistry.NewController(nil)}}
 	m.installTaskNotifier()
 
-	shell.NotifyTask(shell.TaskNotification{
+	shell.NotifyTaskForRegistry(m.tasks.reg, shell.TaskNotification{
 		TaskID: "conv-1/task-1",
 		Body:   "Task id \"conv-1/task-1\" finished with result:",
 	})

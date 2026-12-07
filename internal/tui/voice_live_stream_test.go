@@ -206,7 +206,7 @@ func TestTuiLiveHandler_OnThinkerCancel(t *testing.T) {
 
 	m := &RootModel{viewport: uiState{width: 80}}
 	m.audio.thinking = true
-	m.setLiveSession(sess)
+	m.SetLiveSession(sess)
 	m.voiceBridge().SetThinkerCancel("inv-tui-active", taskCancel)
 
 	h := m.NewLiveHandler()
@@ -244,7 +244,7 @@ func TestVoiceLiveStream_NotifyWaitingOnUser(t *testing.T) {
 	defer sess.HangUp()
 
 	m := &RootModel{viewport: uiState{width: 80}}
-	m.setLiveSession(sess)
+	m.SetLiveSession(sess)
 
 	m.notifyVoiceWaitingOnUser("Approve running go test?")
 	host := m.turnInteractionHost()
@@ -277,9 +277,9 @@ func TestVoiceLiveStream_ThinkerHandoffSendsBothCompleteHandoffAndAnswer(t *test
 
 	m := newRootModel(nil, "user@test", "gemini-2.5-pro", "tier1", t.TempDir(), false)
 	m.turn.engine = &mockVoiceThinkerEngine{answer: "All 12 tests passed."}
-	m.setLiveSession(sess)
+	m.SetLiveSession(sess)
 
-	_ = m.handleVoiceThinkerHandoff("inv-handoff-1", "run the test suite")
+	_ = m.handleVoiceThinkerHandoff("inv-handoff-1", "run the test suite", nil)
 
 	last := mockBackend.LastSession()
 	if last == nil {

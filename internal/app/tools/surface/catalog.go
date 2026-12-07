@@ -462,3 +462,15 @@ func ConfigureTaskRegistry(reg *tools.Registry, taskReg *taskregistry.Registry) 
 		}
 	}
 }
+
+// ConfigureBrowserSubagent binds the browser delegate to its session's runner.
+func ConfigureBrowserSubagent(reg *tools.Registry, provider browser.BrowserSubagentProvider) {
+	if reg == nil {
+		return
+	}
+	if tool, ok := reg.Get("browser_subagent"); ok {
+		if delegate, ok := unwrapTool(tool).(*browser.BrowserSubagent); ok {
+			delegate.Provider = provider
+		}
+	}
+}

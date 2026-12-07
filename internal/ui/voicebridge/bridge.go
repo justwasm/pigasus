@@ -57,6 +57,12 @@ type ProgressSink interface {
 	LiveError(err error)
 }
 
+// ScopedProgressSink attaches a session-validity check to queued live events.
+// Hosts should check it both when queuing an event and when applying it.
+type ScopedProgressSink interface {
+	ScopedLiveProgress(isCurrent func() bool) ProgressSink
+}
+
 // InputEditor is the composer port the bridge writes drafts into.
 type InputEditor interface {
 	Value() string
@@ -278,8 +284,10 @@ type Model struct {
 	voice       string
 	transcriber Transcriber
 
-	liveMu         sync.Mutex
-	liveGeneration uint64
+	liveMu                  sync.Mutex
+	liveGeneration          uint64
+	liveInstalledGeneration uint64
+	liveInstalled           bool
 
 	thinkerMu     sync.Mutex
 	thinkerCancel context.CancelFunc
@@ -334,15 +342,30 @@ func (m *Model) Duplex() bool {
 // Installing applies the duplex preference and points the session's live
 // router at the session, so a typed prompt in the composer reaches it.
 func (m *Model) SetLive(sess LiveSession) {
+	m.liveMu.Lock()
+	// A handler reserves its generation before the host adopts its session.
+	// Only an unreserved replacement needs a new generation here.
+	if sess == nil || (m.liveInstalled && m.liveInstalledGeneration == m.liveGeneration) {
+		m.liveGeneration++
+	}
+	m.setLive(sess)
+	m.liveMu.Unlock()
+}
+
+// setLive installs the session while the caller holds liveMu.
+func (m *Model) setLive(sess LiveSession) {
 	m.mu.Lock()
 	m.live = sess
 	m.mu.Unlock()
-	if sess == nil {
-		return
+	if sess != nil {
+		m.liveInstalledGeneration = m.liveGeneration
+		m.liveInstalled = true
 	}
-	sess.SetDuplex(m.Duplex())
 	if m.ports.SetLiveRouter != nil {
 		m.ports.SetLiveRouter(sess)
+	}
+	if sess != nil {
+		sess.SetDuplex(m.Duplex())
 	}
 }
 
@@ -480,16 +503,14 @@ func (m *Model) Available() bool {
 	return m.config.env().MockVoice
 }
 
-// StartLive resolves a transport, builds a session and starts it.
+// StartLive retires any previous live session, resolves a transport, builds a
+// replacement session and starts it. A failed replacement leaves live mode off.
 //
 // The session's system prompt carries the workspace, the persona rules and
 // the tail of the active conversation, so the voice agent picks up where the
 // text chat left off.
 func (m *Model) StartLive(ctx context.Context) error {
-	m.liveMu.Lock()
-	m.liveGeneration++
-	generation := m.liveGeneration
-	m.liveMu.Unlock()
+	handler := m.newLiveHandler(true)
 	if !m.Available() {
 		return errors.New("Live mode isn't available in this session.")
 	}
@@ -516,7 +537,7 @@ func (m *Model) StartLive(ctx context.Context) error {
 		return errors.New("Live mode isn't available in this session. Sign in with 'pigasus login' or configure a Gemini API key.")
 	}
 
-	sess := m.config.newLiveSession(b, &BridgeHandler{Bridge: m})
+	sess := m.config.newLiveSession(b, handler)
 	if turns := LiveTurns(history); len(turns) > 0 {
 		sess.SetConversationHistory(turns)
 	}
@@ -528,12 +549,12 @@ func (m *Model) StartLive(ctx context.Context) error {
 		return err
 	}
 	m.liveMu.Lock()
-	if generation != m.liveGeneration || ctx.Err() != nil {
+	if handler.generation != m.liveGeneration || handler.closed || ctx.Err() != nil || !sess.IsActive() {
 		m.liveMu.Unlock()
 		_ = sess.HangUp()
 		return context.Canceled
 	}
-	m.SetLive(sess)
+	m.setLive(sess)
 	m.liveMu.Unlock()
 	return nil
 }
@@ -543,11 +564,8 @@ func (m *Model) StopLive() error {
 	m.liveMu.Lock()
 	// A session still connecting must not install itself after this stop.
 	m.liveGeneration++
-	if m.ports.SetLiveRouter != nil {
-		m.ports.SetLiveRouter(nil)
-	}
 	sess := m.Live()
-	m.SetLive(nil)
+	m.setLive(nil)
 	m.liveMu.Unlock()
 	if sess != nil {
 		_ = sess.HangUp()
@@ -641,6 +659,18 @@ func (m *Model) ClearThinkerCancel(invID string) bool {
 // agent hears. It answers the cancelled invocation and whether a turn was
 // actually running.
 func (m *Model) CancelThinker(invocationID string) (activeID string, cancelled bool) {
+	return m.cancelThinkerForLive(nil, invocationID)
+}
+
+// cancelThinkerForLive captures the owning session before releasing the lifecycle
+// lock, so a late callback cannot send cancellation into a replacement session.
+func (m *Model) cancelThinkerForLive(handler *BridgeHandler, invocationID string) (activeID string, cancelled bool) {
+	m.liveMu.Lock()
+	if handler != nil && (handler.generation != m.liveGeneration || handler.closed) {
+		m.liveMu.Unlock()
+		return "", false
+	}
+	sess := m.Live()
 	m.thinkerMu.Lock()
 	cancel := m.thinkerCancel
 	activeID = m.thinkerInvID
@@ -649,20 +679,25 @@ func (m *Model) CancelThinker(invocationID string) (activeID string, cancelled b
 		cancelled = true
 	}
 	m.thinkerMu.Unlock()
+	m.liveMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
 	if invocationID == "" {
 		invocationID = activeID
 	}
-	if sess := m.Live(); sess != nil && sess.IsActive() {
+	if sess != nil && sess.IsActive() {
 		_ = sess.SendTaskStopped()
 		if invocationID != "" {
 			_ = sess.CompleteHandoff(invocationID, map[string]any{"cancelled": true})
 		}
 	}
 	if cancelled {
-		if sink := m.sink(); sink != nil {
+		sink := m.sink()
+		if handler != nil {
+			sink = handler.sink()
+		}
+		if sink != nil {
 			sink.ThinkerDone(invocationID, "", context.Canceled)
 		}
 	}

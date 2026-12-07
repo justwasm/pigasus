@@ -241,8 +241,8 @@ func (t *invokeTool) resolve(ctx context.Context, args invokeArgs) (Invocation, 
 		inv.SystemPrompt = t.resolveSystemPrompt(args, t.deps.parentPrompt())
 		return inv, false, actor.ToolResult{}, nil
 	}
-	if _, ok := builtinSubagentRegistry().Spec(typeName); ok {
-		res, err := invokeBuiltinSubagent(ctx, typeName, args.Prompt)
+	if _, ok := t.builtinRegistry().Spec(typeName); ok {
+		res, err := invokeBuiltinSubagent(ctx, t.builtinRegistry(), typeName, args.Prompt)
 		return Invocation{}, true, res, err
 	}
 	text := resultStamp(time.Now()) + fmt.Sprintf("Encountered error in tool execution: subagent %q not found or not allowed to be invoked", typeName)
@@ -399,7 +399,7 @@ func (t *invokeTool) Execute(ctx context.Context, input string) (actor.ToolResul
 		return actor.ToolResult{Error: err.Error()}, err
 	}
 	if name := strings.TrimSpace(args.AgentName); name != "" && !t.isActorSubagentType(name) {
-		return invokeBuiltinSubagent(ctx, name, args.Prompt)
+		return invokeBuiltinSubagent(ctx, t.builtinRegistry(), name, args.Prompt)
 	}
 	inv, handled, res, err := t.resolve(ctx, args)
 	if handled {
@@ -414,8 +414,15 @@ func (t *invokeTool) Execute(ctx context.Context, input string) (actor.ToolResul
 	}, nil
 }
 
-func invokeBuiltinSubagent(ctx context.Context, name, prompt string) (actor.ToolResult, error) {
-	reg := builtinSubagentRegistry()
+// builtinRegistry resolves builtin handlers from the originating session.
+func (t *invokeTool) builtinRegistry() *builtinsubagent.Registry {
+	if t.deps.Builtins != nil {
+		return t.deps.Builtins
+	}
+	return builtinSubagentRegistry()
+}
+
+func invokeBuiltinSubagent(ctx context.Context, reg *builtinsubagent.Registry, name, prompt string) (actor.ToolResult, error) {
 	res, err := reg.Invoke(ctx, name, prompt)
 	if err != nil {
 		body := map[string]any{
