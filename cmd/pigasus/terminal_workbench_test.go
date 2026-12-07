@@ -21,10 +21,8 @@ func TestTerminalProviderUsesWorkbenchEntry(t *testing.T) {
 	if err := spec.Run(&out, []string{"--help"}); err != nil {
 		t.Fatal(err)
 	}
-	// The help must state the entry and its real remaining limits: agent tabs
-	// run actual sessions, while shell IPC/MCP control and history restore are
-	// still missing.
-	for _, want := range []string{"--workbench", "Alt+A agent", "history restore"} {
+	// The help describes the entry and the restart behavior users can expect.
+	for _, want := range []string{"--workbench", "Alt+A agent", "terminal history", "restore on restart"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("help is missing %q: %s", want, out.String())
 		}

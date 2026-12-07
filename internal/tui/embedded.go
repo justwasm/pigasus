@@ -24,6 +24,8 @@ type EmbeddedOptions struct {
 	// Workspace is the directory the session runs in. It must already be
 	// trusted; the caller owns the trust gate.
 	Workspace string
+	// ConversationID selects a conversation to restore in this session.
+	ConversationID string
 	// Model is the model name; empty means the configured default.
 	Model string
 	// Backend serves the turns. Nil lets the session pick the configured
@@ -70,7 +72,10 @@ func NewEmbeddedModel(opts EmbeddedOptions) (*EmbeddedModel, error) {
 			return nil, fmt.Errorf("embedded session: %w", err)
 		}
 	}
-	args := opts.Args
+	args := append([]string(nil), opts.Args...)
+	if opts.ConversationID != "" {
+		args = append(args, "--conversation", opts.ConversationID)
+	}
 	if args == nil {
 		args = []string{}
 	}

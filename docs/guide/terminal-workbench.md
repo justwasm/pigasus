@@ -59,7 +59,7 @@ P0 已有运行中关闭确认和取消时保留部分输出；P1 的目标是�
 - 运行受影响包测试、race、架构检查与构建；区分 mock 自动化和真实 provider 验证。
 
 ## 状态
-P0 原生预览已实现；P1/P2 尚未实现，不把预览视为默认入口替换。下方验证记录仅对应独立补丁，不代表完整产品验收。
+P0 原生预览已实现。工作台退出时会在 `OPENAGY_CONFIG_HOME/workbench/`（默认 `~/.openagy/workbench/`）按 workspace 保存标签顺序、焦点、agent conversation ID，以及每个 shell 最近 64 KiB 的输出；下次启动会重建 agent TUI、重启 shell 并重放保存的输出。PTY 进程与 shell 内存状态不会跨进程恢复。P1/P2 的完整生命周期与默认入口验收仍未完成。
 
 ## P0 使用与限制
 
@@ -79,7 +79,7 @@ pigasus terminal --workbench --model <已配置模型> -C <工作目录>
 | 权限 / 问题 | 使用主 TUI 的审批和选项/自填表单；Esc 取消当前交互 |
 
 实现边界：
-- 工作台入口的历史恢复仍未完成产品验收；复用主 TUI 的记录实现不等于此入口已具备可靠的恢复流程。
+- 启动时恢复上次保存的标签和 agent conversation；shell 从持久化输出快照重建画面，但 shell 进程、滚动位置和未写入历史文件的交互状态不会恢复。
 - 目前所有标签共用启动工作区及模型；agent 正文复用主 TUI，而不是此前的精简会话 UI。
 - shell IPC/MCP、鼠标操作及完整复制/菜单体验未对齐。普通 `terminal` 和 `terminal mcp` 保持原有通路。
 - 后台 turn 会持续运行；shell task、schedule 的通知按创建时捕获的 task registry 投递，subagent 消息投递所属 root 的 inbox。受控 engine 回归覆盖通知触发 follow-up 后的双标签实际渲染；这不代表真实 provider 或完整耐久化生命周期已经验收。

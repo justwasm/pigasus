@@ -350,6 +350,15 @@ func formatLeaks(prev, f midterm.Format) bool {
 // WriteOutput receives raw byte chunks from the terminal output stream and
 // passes them to the virtual terminal emulator.
 func (p *Panel) WriteOutput(data []byte) {
+	p.writeOutput(data, true)
+}
+
+// ReplayOutput restores saved terminal bytes without replying to old terminal queries.
+func (p *Panel) ReplayOutput(data []byte) {
+	p.writeOutput(data, false)
+}
+
+func (p *Panel) writeOutput(data []byte, forwardResponses bool) {
 	p.mu.Lock()
 	if p.term != nil && len(data) > 0 {
 		_, _ = p.term.Write(p.stitchUTF8(data))
@@ -358,7 +367,7 @@ func (p *Panel) WriteOutput(data []byte) {
 		p.resumeOffset += int64(len(data))
 	}
 	var responses [][]byte
-	if len(p.pendingResponses) > 0 {
+	if forwardResponses && len(p.pendingResponses) > 0 {
 		responses = p.pendingResponses
 		p.pendingResponses = nil
 	}

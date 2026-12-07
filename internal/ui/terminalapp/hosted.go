@@ -26,6 +26,8 @@ var (
 type HostedTab struct {
 	// ID identifies the tab. It must not collide with a PTY session id.
 	ID string
+	// ConversationID identifies the persisted agent conversation, when present.
+	ConversationID string
 	// Title is the chrome label.
 	Title string
 	// Status is the short badge shown for the active tab ("idle", "working").

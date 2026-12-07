@@ -27,8 +27,8 @@ func SubcommandSpec() cliflags.SubcommandSpec {
 				"      --remain-on-exit  Keep exited tabs open instead of closing automatically\n" +
 				"      --no-proxy        Do not auto-inject embedded CloudCode proxy into shells\n\n" +
 				"Workbench: Alt+A agent, Alt+N shell, Alt+W close, Alt+Q quit, Alt+1..9 switch.\n" +
-				"Preview: agent tabs run real TUI sessions in this process; shell IPC/MCP control\n" +
-				"and history restore across restarts are not wired up yet.\n\n" +
+				"Workbench: tabs, agent conversations, and terminal history restore on restart.\n" +
+				"Terminal output replays from saved scrollback; running shell processes restart.\n\n" +
 				"Shell shortcuts:\n" +
 				"  Esc                   Passed directly to the running subprocess\n" +
 				"  Alt+N                 Open a new terminal tab\n" +

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +12,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/justwasm/pigasus/configdir"
+	"github.com/justwasm/pigasus/internal/app/session/convstore"
 	"github.com/justwasm/pigasus/internal/core/cliflags"
 	"github.com/justwasm/pigasus/internal/core/policy/hooks"
 	"github.com/justwasm/pigasus/internal/core/policy/trust"
@@ -38,8 +43,9 @@ func terminalSpec() cliflags.SubcommandSpec {
 // session the terminal's message loop once the program exists — before that
 // there is no loop for a turn's goroutines to report into.
 type agentTabFactory struct {
-	cwd   string
-	model string
+	cwd            string
+	model          string
+	conversationID string
 
 	mu      sync.Mutex
 	send    func(tea.Msg)
@@ -67,9 +73,10 @@ func (f *agentTabFactory) open() (terminalapp.HostedTab, error) {
 	f.mu.Unlock()
 
 	embedded, err := tui.NewEmbeddedModel(tui.EmbeddedOptions{
-		Workspace: f.cwd,
-		Model:     f.model,
-		Out:       os.Stderr,
+		Workspace:      f.cwd,
+		Model:          f.model,
+		ConversationID: f.conversationID,
+		Out:            os.Stderr,
 	})
 	if err != nil {
 		return terminalapp.HostedTab{}, err
@@ -79,10 +86,11 @@ func (f *agentTabFactory) open() (terminalapp.HostedTab, error) {
 		ID: id,
 		// Numbered, because several tabs share the kind: "agent" twice in the
 		// chrome would be indistinguishable.
-		Title:  fmt.Sprintf("agent %d", opened+1),
-		Status: "idle",
-		Model:  embedded.RootModel,
-		Close:  func() { f.close(id, embedded) },
+		Title:          fmt.Sprintf("agent %d", opened+1),
+		Status:         "idle",
+		ConversationID: embedded.CurrentConversationID(),
+		Model:          embedded.RootModel,
+		Close:          func() { f.close(id, embedded) },
 	}
 	binding := agentTabBinding{id: id, model: embedded}
 	f.mu.Lock()
@@ -149,6 +157,19 @@ func runTerminal(out io.Writer, args []string) error {
 		}
 	}
 
+	state, err := loadWorkbenchState(cwd)
+	if err != nil {
+		return err
+	}
+	if state == nil {
+		state = &terminalapp.Snapshot{}
+	}
+	if len(state.Tabs) == 0 {
+		state.Tabs = []terminalapp.TabSnapshot{{Kind: "agent", Title: "agent 1"}}
+		state.ActiveID = state.Tabs[0].ID
+		state.Tabs[0].ConversationID, _, _ = convstore.ResolveContinue(cwd)
+	}
+
 	factory := &agentTabFactory{cwd: cwd, model: model}
 	opts.Cwd = cwd
 	opts.NewHostedTab = factory.open
@@ -156,26 +177,116 @@ func runTerminal(out io.Writer, args []string) error {
 	backend := terminalapp.NewLocalBackend(cwd)
 	terminalapp.ConfigureProxy(&opts, backend)
 	m := terminalapp.NewModel(backend, opts)
-	// The agent tab is the first tab: the workbench exists to hold sessions, and
-	// a shell-only start would be the old multiplexer with extra flags.
-	first, err := factory.open()
-	if err != nil {
-		return err
-	}
-	if _, err := m.AddHostedTab(first); err != nil {
-		first.Close()
-		return err
-	}
 	defer m.CloseAll()
 
+	idMap := make(map[string]string, len(state.Tabs))
+	for i, saved := range state.Tabs {
+		focus := saved.ID == state.ActiveID
+		switch saved.Kind {
+		case "agent":
+			factory.conversationID = saved.ConversationID
+			tab, openErr := factory.open()
+			factory.conversationID = ""
+			if openErr != nil {
+				return openErr
+			}
+			tab.Title = saved.Title
+			if tab.ConversationID == "" {
+				tab.ConversationID = saved.ConversationID
+			}
+			if _, err := m.AddHostedTab(tab); err != nil {
+				tab.Close()
+				return err
+			}
+			idMap[saved.ID] = tab.ID
+		case "shell":
+			info, createErr := m.RestoreShellTab(saved, focus)
+			if createErr != nil {
+				return createErr
+			}
+			idMap[saved.ID] = info.TerminalID
+		default:
+			return fmt.Errorf("unknown saved workbench tab kind %q", saved.Kind)
+		}
+		if i == 0 && len(state.Tabs) > 1 && state.ActiveID == "" {
+			state.ActiveID = saved.ID
+		}
+	}
+	if active := idMap[state.ActiveID]; active != "" {
+		m.FocusTab(active)
+	}
+
 	prog := tea.NewProgram(m, tea.WithOutput(out), tea.WithColorProfile(termcolor.Resolve(os.Environ())))
-	// The terminal backend delivers PTY output through the program's message
-	// loop. Without this the panels get events but no way to post them, and a
-	// new shell tab stays blank.
 	m.SetProgram(prog)
 	factory.bind(prog.Send)
-	_, err = prog.Run()
-	return err
+	_, runErr := prog.Run()
+	if saveErr := saveWorkbenchState(cwd, m.Snapshot()); saveErr != nil {
+		return saveErr
+	}
+	return runErr
+}
+
+type workbenchState struct {
+	Version int    `json:"version"`
+	Cwd     string `json:"cwd"`
+	terminalapp.Snapshot
+}
+
+// workbenchStatePath returns the per-workspace state file path.
+func workbenchStatePath(cwd string) string {
+	home := configdir.Dir()
+	if home == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(cwd))
+	return filepath.Join(home, "workbench", hex.EncodeToString(sum[:])+".json")
+}
+
+// loadWorkbenchState loads saved tabs only when the workspace still matches.
+func loadWorkbenchState(cwd string) (*terminalapp.Snapshot, error) {
+	path := workbenchStatePath(cwd)
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read workbench state: %w", err)
+	}
+	var saved workbenchState
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return nil, fmt.Errorf("parse workbench state: %w", err)
+	}
+	if saved.Version != 1 || saved.Cwd != cwd {
+		return nil, nil
+	}
+	return &saved.Snapshot, nil
+}
+
+// saveWorkbenchState atomically stores tabs for the selected workspace.
+func saveWorkbenchState(cwd string, snapshot terminalapp.Snapshot) error {
+	path := workbenchStatePath(cwd)
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return fmt.Errorf("create workbench state directory: %w", err)
+	}
+	data, err := json.Marshal(workbenchState{Version: 1, Cwd: cwd, Snapshot: snapshot})
+	if err != nil {
+		return fmt.Errorf("encode workbench state: %w", err)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return fmt.Errorf("write workbench state: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("save workbench state: %w", err)
+	}
+	return nil
 }
 
 // checkWorkbenchHooks fails closed until the preview can run interactive hooks.

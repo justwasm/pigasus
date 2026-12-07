@@ -27,6 +27,7 @@ import (
 // Options configures a standalone `pigasus terminal` session.
 type Options struct {
 	Cwd          string
+	Restore      *Snapshot
 	Command      string
 	Title        string
 	SocketPath   string
@@ -49,6 +50,22 @@ type SessionInfo struct {
 	Title      string
 	Cwd        string
 	PID        int
+}
+
+// TabSnapshot stores the restart-safe state of one workbench tab.
+type TabSnapshot struct {
+	ID             string
+	Kind           string
+	Title          string
+	Cwd            string
+	ConversationID string
+	Scrollback     []byte
+}
+
+// Snapshot stores the restart-safe tab order and selection for a workbench.
+type Snapshot struct {
+	ActiveID string
+	Tabs     []TabSnapshot
 }
 
 // StreamEvent carries output, metadata, or exit events from a terminal backend.
@@ -344,6 +361,7 @@ func Run(w io.Writer, args []string) error {
 
 type termSession struct {
 	id            string
+	scrollback    []byte
 	name          string
 	title         string
 	customTitle   bool
@@ -431,7 +449,8 @@ type Model struct {
 	initDone bool
 	// pendingInit holds hosted models' Init commands collected before the
 	// program started.
-	pendingInit []tea.Cmd
+	pendingInit  []tea.Cmd
+	lastSnapshot *Snapshot
 
 	mu      sync.Mutex
 	ctrlMu  sync.Mutex
@@ -496,6 +515,75 @@ func (m *Model) CreateInitialSession() (SessionInfo, error) {
 		return SessionInfo{}, err
 	}
 	return info, nil
+}
+
+// RestoreShellTab recreates a shell tab and replays its saved terminal output.
+func (m *Model) RestoreShellTab(tab TabSnapshot, focus bool) (SessionInfo, error) {
+	info, err := m.createSessionWithOptions("", tab.Title, tab.Cwd, focus)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	sess := m.sessions[info.TerminalID]
+	if sess != nil && sess.panel != nil && len(tab.Scrollback) > 0 {
+		sess.panel.ReplayOutput(tab.Scrollback)
+		sess.scrollback = append([]byte(nil), tab.Scrollback...)
+	}
+	return info, nil
+}
+
+// Snapshot returns the workbench tabs in display order, including retained shell output.
+func cloneSnapshot(snapshot Snapshot) Snapshot {
+	clone := Snapshot{ActiveID: snapshot.ActiveID, Tabs: make([]TabSnapshot, len(snapshot.Tabs))}
+	copy(clone.Tabs, snapshot.Tabs)
+	for i := range clone.Tabs {
+		clone.Tabs[i].Scrollback = append([]byte(nil), snapshot.Tabs[i].Scrollback...)
+	}
+	return clone
+}
+
+func (m *Model) Snapshot() Snapshot {
+	if m == nil {
+		return Snapshot{}
+	}
+	if len(m.tabOrder) == 0 && m.lastSnapshot != nil {
+		return cloneSnapshot(*m.lastSnapshot)
+	}
+	state := Snapshot{ActiveID: m.activeID, Tabs: make([]TabSnapshot, 0, len(m.tabOrder))}
+	for _, id := range m.tabOrder {
+		if sess := m.sessions[id]; sess != nil {
+			state.Tabs = append(state.Tabs, TabSnapshot{
+				ID: id, Kind: "shell", Title: sess.title, Cwd: sess.cwd,
+				Scrollback: append([]byte(nil), sess.scrollback...),
+			})
+			continue
+		}
+		if i := m.hostedTabIndex(id); i >= 0 {
+			h := m.hosted[i]
+			conversationID := h.ConversationID
+			if current, ok := h.Model.(interface{ CurrentConversationID() string }); ok {
+				conversationID = current.CurrentConversationID()
+			}
+			state.Tabs = append(state.Tabs, TabSnapshot{
+				ID: id, Kind: "agent", Title: h.Title, ConversationID: conversationID,
+			})
+		}
+	}
+	m.lastSnapshot = ptrSnapshot(cloneSnapshot(state))
+	return state
+}
+
+func ptrSnapshot(snapshot Snapshot) *Snapshot { return &snapshot }
+
+// FocusTab selects a restored tab by its runtime ID.
+func (m *Model) FocusTab(id string) tea.Cmd {
+	if id == "" || (m.sessions[id] == nil && m.hostedTabIndex(id) < 0) {
+		return nil
+	}
+	if m.hostedTabIndex(id) >= 0 {
+		m.activeID = id
+		return m.layoutActiveHosted()
+	}
+	return m.switchSession(id)
 }
 
 // Init starts streaming output for any pre-created session (or creates one if none exists).
@@ -820,6 +908,9 @@ func (m *Model) CloseAll() {
 	if m == nil {
 		return
 	}
+	if len(m.tabOrder) > 0 {
+		m.Snapshot()
+	}
 	for id, sess := range m.sessions {
 		if sess != nil && sess.cancel != nil {
 			sess.cancel()
@@ -1056,6 +1147,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case termOutputMsg:
 		if sess := m.sessions[msg.TerminalID]; sess != nil && sess.panel != nil {
 			sess.panel.WriteOutput(msg.Data)
+			sess.scrollback = append(sess.scrollback, msg.Data...)
+			if len(sess.scrollback) > 64*1024 {
+				sess.scrollback = append([]byte(nil), sess.scrollback[len(sess.scrollback)-64*1024:]...)
+			}
 		}
 		return m, nil
 
