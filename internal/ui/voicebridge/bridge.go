@@ -278,6 +278,9 @@ type Model struct {
 	voice       string
 	transcriber Transcriber
 
+	liveMu         sync.Mutex
+	liveGeneration uint64
+
 	thinkerMu     sync.Mutex
 	thinkerCancel context.CancelFunc
 	thinkerInvID  string
@@ -483,6 +486,10 @@ func (m *Model) Available() bool {
 // the tail of the active conversation, so the voice agent picks up where the
 // text chat left off.
 func (m *Model) StartLive(ctx context.Context) error {
+	m.liveMu.Lock()
+	m.liveGeneration++
+	generation := m.liveGeneration
+	m.liveMu.Unlock()
 	if !m.Available() {
 		return errors.New("Live mode isn't available in this session.")
 	}
@@ -520,18 +527,30 @@ func (m *Model) StartLive(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	m.liveMu.Lock()
+	if generation != m.liveGeneration || ctx.Err() != nil {
+		m.liveMu.Unlock()
+		_ = sess.HangUp()
+		return context.Canceled
+	}
 	m.SetLive(sess)
+	m.liveMu.Unlock()
 	return nil
 }
 
 // StopLive clears the router and hangs up the session.
 func (m *Model) StopLive() error {
+	m.liveMu.Lock()
+	// A session still connecting must not install itself after this stop.
+	m.liveGeneration++
 	if m.ports.SetLiveRouter != nil {
 		m.ports.SetLiveRouter(nil)
 	}
-	if sess := m.Live(); sess != nil {
+	sess := m.Live()
+	m.SetLive(nil)
+	m.liveMu.Unlock()
+	if sess != nil {
 		_ = sess.HangUp()
-		m.SetLive(nil)
 	}
 	return nil
 }

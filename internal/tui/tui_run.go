@@ -37,6 +37,7 @@ import (
 	modelcatalog "github.com/justwasm/pigasus/internal/features/models/catalog"
 	"github.com/justwasm/pigasus/internal/features/perfrecorder"
 	"github.com/justwasm/pigasus/internal/features/personas"
+	plugincore "github.com/justwasm/pigasus/internal/features/plugins/core"
 	pluginwatch "github.com/justwasm/pigasus/internal/features/plugins/watch"
 	builtinskills "github.com/justwasm/pigasus/internal/features/tools/skills"
 	"github.com/justwasm/pigasus/internal/features/tools/skills/pigasusskills"
@@ -55,7 +56,6 @@ import (
 	"github.com/justwasm/pigasus/internal/ui/tuimodel"
 	"github.com/justwasm/pigasus/internal/ui/views/loginui"
 	"github.com/justwasm/pigasus/internal/ui/views/modelpicker"
-	"github.com/justwasm/pigasus/internal/ui/views/permissionprompt"
 	"github.com/justwasm/pigasus/internal/ui/views/seasonal"
 	"github.com/justwasm/pigasus/mcp"
 	"github.com/justwasm/pigasus/palette"
@@ -171,6 +171,11 @@ type headerCacheKey struct {
 }
 
 func (m *RootModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// Enhanced keyboard protocols report key-up separately. The editor and
+	// shortcuts act on presses only, including when this model is hosted.
+	if _, released := msg.(tea.KeyReleaseMsg); released {
+		return m, nil
+	}
 	if m.display.perf != nil && m.display.perf.Enabled() {
 		start := time.Now()
 		msgType := fmt.Sprintf("%T", msg)
@@ -181,9 +186,30 @@ func (m *RootModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// tool rows, the panels) wear the scheme's colours.
 	restore := palette.PushScheme(m.viewport.colorScheme)
 	defer restore()
+	// Notice timers belong to the root, even while a login dialog owns input.
+	if expired, ok := msg.(copyNoticeExpiredMsg); ok {
+		if expired.generation == m.display.transientNoticeGen {
+			m.display.transientNotice = ""
+			m.invalidateFrameLayout()
+		}
+		return m, nil
+	}
 	if mod, cmd, handled := m.updateLogin(msg); handled {
 		return mod, cmd
 	}
+	// Token bursts must not rebuild markdown or invalidate transcript rows for
+	// every delta. Row-changing events flush first so their indexes stay current.
+	switch msg := msg.(type) {
+	case backendChunkMsg:
+		return m, m.updateBackendChunkMsg(msg)
+	case replyPaintMsg:
+		m.updateReplyPaint(msg)
+		return m, nil
+	}
+	if !preservesTranscriptRows(msg) {
+		m.flushReplyPaint()
+	}
+
 	if !tuiviewport.IsScrollMsg(msg) && !isTasksRefreshMsg(msg) {
 		if m.composerOnlyMsg(msg) {
 			m.invalidateFrameLayout()
@@ -344,6 +370,10 @@ func altScreenModeFromSettings() bool {
 }
 
 func resolveTUIModelAndBackend(fs *flag.FlagSet) (string, string, bool, backend.Client) {
+	// Both standalone and embedded sessions need recording armed before the
+	// first backend is constructed; enabling it at either host entry misses
+	// sessions created by the other host.
+	backendselect.EnableRecording()
 	modelName := cliflags.StringValue(fs, "model")
 	modelName, unavailableFrom := modelcatalog.ResolveEffectiveModel(modelName)
 	if modelName == "" {
@@ -536,10 +566,12 @@ func initTUIRootModel(fs *flag.FlagSet, be backend.Client, modelName, unavailabl
 	}
 	if w, werr := pluginwatch.NewWithExtra(confhome.Antigravity(), extraPaths...); werr == nil && w != nil {
 		m.viewport.pluginWatcher = w
-		pluginWatcherPtr.Store(w)
+		// Refcounted: a second TUI in this process must not have its watcher
+		// cleared when the first one closes.
+		m.viewport.releasePluginWatcher = plugincore.AttachWatcher(w)
 		w.SetOnChange(func() {
-			if m.turn.prog != nil {
-				m.turn.prog.Send(pluginReloadMsg{})
+			if m.turn.CanSend() {
+				m.turn.Send(pluginReloadMsg{})
 			}
 		})
 		go w.Run(watchCtx)
@@ -576,19 +608,10 @@ func setupTUIToolsAndPolicy(m *RootModel, fs *flag.FlagSet) {
 	decls := toolrunner.AdvertisedToolDeclsWithSandbox(m.session.agentBody, catalog, sessionSandbox.Enabled)
 	decls = m.registerTerminalTool(catalog, decls)
 	decls = m.registerUpdateStepsTool(catalog, decls)
-	m.enableTools(decls, &permissionRunner{
-		inner:   &toolrunner.RegistryRunner{Reg: catalog},
-		policy:  &sessionPolicy,
-		sandbox: sessionSandbox,
-		hook:    m.hookToolGate,
-		post:    m.hookPostToolUse,
-		onPrompt: func(req permissionprompt.Request) {
-			m.notifyVoiceWaitingOnUser(formatPermissionForVoice(req))
-		},
-	})
+	m.session.policy = &sessionPolicy
+	m.enableTools(decls, m.permissionRunnerFor(catalog))
 	m.session.mode = sessionPolicy.Mode
 	m.session.startMode = sessionPolicy.Mode
-	m.session.policy = &sessionPolicy
 	m.prompt.input.Placeholder = m.promptPlaceholder(m.session.mode)
 	m.statusLine.visible = "on"
 	if v, ok := settings.Bool("statusLine"); ok && !v {
@@ -673,12 +696,6 @@ func runLiveTUI(w io.Writer, fs *flag.FlagSet) error {
 		return renderTUIWithFlags(w, fs)
 	}
 	clilog.Logf("tui", "interactive session starting")
-	// Record the HTTP exchanges this session makes, so /logs → Requests can
-	// show what actually went over the wire. It is armed here, before any
-	// backend is built, because the recorder is installed into the client
-	// at construction time; a session that enables it later would have a
-	// gap in the record exactly where the first turn is.
-	backendselect.EnableRecording()
 	return termguard.Run(func() error {
 		canonicalCwd, shouldExit, err := checkWorkspaceTrustGate(w, fs)
 		if err != nil || shouldExit {
@@ -695,9 +712,8 @@ func runLiveTUI(w io.Writer, fs *flag.FlagSet) error {
 		modelName, unavail, altScreen, be := resolveTUIModelAndBackend(fs)
 		m, watchCancel := initTUIRootModel(fs, be, modelName, unavail, altScreen)
 		defer watchCancel()
-		if m.viewport.pluginWatcher != nil {
-			defer pluginWatcherPtr.Store(nil)
-			defer m.viewport.pluginWatcher.Close()
+		if m.viewport.releasePluginWatcher != nil {
+			defer m.viewport.releasePluginWatcher()
 		}
 		setupTUIToolsAndPolicy(m, fs)
 		if cols, rows, err := term.GetSize(int(os.Stdout.Fd())); err == nil && cols > 0 {
@@ -740,7 +756,7 @@ func runTUIProgram(m *RootModel, fs *flag.FlagSet, altScreen bool, canonicalCwd 
 		render.TmuxHyperlinkProbe(debugOut),
 		altScreen,
 	)
-	m.turn.prog = prog
+	m.turn.SetProgram(prog)
 	setupTUIRemoteControl(m, fs)
 	// 【一手】 agy 1.4.10: "the CLI now returns about 100 MB of memory
 	// left over from startup to the operating system 15 seconds after

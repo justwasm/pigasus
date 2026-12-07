@@ -181,9 +181,11 @@ threshold — used to end the turn with the provider's 400. The actor now offers
 that failed call to the checkpoint seam (`CheckpointProbe.Rejected`), and the
 policy answers it once per turn:
 
-- only the measured rejection is recognised: 4xx carrying
+- only measured rejections are recognised: 4xx carrying
   `session_turn_limit_exceeded` (xingchi's Responses endpoint at 100 assistant
-  messages: 99 → 200, 100 and 101 → 400);
+  messages: 99 → 200, 100 and 101 → 400) or `context_length_exceeded` (the
+  OpenAI Responses/Completions code, observed on the same endpoint failing whole
+  web turns on 2026-12-06);
 - the history is folded as far as it goes, synchronously, **regardless of the
   profile being enabled or the count trigger being set** — the user is already
   at the wall, and a threshold that would fire later cannot help now;
@@ -193,11 +195,20 @@ policy answers it once per turn:
 - an unrelated 4xx, nothing left to fold, or a failed summary all leave the
   provider's own error in place. No checkpoint is invented for those.
 
-What it does not do: it does not recognise other providers' spellings (only the
-one token is measured, and a wrong match would replace history on an unrelated
-failure), it does not react to a rejection that arrives mid-stream (the measured
-one is a request-validation failure, which arrives before the stream opens), and
-it does not reset a server-side counter.
+What it does not do: it does not recognise other providers' spellings (only
+measured tokens are listed, and a wrong match would replace history on an
+unrelated failure), and it does not reset a server-side counter.
+
+The refusal is offered to the seam wherever it surfaces. It used to be read only
+from `Provider.Generate`, i.e. only when the call never opened a stream, on the
+assumption that a request-validation failure always arrives before the stream.
+The 2026-12-06 log shows the same endpoint answering `response.failed` with
+`context_length_exceeded` at `sequence_number` 4 on an already-open 200 stream;
+that path reached `streamError`, which had no rejection case, so the turn failed
+with the provider's 400 while carrying nothing the user had seen. `streamError`
+now asks the same seam, and the refused step (empty by construction — the refusal
+is a validation failure) is discarded before the retry, so the trajectory does not
+gain a blank row and the retry does not duplicate text.
 
 A rejection-triggered job emits its progress event with reason
 `history_rejected`.

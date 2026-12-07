@@ -102,7 +102,10 @@ def asar_unpack_dist(asar_path: pathlib.Path, out_js_dir: pathlib.Path):
 
 
 def extract_language_server(app: pathlib.Path, out_dir: pathlib.Path, version: str):
-    print(f"==> Extracting Antigravity IDE language_server assets...")
+    print(f"==> Extracting Antigravity App language_server assets...")
+    actual_version = get_app_version(app)
+    if version != actual_version:
+        raise ValueError(f"App version {actual_version} does not match requested {version}")
     print(f"    App:     {app}")
     print(f"    Version: {version}")
     print(f"    Out Dir: {out_dir}")
@@ -148,7 +151,7 @@ def extract_language_server(app: pathlib.Path, out_dir: pathlib.Path, version: s
         text=True,
     )
     if res_seeds.returncode != 0:
-        print(f"Warning: rea-go-seeds failed: {res_seeds.stderr}", file=sys.stderr)
+        raise RuntimeError(f"rea-go-seeds failed: {res_seeds.stderr}")
     else:
         print(f"          {res_seeds.stderr.strip() or 'Seeds extracted'}")
 
@@ -161,29 +164,31 @@ def extract_language_server(app: pathlib.Path, out_dir: pathlib.Path, version: s
         text=True,
     )
     if res_embed.returncode != 0:
-        print(f"Warning: embedextract failed: {res_embed.stderr}", file=sys.stderr)
+        raise RuntimeError(f"embedextract failed: {res_embed.stderr}")
     else:
         print(f"          Embed extracted successfully.")
 
     # 4. Protoset
     print(f"    [4/6] Extracting FileDescriptorSet (protoset)...")
-    protoset_script = out_dir / "extract_ls_protoset.py"
-    if not protoset_script.is_file():
-        # Fallback to REPO / out / ide-language-server / extract_ls_protoset.py
-        protoset_script = REPO / "out" / "ide-language-server" / "extract_ls_protoset.py"
-    
+    protoset_script = REPO / "scripts" / "re" / "extract_ls_protoset.py"
     protoset_target = protos_dir / "language_server.protoset"
-    if protoset_script.is_file():
-        subprocess.run(
-            [sys.executable, str(protoset_script), "--bin", str(ls_bin), str(protoset_target)],
-            cwd=str(out_dir),
-            capture_output=True,
-            text=True,
-        )
-        if protoset_target.is_file():
-            print(f"          Extracted protoset ({protoset_target.stat().st_size:,} B)")
-    else:
-        print(f"Warning: extract_ls_protoset.py not found, skipping protoset extraction", file=sys.stderr)
+    subprocess.run(
+        [sys.executable, str(protoset_script), "--bin", str(ls_bin), str(protoset_target)],
+        cwd=str(REPO), check=True,
+    )
+    if not protoset_target.is_file() or not protoset_target.stat().st_size:
+        raise RuntimeError("Descriptor extraction produced no output")
+    print(f"          Extracted protoset ({protoset_target.stat().st_size:,} B)")
+    # The raw binary uses internal proto2 option names; the shipped frontend
+    # has the public, runtime-loadable descriptor dialect used by our codec.
+    frontend_target = protos_dir / "frontend.protoset"
+    subprocess.run(
+        [sys.executable, str(REPO / "scripts/re/extract_ls_frontend.py"),
+         "--bin", str(ls_bin), str(frontend_target)],
+        cwd=str(REPO), check=True,
+    )
+    if not frontend_target.is_file() or not frontend_target.stat().st_size:
+        raise RuntimeError("Frontend descriptor extraction produced no output")
 
     # 5. IDE JS from app.asar
     asar_path = app / "Contents" / "Resources" / "app.asar"
@@ -206,6 +211,13 @@ def extract_language_server(app: pathlib.Path, out_dir: pathlib.Path, version: s
             elif item.is_file():
                 shutil.copy2(item, target)
         print(f"          Skills synced.")
+
+    # Preserve the App's own identity and updater configuration as evidence.
+    metadata_dir = out_dir / "app-metadata"
+    metadata_dir.mkdir(exist_ok=True)
+    for source in (app / "Contents" / "Info.plist", app / "Contents" / "Resources" / "app-update.yml"):
+        shutil.copyfile(source, metadata_dir / source.name)
+    (metadata_dir / "app.asar.sha256").write_text(sha256_file(asar_path) + "\n")
 
     # Update backward-compatible symlink `out/ide-language-server -> ide-language-server-<version>`
     if out_dir.parent == REPO / "out":

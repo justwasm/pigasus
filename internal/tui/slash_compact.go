@@ -12,6 +12,7 @@ import (
 	"github.com/justwasm/pigasus/internal/app/tools/surface"
 	"github.com/justwasm/pigasus/internal/core/backend"
 	"github.com/justwasm/pigasus/internal/core/compaction"
+	"github.com/justwasm/pigasus/internal/features/wirecapture"
 	"github.com/justwasm/pigasus/internal/infra/memtrim"
 	"github.com/justwasm/pigasus/internal/ui/rows"
 	"github.com/justwasm/pigasus/internal/ui/views/usagepanel"
@@ -73,10 +74,10 @@ func (m *RootModel) startManualCompact(customInstructions string) tea.Cmd {
 // user's history (TestSlashCompact_CancelRestoresSession).
 type genericCompactDoneMsg = compaction.GenericDoneMsg
 
-func runGenericCompactionTask(ctx context.Context, backendClient backend.Client, model, systemPrompt string, overhead int, sessSnap []backend.Message, tools []backend.ToolDecl, customInstructions string, started time.Time, prog *tea.Program, onDone func(genericCompactDoneMsg)) {
+func runGenericCompactionTask(ctx context.Context, backendClient backend.Client, model, systemPrompt string, overhead int, sessSnap []backend.Message, tools []backend.ToolDecl, customInstructions string, started time.Time, send func(tea.Msg), onDone func(genericCompactDoneMsg)) {
 	compaction.RunGenericTaskWithTools(ctx, backendClient, model, systemPrompt, overhead, sessSnap, tools, customInstructions, started, func(msg genericCompactDoneMsg) {
-		if prog != nil {
-			prog.Send(msg)
+		if send != nil {
+			send(msg)
 		} else if onDone != nil {
 			onDone(msg)
 		}
@@ -133,12 +134,12 @@ func (m *RootModel) startGenericCompact(customInstructions string) tea.Cmd {
 		"",
 	)
 
-	backendClient := m.turn.backend
+	backendClient := wirecapture.Wrap(m.turn.backend, m.session.conversationID)
 	model := m.session.model
 	if model == "" {
 		model = "claude-sonnet-4-6"
 	}
-	prog := m.turn.prog
+	send := m.turn.send
 
 	systemPrompt := m.systemPrompt()
 	overhead := compaction.ContextOverheadTokens(systemPrompt, modelDeclarationsJSON())
@@ -149,12 +150,12 @@ func (m *RootModel) startGenericCompact(customInstructions string) tea.Cmd {
 	// beginGenericCompaction.
 	ctx, finish := beginGenericCompaction()
 
-	if prog != nil {
+	if send != nil {
 		// Production: the result travels as a tea.Msg and is applied by
 		// the Update loop, on the UI goroutine.
 		go func() {
 			defer finish()
-			runGenericCompactionTask(ctx, backendClient, model, systemPrompt, overhead, sessSnap, tools, customInstructions, started, prog, nil)
+			runGenericCompactionTask(ctx, backendClient, model, systemPrompt, overhead, sessSnap, tools, customInstructions, started, send, nil)
 		}()
 		return compactSpinnerTick()
 	}

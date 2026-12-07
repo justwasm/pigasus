@@ -28,9 +28,10 @@ func (p *Panel) MouseAllMotion() bool {
 func (p *Panel) bodyOriginLocked() (bodyTopRow, bodyLeftCol, bodyH, bodyW int) {
 	bodyH, bodyW = p.bodyDimensionsLocked()
 	bodyTopRow = 1
-	if p.seams.OmniBar {
-		bodyLeftCol = 0
-		return bodyTopRow, bodyLeftCol, bodyH, bodyW
+	if p.seams.HostChrome {
+		// The host owns every row above this panel, so the body starts at
+		// its own origin.
+		return 0, 0, bodyH, bodyW
 	}
 	if len(p.tabsLocked()) > 1 {
 		bodyTopRow = 2

@@ -29,6 +29,8 @@ import (
 
 // sessionState holds the domain state for sessionState.
 type sessionState struct {
+	permissionPrompts PermissionPromptState
+
 	// domain encapsulates the pure-Go session domain entity (identity, configuration, persistence).
 	domain *session.Session
 	email  string
@@ -169,6 +171,8 @@ type uiState struct {
 	// prompt-box rules and the moon-phase spinner all follow it.
 	seasonal  *seasonal.Event
 	altScreen bool
+	// hosted keeps the bounded viewport active when a parent owns the terminal.
+	hosted    bool
 	activeTip string
 	// expanded is the ctrl+o toggle for tool-step groups (recovered hints
 	expanded            bool
@@ -245,6 +249,10 @@ type uiState struct {
 	hyperlinkCaps render.HyperlinkCaps
 	// Cycle plugin-fsnotify: pluginWatcher is the optional
 	pluginWatcher *pluginwatch.Watcher
+	// releasePluginWatcher detaches this model from the process-scoped plugin
+	// watcher. Several models can share it, so teardown is refcounted; nil
+	// means this model never attached one.
+	releasePluginWatcher func()
 	// colorScheme is the name of the colour scheme the session wears.
 	//
 	// 【一手】 agy 1.4.8 resolves the interface's colours from the

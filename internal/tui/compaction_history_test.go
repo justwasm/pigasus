@@ -42,7 +42,7 @@ func TestOneCompactionIsOneHistoryEntry(t *testing.T) {
 		ElapsedMS:       1_500,
 	}
 
-	c := &turnCollector{prog: nil}
+	c := &turnCollector{}
 	c.compactStart = time.Now().Add(-1500 * time.Millisecond)
 	c.compact(cm)
 
@@ -75,7 +75,7 @@ func TestTheHistoryRecordsWhatTheFrameReported(t *testing.T) {
 	compaction.ResetHistory()
 	t.Cleanup(compaction.ResetHistory)
 
-	c := &turnCollector{prog: nil}
+	c := &turnCollector{}
 	c.compactStart = time.Now().Add(-2 * time.Second)
 	c.compact(&agentlink.Compact{
 		Phase:           agentlink.CompactEnd,
@@ -116,7 +116,7 @@ func TestAnAbortedCompactionIsNotRecorded(t *testing.T) {
 	compaction.ResetHistory()
 	t.Cleanup(compaction.ResetHistory)
 
-	c := &turnCollector{prog: nil}
+	c := &turnCollector{}
 	c.compact(&agentlink.Compact{
 		Phase:   agentlink.CompactEnd,
 		Reason:  "threshold",
@@ -139,7 +139,7 @@ func TestTheHistorySeesEveryCompactionWhateverTheBackend(t *testing.T) {
 
 	// Two compactions, as a remote backend would report them: frames only,
 	// no engine, no checkpoint policy.
-	c := &turnCollector{prog: nil}
+	c := &turnCollector{}
 	for i := 0; i < 2; i++ {
 		c.compact(&agentlink.Compact{
 			Phase:        agentlink.CompactEnd,

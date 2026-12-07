@@ -25,6 +25,8 @@ type WebHandlerOptions struct {
 	CSRFToken        string
 	ReferenceBackend string
 	Desktop          bool
+	// Live enables the local Live voice UI flags, not service authorization.
+	Live bool
 }
 
 // resolveOptions normalizes and fills default values for WebHandlerOptions.
@@ -73,7 +75,14 @@ func NewUIHandler(opts WebHandlerOptions) (http.Handler, error) {
 		}
 	}
 
-	return webUI, nil
+	// Static UI access remains available, while diagnostics always uses the
+	// transport's independent token and origin gate.
+	disabled := &remotetransport.DisabledDispatcher{Reason: "backend unavailable in UI-only mode"}
+	return remotetransport.NewHandler(disabled, remotetransport.TCPConfig{
+		WebUIHandler: webUI, AllowUnauthenticatedWebUI: true,
+		CSRFToken:          resolved.CSRFToken,
+		DiagnosticsHandler: diagnosticsHandlerForDispatcher(disabled),
+	})
 }
 
 // NewAPIHandler creates an http.Handler that serves ONLY the LanguageServerService
@@ -89,7 +98,7 @@ func NewAPIHandler(opts WebHandlerOptions) (http.Handler, func(), error) {
 	sess := remotecontrol.NewSessionState(cli.ReferenceVersion)
 	sess.Workspace = resolved.Workspace
 
-	disp, refProc, _, err := buildWebDispatcher(resolved.Workspace, "", sess, resolved.ReferenceBackend, resolved.Desktop)
+	disp, refProc, _, err := buildWebDispatcher(resolved.Workspace, "", sess, resolved.ReferenceBackend, resolved.Desktop, resolved.Live)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -103,11 +112,12 @@ func NewAPIHandler(opts WebHandlerOptions) (http.Handler, func(), error) {
 	seed := originpolicy.OriginPolicy{}
 	voiceSvc := buildHostVoiceService(resolved.Workspace, resolved.CSRFToken)
 	handler, err := remotetransport.NewHandler(disp, remotetransport.TCPConfig{
-		Path:         "/rpc",
-		OriginPolicy: &seed,
-		WebUIHandler: nil, // API-only mode
-		VoiceHandler: voiceSvc,
-		CSRFToken:    resolved.CSRFToken,
+		Path:               "/rpc",
+		OriginPolicy:       &seed,
+		WebUIHandler:       nil, // API-only mode
+		DiagnosticsHandler: diagnosticsHandlerForDispatcher(disp),
+		VoiceHandler:       voiceSvc,
+		CSRFToken:          resolved.CSRFToken,
 	})
 	if err != nil {
 		cleanup()
@@ -133,7 +143,7 @@ func NewWebHandler(opts WebHandlerOptions) (http.Handler, func(), error) {
 	sess := remotecontrol.NewSessionState(cli.ReferenceVersion)
 	sess.Workspace = resolved.Workspace
 
-	disp, refProc, _, err := buildWebDispatcher(resolved.Workspace, "", sess, resolved.ReferenceBackend, resolved.Desktop)
+	disp, refProc, _, err := buildWebDispatcher(resolved.Workspace, "", sess, resolved.ReferenceBackend, resolved.Desktop, resolved.Live)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -147,11 +157,12 @@ func NewWebHandler(opts WebHandlerOptions) (http.Handler, func(), error) {
 	seed := originpolicy.OriginPolicy{}
 	voiceSvc := buildHostVoiceService(resolved.Workspace, resolved.CSRFToken)
 	handler, err := remotetransport.NewHandler(disp, remotetransport.TCPConfig{
-		Path:         "/rpc",
-		OriginPolicy: &seed,
-		WebUIHandler: uiHandler,
-		VoiceHandler: voiceSvc,
-		CSRFToken:    resolved.CSRFToken,
+		Path:               "/rpc",
+		OriginPolicy:       &seed,
+		WebUIHandler:       uiHandler,
+		DiagnosticsHandler: diagnosticsHandlerForDispatcher(disp),
+		VoiceHandler:       voiceSvc,
+		CSRFToken:          resolved.CSRFToken,
 	})
 	if err != nil {
 		cleanup()

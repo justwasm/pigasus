@@ -47,38 +47,28 @@ func (d *Dispatcher) routeLSVCS(method string, params json.RawMessage) (any, *rp
 	case "GitStage", "gitStage",
 		"GitUnstage", "gitUnstage",
 		"GitDiscard", "gitDiscard",
-		"CheckoutCommit", "checkoutCommit",
 		"DiscardFileChanges", "discardFileChanges",
-		"JjAbandon", "jjAbandon",
+		"GitCommit", "gitCommit",
+		"GetVersionControlFileContent", "getVersionControlFileContent",
+		"GetCommitDetails", "getCommitDetails",
+		"GitPush", "gitPush",
+		"CheckoutCommit", "checkoutCommit":
+		return d.handleLSReviewVCS(method, params)
+	case "JjAbandon", "jjAbandon",
 		"JjSync", "jjSync",
 		"RepoSync", "repoSync":
-		return map[string]any{}, nil, true
-	case "GitCommit", "gitCommit",
-		"JjCommit", "jjCommit",
+		return nil, lsReviewUnsupported(method), true
+	case "JjCommit", "jjCommit",
 		"JjSquash", "jjSquash",
 		"RepoCommit", "repoCommit",
 		"RepoAmend", "repoAmend":
-		return map[string]any{"commitId": "pigasus-local-commit"}, nil, true
-	case "GitPush", "gitPush":
-		return map[string]any{
-			"reviewUrl":  "",
-			"remoteKind": "",
-			"transport":  "",
-			"pushMode":   "",
-		}, nil, true
+		return nil, lsReviewUnsupported(method), true
 	case "JjUpload", "jjUpload":
-		return map[string]any{"clNumbers": []string{}}, nil, true
+		return nil, lsReviewUnsupported(method), true
 	case "RepoUpload", "repoUpload":
-		return map[string]any{"changeId": ""}, nil, true
-	case "GetCommitDetails", "getCommitDetails":
-		return map[string]any{
-			"changedFiles":    []any{},
-			"parentCommitIds": []string{},
-		}, nil, true
+		return nil, lsReviewUnsupported(method), true
 	case "GenerateCommitMessage", "generateCommitMessage":
-		return map[string]any{"commitMessage": map[string]any{}}, nil, true
-	case "GetVersionControlFileContent", "getVersionControlFileContent":
-		return map[string]any{"content": ""}, nil, true
+		return nil, lsReviewUnsupported(method), true
 	case "GetWorkspaceChangelists", "getWorkspaceChangelists":
 		return map[string]any{"workspaces": []any{}}, nil, true
 	case "GetGitHubPullRequests", "getGitHubPullRequests":

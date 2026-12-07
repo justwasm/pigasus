@@ -930,3 +930,46 @@ func encodeProtoField(num, wireType int, value []byte) []byte {
 	out := protowire.AppendTag(nil, protowire.Number(num), protowire.Type(wireType))
 	return protowire.AppendBytes(out, value)
 }
+
+// SetConversationProject records the explicit project selected for a conversation.
+// Empty input is ignored so callers cannot silently move a session to the default project.
+func SetConversationProject(id, projectID string) error {
+	projectID = strings.TrimSpace(projectID)
+	if id == "" || projectID == "" || !HasConversation(id) {
+		return nil
+	}
+	path := ConversationPath(id)
+	db, err := sql.Open("sqlite3", "file:"+path+"?mode=rwc")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var blob []byte
+	err = db.QueryRow(`SELECT data FROM trajectory_metadata_blob WHERE id='main'`).Scan(&blob)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	fields := protoFields(blob)
+	updated := make([]protoField, 0, len(fields)+1)
+	for _, field := range fields {
+		if field.num != 18 {
+			updated = append(updated, field)
+		}
+	}
+	updated = append(updated, protoField{num: 18, wire: int(protowire.BytesType), data: []byte(projectID)})
+	encoded := make([]byte, 0, len(blob)+len(projectID)+4)
+	for _, field := range updated {
+		encoded = protowire.AppendTag(encoded, protowire.Number(field.num), protowire.Type(field.wire))
+		switch protowire.Type(field.wire) {
+		case protowire.VarintType:
+			encoded = protowire.AppendVarint(encoded, field.u)
+		case protowire.BytesType:
+			encoded = protowire.AppendBytes(encoded, field.data)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO trajectory_metadata_blob (id,data) VALUES ('main',?)
+		ON CONFLICT(id) DO UPDATE SET data=excluded.data`, encoded); err != nil {
+		return err
+	}
+	return WriteSummaryRow(SummaryRow{ConversationID: id, ProjectID: projectID, StepCount: ConversationStepCount(id)})
+}

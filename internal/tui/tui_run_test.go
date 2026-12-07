@@ -2957,7 +2957,9 @@ func TestStreamRowCountDoesNotExplode(t *testing.T) {
 			chunk = ln
 		}
 		accum += chunk
-		_, _ = m.Update(backendChunkMsg([]byte(chunk)))
+		if _, cmd := m.Update(backendChunkMsg([]byte(chunk))); cmd != nil {
+			m.Update(cmd())
+		}
 		rows := len(m.conversation.response) - m.conversation.replyStart
 		want := len(strings.Split(mdrender.RenderMarkdown(accum, m.viewport.width), "\n"))
 		if rows != want {
@@ -3149,12 +3151,12 @@ func TestProgramStatus(t *testing.T) {
 			if c.setup != nil {
 				c.setup(m)
 			}
-			got := m.programStatus()
+			got := m.ProgramStatus()
 			if got == nil {
-				t.Fatalf("programStatus() = nil, want %+v", c.want)
+				t.Fatalf("ProgramStatus() = nil, want %+v", c.want)
 			}
 			if *got != c.want {
-				t.Errorf("programStatus() = %+v, want %+v", *got, c.want)
+				t.Errorf("ProgramStatus() = %+v, want %+v", *got, c.want)
 			}
 		})
 	}
@@ -3163,11 +3165,11 @@ func TestProgramStatus(t *testing.T) {
 func TestRecordTurnOutcomeClears(t *testing.T) {
 	m := newPSModel()
 	m.recordTurnOutcome(tea.ProgramStateDone)
-	if got := m.programStatus(); got.State != tea.ProgramStateDone {
+	if got := m.ProgramStatus(); got.State != tea.ProgramStateDone {
 		t.Errorf("after recordTurnOutcome(Done): state = %q, want %q", got.State, tea.ProgramStateDone)
 	}
 	m.clearLastTurnOutcome()
-	if got := m.programStatus(); got.State != tea.ProgramStateIdle {
+	if got := m.ProgramStatus(); got.State != tea.ProgramStateIdle {
 		t.Errorf("after clearLastTurnOutcome: state = %q, want %q", got.State, tea.ProgramStateIdle)
 	}
 }
@@ -3179,7 +3181,7 @@ func TestProgramStatus_1510_ActiveBackgroundWork(t *testing.T) {
 	m.recordTurnOutcome(tea.ProgramStateDone)
 
 	// Case 1: No background tasks or subagents -> Done
-	if got := m.programStatus(); got.State != tea.ProgramStateDone {
+	if got := m.ProgramStatus(); got.State != tea.ProgramStateDone {
 		t.Errorf("idle with no background tasks: got %q, want %q", got.State, tea.ProgramStateDone)
 	}
 
@@ -3199,7 +3201,7 @@ func TestProgramStatus_1510_ActiveBackgroundWork(t *testing.T) {
 		_ = shell.KillBackgroundTask(daemonID)
 	}()
 
-	if got := m.programStatus(); got.State != tea.ProgramStateDone {
+	if got := m.ProgramStatus(); got.State != tea.ProgramStateDone {
 		t.Errorf("with daemon task: got %q, want %q (daemon tasks should not count)", got.State, tea.ProgramStateDone)
 	}
 
@@ -3219,13 +3221,13 @@ func TestProgramStatus_1510_ActiveBackgroundWork(t *testing.T) {
 		_ = shell.KillBackgroundTask(nonDaemonID)
 	}()
 
-	if got := m.programStatus(); got.State != tea.ProgramStateWorking {
+	if got := m.ProgramStatus(); got.State != tea.ProgramStateWorking {
 		t.Errorf("with non-daemon task: got %q, want %q", got.State, tea.ProgramStateWorking)
 	}
 
 	// Kill non-daemon task -> returns to Done
 	_ = shell.KillBackgroundTask(nonDaemonID)
-	if got := m.programStatus(); got.State != tea.ProgramStateDone {
+	if got := m.ProgramStatus(); got.State != tea.ProgramStateDone {
 		t.Errorf("after killing non-daemon task: got %q, want %q", got.State, tea.ProgramStateDone)
 	}
 }
@@ -3348,7 +3350,7 @@ func TestProgramStatusEmitsOSC7501Sequence(t *testing.T) {
 			m := newPSModel()
 			c.set(m)
 			var buf bytes.Buffer
-			if err := uv.EncodeProgramStatus(&buf, m.programStatus()); err != nil {
+			if err := uv.EncodeProgramStatus(&buf, m.ProgramStatus()); err != nil {
 				t.Fatalf("EncodeProgramStatus: %v", err)
 			}
 			got := buf.String()
@@ -3376,7 +3378,7 @@ func TestProgramStatusAssignedToView(t *testing.T) {
 	}
 
 	m := newPSModel()
-	got := attach("body", m.programStatus())
+	got := attach("body", m.ProgramStatus())
 	if got.ProgramStatus == nil {
 		t.Fatalf("attach() did not propagate programStatus; got nil")
 	}
@@ -3385,7 +3387,7 @@ func TestProgramStatusAssignedToView(t *testing.T) {
 	}
 
 	m.conversation.streaming = true
-	got2 := attach("body", m.programStatus())
+	got2 := attach("body", m.ProgramStatus())
 	if got2.ProgramStatus.State != tea.ProgramStateWorking {
 		t.Errorf("after streaming=true: ProgramStatus.State = %q, want %q",
 			got2.ProgramStatus.State, tea.ProgramStateWorking)

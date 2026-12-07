@@ -17,6 +17,7 @@ import (
 	"github.com/justwasm/pigasus/internal/features/checkpoint"
 	"github.com/justwasm/pigasus/internal/features/models"
 	"github.com/justwasm/pigasus/internal/features/models/modelctx"
+	"github.com/justwasm/pigasus/internal/features/wirecapture"
 	"github.com/justwasm/pigasus/internal/infra/backend/failover"
 	"github.com/justwasm/pigasus/internal/infra/memtrim"
 )
@@ -98,59 +99,10 @@ func (p *backendProviderAdapter) Generate(ctx context.Context, req actor.Generat
 		model = activeModel
 	}
 
-	// Convert actor messages to backend messages
-	backendMsgs := make([]backend.Message, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		bm := backend.Message{
-			Role:       string(m.Role),
-			Content:    m.Content,
-			Name:       m.ToolName,
-			ToolCallID: m.ToolCallID,
-		}
-		if len(m.Images) > 0 {
-			bm.Images = make([]backend.ImagePart, 0, len(m.Images))
-			for _, img := range m.Images {
-				bm.Images = append(bm.Images, backend.ImagePart{MIMEType: img.MIMEType, Data: append([]byte(nil), img.Data...)})
-			}
-		}
-		if len(m.ToolCalls) > 0 {
-			bm.ToolCalls = make([]backend.ToolCall, 0, len(m.ToolCalls))
-			for _, tc := range m.ToolCalls {
-				bm.ToolCalls = append(bm.ToolCalls, backend.ToolCall{
-					ID:        tc.ID,
-					Name:      tc.Name,
-					Arguments: json.RawMessage(tc.Input),
-				})
-			}
-		}
-		backendMsgs = append(backendMsgs, bm)
-	}
-
-	// Convert actor tools to backend tool declarations
-	backendTools := make([]backend.ToolDecl, 0, len(req.Tools))
-	for _, t := range req.Tools {
-		var rawParams json.RawMessage
-		if t.Parameters != nil {
-			if b, err := json.Marshal(t.Parameters); err == nil {
-				rawParams = b
-			}
-		}
-		backendTools = append(backendTools, backend.ToolDecl{
-			Name:        t.Name,
-			Description: t.Description,
-			Parameters:  rawParams,
-		})
-	}
-
-	streamReq := backend.StreamRequest{
-		Model:           model,
-		SystemPrompt:    req.SystemPrompt,
-		Messages:        backendMsgs,
-		Tools:           backendTools,
-		MaxTokens:       req.MaxTokens,
-		ReasoningEffort: p.effort,
-		ExecutionModel:  p.executionModel,
-	}
+	streamReq := wirecapture.BackendRequest(req)
+	streamReq.Model = model
+	streamReq.ReasoningEffort = p.effort
+	streamReq.ExecutionModel = p.executionModel
 	if switched {
 		maxTok, effort, supThink, supTools := resolveModelMetadata(model)
 		if maxTok > 0 {
@@ -165,9 +117,6 @@ func (p *backendProviderAdapter) Generate(ctx context.Context, req actor.Generat
 		if supTools != nil {
 			streamReq.SupportsToolCalls = supTools
 		}
-	}
-	if req.Temperature != nil {
-		streamReq.Temperature = float64(*req.Temperature)
 	}
 	if p.onFailover != nil {
 		ctx = failover.ContextWithNotifier(ctx, p.onFailover)
@@ -934,6 +883,8 @@ func RunActorTurnOnActorWithPermHandler(
 		emit(agentlink.Frame{Kind: agentlink.KindResult, Error: ErrNoTransport.Error()})
 		return
 	}
+
+	env = env.withWireCapture()
 
 	// The turn carries its own configuration: a queued turn must not be
 	// rewritten by the next submission's model, prompt, provider or tools.

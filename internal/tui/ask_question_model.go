@@ -38,7 +38,9 @@ type askQuestionOpenMsg struct {
 	replyCh   chan []askquestion.Response
 }
 
-type askQuestionCancelMsg struct{}
+type askQuestionCancelMsg struct {
+	replyCh chan []askquestion.Response
+}
 
 // Active reports whether the interactive ask_question prompt is active in the input area.
 func (a *AskQuestionModel) Active() bool {
@@ -135,11 +137,11 @@ func (a *AskQuestionModel) OpenParent() bool {
 // turnInteractionHost bridges interaction.Host requests (like ask_question)
 // from tool goroutines to the interactive TUI prompt.
 type turnInteractionHost struct {
-	prog      func() *tea.Program
+	sender    func() func(tea.Msg)
 	onWaiting func(string)
 }
 
-// errNoInteractiveHost is returned when no running program can show the
+// errNoInteractiveHost is returned when no attached host can show the
 // interactive form. Callers translate it to a cancelled answer.
 var errNoInteractiveHost = errors.New("ask_question: no interactive host")
 
@@ -162,7 +164,7 @@ func askThroughProgram(ctx context.Context, send func(tea.Msg), questions []askq
 
 	select {
 	case <-ctx.Done():
-		send(askQuestionCancelMsg{})
+		send(askQuestionCancelMsg{replyCh: replyCh})
 		return nil, ctx.Err()
 	case resps := <-replyCh:
 		return resps, nil
@@ -181,8 +183,11 @@ func (h *turnInteractionHost) Ask(ctx context.Context, req interaction.Request) 
 		h.onWaiting(req.Questions[0].Prompt)
 	}
 
-	prog := h.prog()
-	if prog == nil {
+	if h.sender == nil {
+		return interaction.Answer{Cancelled: true}, nil
+	}
+	send := h.sender()
+	if send == nil {
 		return interaction.Answer{Cancelled: true}, nil
 	}
 
@@ -195,7 +200,7 @@ func (h *turnInteractionHost) Ask(ctx context.Context, req interaction.Request) 
 		}
 	}
 
-	resps, err := askThroughProgram(ctx, prog.Send, qs)
+	resps, err := askThroughProgram(ctx, send, qs)
 	if err != nil {
 		return interaction.Answer{Cancelled: true}, err
 	}
@@ -214,12 +219,12 @@ func (h *turnInteractionHost) Ask(ctx context.Context, req interaction.Request) 
 }
 
 func (m *RootModel) turnInteractionHost() interaction.Host {
+	if m == nil {
+		return &turnInteractionHost{}
+	}
 	return &turnInteractionHost{
-		prog: func() *tea.Program {
-			if m == nil || m.turn.prog == nil {
-				return nil
-			}
-			return m.turn.prog
+		sender: func() func(tea.Msg) {
+			return m.turn.send
 		},
 		onWaiting: func(question string) {
 			m.notifyVoiceWaitingOnUser(question)

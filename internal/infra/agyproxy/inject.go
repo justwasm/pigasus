@@ -703,13 +703,14 @@ func (s *Server) lastGoodUpstreamModels() []byte {
 // is echoed in a response header so `pigasus proxy doctor` and the capture
 // files can show what happened.
 func (s *Server) handleFetchAvailableModels(w http.ResponseWriter, r *http.Request, body []byte) {
-	if len(s.models()) == 0 {
+	mods := s.models()
+	if len(mods) == 0 {
 		s.passthrough(w, r, body)
 		return
 	}
 	raw, status, cause := s.fetchUpstreamCatalogue(r, body)
 	if cause == nil {
-		if merged, mergeErr := MergeAvailableModels(raw, s.models()); mergeErr == nil {
+		if merged, mergeErr := MergeAvailableModels(raw, mods); mergeErr == nil {
 			s.rememberUpstreamModels(raw)
 			writeMergedResponse(w, merged, fmt.Sprintf("%d", status))
 			return
@@ -718,13 +719,13 @@ func (s *Server) handleFetchAvailableModels(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	if cached := s.lastGoodUpstreamModels(); len(cached) > 0 {
-		if merged, mergeErr := MergeAvailableModels(cached, s.models()); mergeErr == nil {
+		if merged, mergeErr := MergeAvailableModels(cached, mods); mergeErr == nil {
 			s.logf("fetchAvailableModels: serving last good catalogue (%v)", cause)
 			writeMergedResponse(w, merged, "cached")
 			return
 		}
 	}
-	s.writeMergedModels(w, nil, cause)
+	s.writeMergedModels(w, nil, mods, cause)
 }
 
 // fetchUpstreamCatalogue performs the upstream call and returns its body only
@@ -762,8 +763,8 @@ func writeMergedResponse(w http.ResponseWriter, merged []byte, upstreamStatus st
 	_, _ = w.Write(merged)
 }
 
-func (s *Server) writeMergedModels(w http.ResponseWriter, upstream []byte, cause error) {
-	merged, err := MergeAvailableModels(upstream, s.models())
+func (s *Server) writeMergedModels(w http.ResponseWriter, upstream []byte, mods []models.Model, cause error) {
+	merged, err := MergeAvailableModels(upstream, mods)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, "upstream models unavailable: "+err.Error())
 		return

@@ -26,6 +26,7 @@ import (
 // Prompt represents an active or queued interactive tool approval prompt in the host.
 type Prompt struct {
 	mu       sync.Mutex
+	uiMu     sync.Mutex
 	once     sync.Once
 	model    *permissionprompt.Model
 	req      permissionprompt.Request
@@ -41,9 +42,7 @@ func NewPrompt(req permissionprompt.Request) *Prompt {
 		req:  req,
 		done: make(chan permissionprompt.Result, 1),
 	}
-	p.model = permissionprompt.New(req, permissionprompt.WithOnDecision(func(res permissionprompt.Result) {
-		p.Resolve(res)
-	}))
+	p.model = permissionprompt.New(req, permissionprompt.WithOnDecision(p.finish))
 	return p
 }
 
@@ -55,7 +54,8 @@ func (p *Prompt) Request() permissionprompt.Request {
 	return p.req
 }
 
-// Model returns the underlying Bubbletea view model.
+// Model returns the underlying Bubbletea view model. Callers must serialize
+// direct model access; the host uses the synchronized Prompt methods instead.
 func (p *Prompt) Model() *permissionprompt.Model {
 	if p == nil {
 		return nil
@@ -68,9 +68,16 @@ func (p *Prompt) IsOpen() bool {
 	if p == nil {
 		return false
 	}
+	p.uiMu.Lock()
+	defer p.uiMu.Unlock()
+	return p.isOpenLocked()
+}
+
+// isOpenLocked checks both completion and UI state while the UI lock is held.
+func (p *Prompt) isOpenLocked() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return !p.resolved && p.model.IsOpen()
+	return !p.resolved && p.model != nil && p.model.IsOpen()
 }
 
 // Done returns a receive-only channel that delivers the finalized Result.
@@ -98,7 +105,10 @@ func (p *Prompt) Wait(ctx context.Context) (permissionprompt.Result, error) {
 			Decision: permissionprompt.DecisionDeny,
 			OptionID: p.req.MatchOptionID(permissionprompt.DecisionDeny),
 		})
-		return p.result, ctx.Err()
+		p.mu.Lock()
+		res := p.result
+		p.mu.Unlock()
+		return res, ctx.Err()
 	}
 }
 
@@ -107,55 +117,65 @@ func (p *Prompt) Resolve(res permissionprompt.Result) {
 	if p == nil {
 		return
 	}
+	p.uiMu.Lock()
+	if p.model != nil {
+		p.model.Close()
+	}
+	p.uiMu.Unlock()
+	p.finish(res)
+}
+
+// finish records a decision without touching the UI, so the model's synchronous
+// decision callback can run while its caller holds the UI lock.
+func (p *Prompt) finish(res permissionprompt.Result) {
 	p.once.Do(func() {
 		p.mu.Lock()
 		p.result = res
 		p.resolved = true
-		if p.model != nil {
-			p.model.Close()
-		}
 		p.mu.Unlock()
-
-		select {
-		case p.done <- res:
-		default:
-		}
-
 		if p.onClose != nil {
 			p.onClose(p)
 		}
+		p.done <- res
 	})
 }
 
 // HandleKey passes a key event to the prompt's underlying UI component.
 // If the key resolves the decision, HandleKey automatically completes the prompt.
 func (p *Prompt) HandleKey(key tea.Key) (permissionprompt.Result, bool) {
-	if p == nil || !p.IsOpen() {
+	if p == nil {
 		return permissionprompt.Result{}, false
 	}
-	res, handled := p.model.HandleKey(key)
-	if handled && res.Decision != permissionprompt.DecisionNone {
-		p.Resolve(res)
-		return res, true
+	p.uiMu.Lock()
+	defer p.uiMu.Unlock()
+	if !p.isOpenLocked() {
+		return permissionprompt.Result{}, false
 	}
-	return res, handled
+	return p.model.HandleKey(key)
 }
 
 // Update forwards tea.Msg events to the prompt.
 func (p *Prompt) Update(msg tea.Msg) (*Prompt, tea.Cmd) {
-	if p == nil || !p.IsOpen() {
+	if p == nil {
+		return p, nil
+	}
+	p.uiMu.Lock()
+	defer p.uiMu.Unlock()
+	if !p.isOpenLocked() {
 		return p, nil
 	}
 	_, cmd := p.model.Update(msg)
-	if res, has := p.model.Result(); has {
-		p.Resolve(res)
-	}
 	return p, cmd
 }
 
 // View returns the rendered prompt string.
 func (p *Prompt) View() string {
-	if p == nil || !p.IsOpen() {
+	if p == nil {
+		return ""
+	}
+	p.uiMu.Lock()
+	defer p.uiMu.Unlock()
+	if !p.isOpenLocked() {
 		return ""
 	}
 	return p.model.ViewString()
@@ -163,7 +183,12 @@ func (p *Prompt) View() string {
 
 // Lines returns the rendered prompt lines for terminal display or overlay.
 func (p *Prompt) Lines(width int) []string {
-	if p == nil || !p.IsOpen() {
+	if p == nil {
+		return nil
+	}
+	p.uiMu.Lock()
+	defer p.uiMu.Unlock()
+	if !p.isOpenLocked() {
 		return nil
 	}
 	return p.model.Lines(width)
@@ -174,6 +199,7 @@ type PermissionPromptState struct {
 	mu     sync.Mutex
 	active *Prompt
 	queue  []*Prompt
+	closed bool
 }
 
 // NewPermissionPromptState creates a new host permission prompt state manager.
@@ -184,9 +210,16 @@ func NewPermissionPromptState() *PermissionPromptState {
 // Raise creates and enqueues or activates a permission prompt for the session.
 func (s *PermissionPromptState) Raise(req permissionprompt.Request) *Prompt {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	p := NewPrompt(req)
+	if s.closed {
+		s.mu.Unlock()
+		p.Resolve(permissionprompt.Result{
+			Decision: permissionprompt.DecisionDeny,
+			OptionID: req.MatchOptionID(permissionprompt.DecisionDeny),
+		})
+		return p
+	}
+	defer s.mu.Unlock()
 	p.onClose = func(closed *Prompt) {
 		s.onPromptClosed(closed)
 	}
@@ -204,11 +237,17 @@ func (s *PermissionPromptState) onPromptClosed(closed *Prompt) {
 	defer s.mu.Unlock()
 
 	if s.active == closed {
+		s.active = nil
 		if len(s.queue) > 0 {
 			s.active = s.queue[0]
 			s.queue = s.queue[1:]
-		} else {
-			s.active = nil
+		}
+		return
+	}
+	for i, queued := range s.queue {
+		if queued == closed {
+			s.queue = append(s.queue[:i], s.queue[i+1:]...)
+			return
 		}
 	}
 }
@@ -222,9 +261,8 @@ func (s *PermissionPromptState) Active() *Prompt {
 
 // HasActive reports whether a permission prompt is currently active.
 func (s *PermissionPromptState) HasActive() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.active != nil && s.active.IsOpen()
+	active := s.Active()
+	return active != nil && active.IsOpen()
 }
 
 // QueueLen returns the number of prompts waiting in the queue behind the active one.
@@ -291,24 +329,37 @@ func (s *PermissionPromptState) Lines(width int) []string {
 
 // Reset clears any active or queued prompts.
 func (s *PermissionPromptState) Reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.active != nil {
-		s.active.Resolve(permissionprompt.Result{
-			Decision: permissionprompt.DecisionDeny,
-		})
-		s.active = nil
-	}
-	for _, p := range s.queue {
-		p.Resolve(permissionprompt.Result{
-			Decision: permissionprompt.DecisionDeny,
-		})
-	}
-	s.queue = nil
+	s.denyPending(false)
 }
 
-// DefaultPermissionPrompts is the shared session state manager for tool approvals.
+// Close denies pending requests and permanently refuses any later prompt.
+func (s *PermissionPromptState) Close() {
+	s.denyPending(true)
+}
+
+// denyPending detaches prompts before resolving their reentrant callbacks.
+func (s *PermissionPromptState) denyPending(closeState bool) {
+	s.mu.Lock()
+	s.closed = s.closed || closeState
+	pending := s.queue
+	if s.active != nil {
+		pending = append(pending, s.active)
+	}
+	s.active = nil
+	s.queue = nil
+	s.mu.Unlock()
+
+	// Resolve invokes onPromptClosed, which takes the state lock itself.
+	for _, p := range pending {
+		p.Resolve(permissionprompt.Result{
+			Decision: permissionprompt.DecisionDeny,
+			OptionID: p.req.MatchOptionID(permissionprompt.DecisionDeny),
+		})
+	}
+}
+
+// DefaultPermissionPrompts is the standalone compatibility state for tool approvals.
+// RootModel sessions own their own state and never use this manager.
 var DefaultPermissionPrompts = NewPermissionPromptState()
 
 // RaisePermissionPrompt raises an interactive permission prompt on the shared state.
@@ -326,28 +377,31 @@ func HandlePermissionPromptKey(key tea.Key) (permissionprompt.Result, bool) {
 	return DefaultPermissionPrompts.HandleKey(key)
 }
 
-// Host seams on RootModel (without modifying RootModel struct fields):
+// permissionPrompts returns the state owned by this root session. The embedded
+// zero value is ready to use, including for roots constructed without a builder.
+func (m *RootModel) permissionPrompts() *PermissionPromptState {
+	return &m.session.permissionPrompts
+}
 
-// deadcode: staged (host seam tested in permission_prompt_test.go)
+// Host seams on RootModel:
+
 func (m *RootModel) raisePermissionPrompt(req permissionprompt.Request) *Prompt {
-	return DefaultPermissionPrompts.Raise(req)
+	return m.permissionPrompts().Raise(req)
 }
 
-// deadcode: staged (host seam tested in permission_prompt_test.go)
 func (m *RootModel) activePermissionPrompt() *Prompt {
-	return DefaultPermissionPrompts.Active()
+	return m.permissionPrompts().Active()
 }
 
-// deadcode: staged (host seam tested in permission_prompt_test.go)
 func (m *RootModel) hasActivePermissionPrompt() bool {
-	return DefaultPermissionPrompts.HasActive()
+	return m.permissionPrompts().HasActive()
 }
 
 // permissionPromptLines renders the active modal for the body. The prompt
 // is raised by a tool goroutine (and, for --remote-agent, by the turn's
 // own goroutine), so the view polls it instead of waiting for a message.
 func (m *RootModel) permissionPromptLines(width int) []string {
-	active := DefaultPermissionPrompts.Active()
+	active := m.activePermissionPrompt()
 	if active == nil || !active.IsOpen() {
 		return nil
 	}
@@ -357,9 +411,8 @@ func (m *RootModel) permissionPromptLines(width int) []string {
 	return active.Lines(width)
 }
 
-// deadcode: staged (host seam tested in permission_prompt_test.go)
 func (m *RootModel) handlePermissionKey(key tea.Key) (permissionprompt.Result, bool) {
-	return DefaultPermissionPrompts.HandleKey(key)
+	return m.permissionPrompts().HandleKey(key)
 }
 
 // ---- elig_inline.go ----

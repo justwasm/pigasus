@@ -119,6 +119,10 @@ if [[ ! -d "$TARGET_DIR/.git" ]]; then
 else
   log_info "Using existing local clone: ${TARGET_DIR}"
   if ! $DRY_RUN; then
+    if [[ -n "$(git -C "$TARGET_DIR" status --porcelain)" ]]; then
+      log_err "Target repository has local changes; commit or move them before publishing."
+      exit 1
+    fi
     git -C "$TARGET_DIR" checkout main
     git -C "$TARGET_DIR" pull --ff-only origin main || true
   fi
@@ -238,7 +242,9 @@ if [[ -n "$STATUS" ]]; then
   log_info "Changes detected in target repository:"
   git -C "$TARGET_DIR" status -s
   log_info "Committing and pushing..."
-  git -C "$TARGET_DIR" add .
+  git -C "$TARGET_DIR" add -- "${ALLOWLIST[@]}"
+  git -C "$TARGET_DIR" diff --cached --name-only
+  git -C "$TARGET_DIR" diff --cached --check
   git -C "$TARGET_DIR" commit -m "$COMMIT_MSG"
   git -C "$TARGET_DIR" push origin main
   log_ok "Main branch updated successfully."

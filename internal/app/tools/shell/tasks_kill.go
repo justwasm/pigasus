@@ -3,6 +3,8 @@ package shell
 import (
 	"fmt"
 	"strings"
+
+	taskregistry "github.com/justwasm/pigasus/internal/app/task"
 )
 
 // The background-task registry's exported surface.
@@ -82,5 +84,20 @@ func FindBackgroundTask(id string) (*BackgroundTask, bool) {
 // lines are the reference's own wording, so they are rendered here and
 // not in the caller.
 func ListBackgroundTasks() []string {
-	return backgroundTasks.list()
+	return backgroundTasks.list(nil)
+}
+
+// FindBackgroundTaskForRegistry restricts lookup to the captured owner when non-nil.
+func FindBackgroundTaskForRegistry(id string, registry *taskregistry.Registry) (*BackgroundTask, bool) {
+	t, ok := FindBackgroundTask(id)
+	if !ok || (registry != nil && t.registry != registry) {
+		return nil, false
+	}
+	return t, true
+}
+
+// ListBackgroundTasksForRegistry renders only tasks captured by the given owner.
+// A nil registry retains the process-wide compatibility listing.
+func ListBackgroundTasksForRegistry(registry *taskregistry.Registry) []string {
+	return backgroundTasks.list(registry)
 }

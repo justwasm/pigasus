@@ -54,10 +54,11 @@ const maxRequestBody = 64 << 20
 
 // Config configures a Server. Zero values select the documented defaults.
 type Config struct {
-	Addr       string         // default DefaultAddr
-	Upstream   string         // default endpoints.DefaultCloudCode
-	Models     []models.Model // custom models to advertise/serve
-	CaptureDir string         // "" disables capture
+	Addr       string                // default DefaultAddr
+	Upstream   string                // default endpoints.DefaultCloudCode
+	Models     []models.Model        // custom models to advertise/serve
+	ModelsFunc func() []models.Model // optional dynamic model loader (overrides Models when set)
+	CaptureDir string                // "" disables capture
 	// CaptureMaxBytes is the ceiling the capture directory is held to.
 	// A pointer, like fileConfig's booleans: nil takes the default
 	// (DefaultCaptureMaxBytes), an explicit 0 means no ceiling at all.
@@ -105,7 +106,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.Addr = DefaultAddr
 	}
 	if strings.TrimSpace(cfg.Upstream) == "" {
-		cfg.Upstream = endpoints.Current().CloudCode
+		cfg.Upstream = resolveDefaultUpstream()
 	}
 	u, err := url.Parse(cfg.Upstream)
 	if err != nil {
@@ -243,6 +244,9 @@ func (s *Server) balanceActive() bool {
 // undocumented upstream models (e.g. Gemini 4 Hydrogen Sonar) offered to the vendor binary.
 func (s *Server) models() []models.Model {
 	base := s.cfg.Models
+	if s.cfg.ModelsFunc != nil {
+		base = s.cfg.ModelsFunc()
+	}
 	undoc := UndocumentedGoogleModels()
 	if len(undoc) == 0 {
 		return base
@@ -533,4 +537,25 @@ func querySuffix(q string) string {
 		return ""
 	}
 	return "?" + q
+}
+
+// resolveDefaultUpstream resolves the CloudCode upstream while ignoring an
+// auto-injected terminal proxy URL so nested `pigasus agy` / `pigasus proxy`
+// invocations do not loop back into the terminal's own proxy.
+func resolveDefaultUpstream() string {
+	if termProxy := strings.TrimSpace(os.Getenv(EnvTerminalProxy)); termProxy != "" {
+		if envCC := strings.TrimSpace(os.Getenv("CLOUD_CODE_URL")); envCC != "" && sameEndpointURL(envCC, termProxy) {
+			if doc, err := endpoints.Load(endpoints.Path()); err == nil {
+				if u := strings.TrimSpace(doc.Endpoints[endpoints.CloudCode]); u != "" {
+					return u
+				}
+			}
+			return endpoints.DefaultCloudCode
+		}
+	}
+	return endpoints.Current().CloudCode
+}
+
+func sameEndpointURL(a, b string) bool {
+	return strings.EqualFold(strings.TrimRight(strings.TrimSpace(a), "/"), strings.TrimRight(strings.TrimSpace(b), "/"))
 }

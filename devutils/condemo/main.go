@@ -45,10 +45,10 @@ func (p *provider) Generate(ctx context.Context, _ actor.GenerateRequest) (actor
 
 type sleepTool struct{}
 
-func (*sleepTool) Name() string                        { return "slow" }
-func (*sleepTool) Description() string                 { return "sleeps" }
-func (*sleepTool) Definition() actor.ToolDefinition    { return actor.ToolDefinition{Name: "slow"} }
-func (*sleepTool) RequiresApproval(string) bool        { return false }
+func (*sleepTool) Name() string                     { return "slow" }
+func (*sleepTool) Description() string              { return "sleeps" }
+func (*sleepTool) Definition() actor.ToolDefinition { return actor.ToolDefinition{Name: "slow"} }
+func (*sleepTool) RequiresApproval(string) bool     { return false }
 func (*sleepTool) Execute(ctx context.Context, _ string) (actor.ToolResult, error) {
 	time.Sleep(400 * time.Millisecond)
 	return actor.ToolResult{Output: "ok"}, nil

@@ -74,6 +74,7 @@ import (
 	"strings"
 
 	"github.com/justwasm/pigasus/internal/app/prompt/agyprompt"
+	taskregistry "github.com/justwasm/pigasus/internal/app/task"
 	"github.com/justwasm/pigasus/internal/app/tools"
 	"github.com/justwasm/pigasus/internal/app/tools/browser"
 	"github.com/justwasm/pigasus/internal/app/tools/filesystem"
@@ -431,4 +432,33 @@ func ConfigureConversation(reg *tools.Registry, convID string) {
 	ConfigureWorkflow(reg, func(wf *workflow.RunWorkflow) {
 		wf.ConversationID = convID
 	})
+}
+
+// ConfigureTaskRegistry binds background-task producers and controls to their session registry.
+func ConfigureTaskRegistry(reg *tools.Registry, taskReg *taskregistry.Registry) {
+	if reg == nil {
+		return
+	}
+	if t, ok := reg.Get("run_command"); ok {
+		if rc, ok := unwrapTool(t).(*shell.RunCommand); ok {
+			rc.TaskRegistry = taskReg
+		}
+	}
+	if t, ok := reg.Get("schedule"); ok {
+		if st, ok := unwrapTool(t).(*tasks.ScheduleTool); ok {
+			st.TaskRegistry = taskReg
+		}
+	}
+	for _, name := range []string{"manage_task", "command_status", "send_command_input"} {
+		if t, ok := reg.Get(name); ok {
+			switch control := unwrapTool(t).(type) {
+			case *tasks.ManageTask:
+				control.TaskRegistry = taskReg
+			case *tasks.CommandStatus:
+				control.TaskRegistry = taskReg
+			case *tasks.SendCommandInput:
+				control.TaskRegistry = taskReg
+			}
+		}
+	}
 }

@@ -2,6 +2,63 @@
 
 > The transcript display, the model picker, argument completion and bash mode.
 
+## Embedded workbench viewport
+
+`NewEmbeddedModel` uses a bounded alternate-screen viewport inside its host's
+frame. The terminal workbench owns the actual terminal and mouse reporting;
+the child still owns transcript scrolling, selection and page navigation.
+Standalone `altScreenMode` preferences (including live changes to `never`)
+cannot switch a hosted child to native scrollback: the host's fixed-height
+frame has no native scrollback for that child. Standalone sessions continue
+to follow their rendering preferences.
+
+Hosted asynchronous sends and command results carry a `terminalapp.HostedMsg`
+with their owning tab ID. Focus changes do not redirect streaming, completion,
+spinner or delayed paste results; closed-tab messages are discarded. Nested
+command batches and sequences preserve that ownership while terminal control
+commands still reach the outer Bubble Tea program. Embedded turn bridges use
+the injected sender for live reply, thinking, tool and notice events, without
+requiring a child `tea.Program`. Bracketed paste is forwarded to the active
+child's normal paste handler (shell tabs retain their PTY paste encoding).
+Layout results from startup, tab creation, focus changes, close-to-neighbour and
+resize take the same owner-scoped command path, including nested batches and
+sequences; child initialization still runs once.
+
+Interactive questions use the injected sender rather than requiring a child
+`tea.Program`. Cancellation carries the original response channel, so a delayed
+cancel cannot dismiss a successor question. Thinker bridges use the same sender
+for questions and live progress events.
+
+Each root also owns its task registry and task controller. The inline task tray,
+`/tasks` list and task count read only that registry. Shell commands and schedules
+capture the registry at creation, so completion and cancellation update the owning
+session even after focus changes or tool catalogue replacement. Restored schedules
+use the resuming root's registry. Task management tools list, inspect, stop and
+send input only to tasks captured by that root's registry. Closing a tab detaches
+its subscriptions without killing its independent background tasks.
+
+Each root owns its permission prompt state. Local tool approval, ACP bridge
+approval, remote-agent approval and Thinker approval all use that same root's
+manager; the exported default manager remains only for standalone compatibility
+helpers. Active and queued cancellation deny only their own requests.
+
+Closing an embedded session cancels its turn, denies its queued approvals and
+permanently refuses late approval requests, dismisses its question, detaches
+task/subagent notifications and drops future
+host sends. The factory removes the closed model binding. `CloseAll` releases
+both hosted and shell tabs idempotently. Engine and detached mesh transport
+closure runs off the UI loop, so a slow engine close does not freeze another
+tab; this does not promise a deadline for an engine that ignores cancellation.
+Independent background tasks are not killed merely because their tab closes.
+
+Reply data is appended to the session for every chunk, but full Markdown work
+is coalesced: the first delta paints immediately, later bursts use a single
+pending timer with a 50 ms minimum interval and a cooldown based on the previous
+render cost. Animation ticks do not force the pending paint; row-changing events
+flush it before changing transcript indexes. Generation-tagged timers cannot
+repaint a reply after its pending paint has been superseded. This is not a fixed
+frame-rate guarantee, nor a measured CPU reduction for an already-running binary.
+
 ## The run state model
 
 `RootModel` is a thin host over three state buckets (`internal/tui/substates.go`)
@@ -1381,21 +1438,20 @@ for one question.
 The command is `/debug` and **`/logs` is an alias**. It was called `/logs`
 while its only view was the log file; the surface then grew the views that
 answer the questions the log file provokes, and "logs" stopped describing
-it — the log file is one of six views. The alias is not politeness: `/logs`
+it — the log file is one of seven views. The alias is not politeness: `/logs`
 is in every document in the tree and in every user's fingers, and a rename
 that broke it would be a rename that took a working surface away.
 `internal/tui/debug_command_test.go` fails if either name stops opening it.
 
 `/debug` opens on **Summary**, and `/logs` opens there too: the two names are
 one command, so an alias that landed on a different view would be a rename
-that silently changed what is on screen. Summary is the index of the other
-five — model, endpoint, occupancy, exchange health, compactions, last error,
-one screen — which is the screen someone opening a diagnostic surface wants
-first, rather than paging through five views to find the one that broke.
+that silently changed what is on screen. Summary brings together model, endpoint,
+occupancy, exchange health, compactions and last error on one screen, instead of
+requiring the user to page through the individual views.
 
 `/debug <word>` opens the surface on that view, and the words are disjoint:
-`summary`/`overview`/`dashboard` the index, `prompt` (with legacy
-`wire`/`payload` aliases) the current host prompt projection,
+`summary`/`overview`/`dashboard` the index, `prompt`/`payload`/`next` the current
+host prompt projection, `wire` the retained conversation-scoped model calls,
 `requests`/`request`/`req` the recorded exchanges, `traj`/`steps` the
 conversation, `context`/`ctx` active accounting plus recorded diagnostics, and
 anything else leaves the landing view up rather than swallowing the command.
@@ -1431,12 +1487,39 @@ frame never clips its view bar.
   subagents and other conversations. It is not persisted across restarts or
   filtered to the active conversation; eviction and clearing change the sample.
 
+### Conversation-scoped Wire history
+
+`/debug wire` (also `/logs wire`, or the seventh tab) shows retained model
+calls separately from **Prompt**. Each call expands into system text, tool
+declarations and ordered structured messages. `Enter` folds/unfolds the call;
+`v` reads the retained body, including text beyond the one-line preview. `o`/`p`
+expand/collapse all. Truncation is explicitly labeled.
+
+The local actor engine records the final backend request after checkpointing,
+including automatic summaries and manual `/compact` requests. `checkpoint`
+classification comes from the request type, not from an empty tool list. Captures
+use an immutable conversation ID per turn; changing the selected tab does not
+reattribute requests. Remote/ACP transports that do not pass through this local
+backend boundary do not fabricate captures.
+
+The shared retention/comparison implementation is `internal/core/wirehistory`:
+at most 16 conversations, 64 calls per conversation, 256 messages per call and
+16 KiB per retained field. Hashes cover full fields before truncation. Records
+are process-local, not restored from disk. The cumulative tool-enabled **call**
+count is not the number of user turns: a tool loop can make several calls.
+
+The comparison reports changed system/tool declarations and the first changed
+message, including role changes. An unchanged prefix is only a cache heuristic,
+not evidence of an upstream cache hit; provider envelopes, tokenization and cache
+policy are outside this projection. **Requests** remains the raw HTTP capture.
+
 ### Payload counts and client activity
 
 Prompt is a **current host-side prompt/history projection**, not a reconstruction
 of a recorded HTTP request. Backend envelopes and provider-specific role
-mapping can differ; Requests is the source for captured HTTP bodies. Legacy
-`/debug wire` and `/logs wire` remain aliases for `/debug prompt` and `/logs prompt`.
+mapping can differ; Requests is the source for captured HTTP bodies. `/debug wire` and `/logs wire`
+now open the separate **Wire** history; `/debug prompt`, `payload` and `next`
+continue to open the projection.
 
 Prompt separates **host/history message count** (the current transcript) from
 **Responses input[]** (the latest completed exchange retained by wirelog).
@@ -1510,10 +1593,11 @@ groups to size order (largest first); pressing it again restores request order.
 | **Trajectory** | what the session actually did, folded by turn | `convstore.BuildSteps` |
 | **Requests** | what this session put on the wire, and what came back | `wirelog.Shared()` — the recorder installed into every backend client |
 | **Context** | how big the context really is, and how full the window really is | the provider's usage metadata + `wirelog.Shared()` + `modelctx` |
+| **Wire** | what this conversation actually passed to the backend, call by call | `wirehistory.Shared()` populated by `wirecapture.Wrap` at the backend request boundary |
 
 | file | what it is |
 |---|---|
-| `internal/ui/views/debugpanel/tabs.go` | the six views, their labels, `Next`/`Prev`, and the name→view resolution for `/debug wire` |
+| `internal/ui/views/debugpanel/tabs.go` | the seven views, their labels, `Next`/`Prev`, and the name→view resolution for `/debug wire` |
 | `internal/ui/views/debugpanel/summaryview.go` | the landing index: the six sections, and the jump rows that name another view |
 | `internal/core/compaction/history.go` | the compaction history: one event per compaction, recorded where the frame is consumed |
 | `internal/ui/views/debugpanel/inspect.go` | the frame: `layoutFor`, the one window arithmetic, the keys, the clicks, the wheel, and each view's per-frame seam read |
@@ -1544,8 +1628,9 @@ seam is the transport, not the clients: every backend this tree builds ends up
 with an `*http.Client` whose `Transport` is unset, so one `http.RoundTripper`
 covers the official backend, the configured gateway and every failover target
 between them — and a backend added later is recorded without knowing the
-package exists. `backendselect.EnableRecording()` installs it, and the
-interactive TUI calls it at startup.
+package exists. The TUI's shared model/backend resolver calls
+`backendselect.EnableRecording()` before constructing a client, so both
+standalone sessions and embedded terminal-workbench tabs are recorded.
 
 ```
 └ Requests  ·  3 exchange(s)  ·  1 failed  ·  1 slow  ·  avg 1.32 s

@@ -143,6 +143,9 @@ func lsCascadeSummary(snap lsSnapshot) map[string]any {
 		"trajectoryId": snap.TrajectoryID,
 		"status":       lsRunStatusName(snap.Running),
 	}
+	if snap.Metadata != nil {
+		summary["trajectoryMetadata"] = snap.Metadata
+	}
 	if !snap.CreatedAt.IsZero() {
 		summary["createdTime"] = snap.CreatedAt.UTC().Format(time.RFC3339)
 	}

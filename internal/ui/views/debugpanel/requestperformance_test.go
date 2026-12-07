@@ -27,8 +27,8 @@ func performanceFixture() []wirelog.Record {
 // TestRequestPerformanceUsesObservedOutput checks weighted rates and independent valid sample counts.
 func TestRequestPerformanceUsesObservedOutput(t *testing.T) {
 	recs := performanceFixture()
-	stats := collectRequestPerformance(recs)
-	if len(stats.firstTokens) != 2 || stats.rateSamples != 2 || stats.outputTokens != 300 || stats.outputTime != 10*time.Second {
+	stats := wirelog.ComputePerformance(recs)
+	if len(stats.FirstTokens) != 2 || stats.RateSamples != 2 || stats.OutputTokens != 300 || stats.OutputTime != 10*time.Second {
 		t.Fatalf("unexpected samples: %+v", stats)
 	}
 	if got := requestTokenRate(recs[0]); got != 50 {
@@ -59,8 +59,8 @@ func TestRequestPerformanceMissingValuesNeverBecomeZero(t *testing.T) {
 			t.Errorf("unavailable rate = %v for %+v", got, rec)
 		}
 	}
-	stats := collectRequestPerformance(cases)
-	if len(stats.firstTokens) != 2 || stats.rateSamples != 0 {
+	stats := wirelog.ComputePerformance(cases)
+	if len(stats.FirstTokens) != 2 || stats.RateSamples != 0 {
 		t.Fatalf("latency samples incorrectly depend on usage: %+v", stats)
 	}
 	header := strings.Join(requestPerformanceLines(nil), "\n")
@@ -129,9 +129,9 @@ func TestRequestPerformanceQuantilesUseNearestRank(t *testing.T) {
 	for i := 20; i > 0; i-- {
 		recs = append(recs, wirelog.Record{Status: 200, FirstToken: time.Duration(i) * time.Millisecond, Duration: time.Second})
 	}
-	stats := collectRequestPerformance(recs)
-	if stats.percentile(.5) != 10*time.Millisecond || stats.percentile(.95) != 19*time.Millisecond {
-		t.Fatalf("wrong nearest-rank quantiles: P50=%v P95=%v", stats.percentile(.5), stats.percentile(.95))
+	stats := wirelog.ComputePerformance(recs)
+	if stats.Percentile(.5) != 10*time.Millisecond || stats.Percentile(.95) != 19*time.Millisecond {
+		t.Fatalf("wrong nearest-rank quantiles: P50=%v P95=%v", stats.Percentile(.5), stats.Percentile(.95))
 	}
 	if recs[0].FirstToken != 20*time.Millisecond {
 		t.Fatal("statistics reordered source history")

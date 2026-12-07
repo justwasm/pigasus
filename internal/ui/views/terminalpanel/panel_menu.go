@@ -30,14 +30,9 @@ type menuItem struct {
 	exited   bool
 }
 
+// isMenuToggleKey reserves Alt+M for the child session's alternate send action.
 func isMenuToggleKey(key tea.Key) bool {
-	if (key.Code == 'm' || key.Code == 'M') && key.Mod.Contains(tea.ModAlt) && !key.Mod.Contains(tea.ModCtrl) {
-		return true
-	}
-	if key.Code == tea.KeyF10 && key.Mod == 0 {
-		return true
-	}
-	return false
+	return key.Code == tea.KeyF10 && key.Mod == 0
 }
 
 // MenuOpen reports whether the interactive terminal actions menu is currently open.
@@ -391,7 +386,7 @@ func (p *Panel) overlayMenuLocked(lines []string, bodyStartRow, width int) []str
 		boxLeft = 0
 	}
 	leftOffset := 2
-	if p.seams.OmniBar {
+	if p.seams.HostChrome {
 		leftOffset = 0
 	}
 

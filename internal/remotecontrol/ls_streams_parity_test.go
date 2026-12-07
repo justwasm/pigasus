@@ -21,7 +21,10 @@ type grpcStatusCoder interface {
 
 // TestLanguageServerStreamingMethodsParity pins the server-streaming surface.
 //
-// 【一手】 Antigravity IDE 2.36.0's LanguageServerService declares 22
+// 【一手】 App 2.38.0 declares 23 server-streaming methods (adding
+// StreamModelResponse to 2.36.0's 22). The historical comparison below
+// describes 2.36.0 versus 2.34.0.
+// Antigravity IDE 2.36.0's LanguageServerService declared 22
 // server-streaming methods, down from 23 at 2.34.0. (The whole descriptor
 // closure carries 28 across all services; this test is scoped to
 // LanguageServerService, which is what ServerStreamingMethods reads.)
@@ -43,12 +46,16 @@ func TestLanguageServer23StreamingMethodsParity(t *testing.T) {
 		t.Fatalf("lsproto.Shared: %v", err)
 	}
 	allMethods := codec.ServerStreamingMethods()
-	if len(allMethods) != 22 {
-		t.Fatalf("expected 22 server-streaming methods in descriptor, got %d: %v", len(allMethods), allMethods)
+	if len(allMethods) != 23 {
+		t.Fatalf("expected 23 server-streaming methods in descriptor, got %d: %v", len(allMethods), allMethods)
 	}
 
+	session := remotecontrol.NewSessionState("test")
+	// Stream protocol tests must not enumerate the developer's working tree.
+	// Real Git state and mutation behavior have dedicated Review tests.
+	session.Workspace = t.TempDir()
 	d, err := remotecontrol.NewDispatcher(remotecontrol.Config{
-		Session: remotecontrol.NewSessionState("test"),
+		Session: session,
 	})
 	if err != nil {
 		t.Fatalf("NewDispatcher: %v", err)
@@ -58,16 +65,19 @@ func TestLanguageServer23StreamingMethodsParity(t *testing.T) {
 		grpcStatus int
 		msgPrefix  string
 	}{
-		"HandleStreamingCommand":                {2, "unexpected request source"},
-		"StreamCascadeReactiveUpdates":          {2, "reactive state is deprecated"},
-		"JetboxSubscribeToOAuthState":           {2, "JetboxSubscribeToOAuthState not supported in external builds"},
-		"StartNarration":                        {12, "unimplemented: narration is not available in external builds"},
-		"SetupJetskiChat":                       {12, "unimplemented: Unimplemented"},
-		"StreamTerminalOutput":                  {5, "terminal  not found"},
-		"StreamAudioTranscription":              {13, "internal: failed to receive setup response"},
+		"HandleStreamingCommand":       {2, "unexpected request source"},
+		"StreamCascadeReactiveUpdates": {2, "reactive state is deprecated"},
+		"JetboxSubscribeToOAuthState":  {2, "JetboxSubscribeToOAuthState not supported in external builds"},
+		"StartNarration":               {12, "unimplemented: narration is not available in external builds"},
+		"SetupJetskiChat":              {12, "unimplemented: Unimplemented"},
+		"StreamTerminalOutput":         {5, "terminal  not found"},
+		"StreamAudioTranscription":     {13, "internal: failed to receive setup response"},
+		"WatchAgentRemoteSession":      {12, "rpc error -32603: Remote agent streaming backend is not implemented"},
 	}
 
-	// The two streaming RPCs 2.36.0 ADDED are not implemented in this clone.
+	// Streaming RPCs without a backend are not implemented in this clone.
+	// WatchAgentRemoteSession now fails explicitly above instead of falling
+	// through to a unary/default answer.
 	// The test asserts that fact rather than pretending they stream: a green
 	// run here means "the descriptor knows them and the dispatcher declines
 	// them", which is what this clone currently does.
@@ -77,8 +87,9 @@ func TestLanguageServer23StreamingMethodsParity(t *testing.T) {
 	// agent/remote-agent surface that this clone has not taken on, so they
 	// are recorded rather than faked.
 	unimplemented := map[string]bool{
-		"WatchAgentRemoteSession":            true,
-		"SubscribeToRemoteControlLocations":  true,
+		"SubscribeToRemoteControlLocations": true,
+		// App 2.38.0: schema support does not imply a model-response backend.
+		"StreamModelResponse": true,
 	}
 
 	for _, method := range allMethods {
@@ -217,8 +228,12 @@ func TestLanguageServer23StreamingMethodsParity(t *testing.T) {
 }
 
 func TestTCPServer_StreamingErrorWireParity(t *testing.T) {
+	session := remotecontrol.NewSessionState("test")
+	// Stream protocol tests must not enumerate the developer's working tree.
+	// Real Git state and mutation behavior have dedicated Review tests.
+	session.Workspace = t.TempDir()
 	d, err := remotecontrol.NewDispatcher(remotecontrol.Config{
-		Session: remotecontrol.NewSessionState("test"),
+		Session: session,
 	})
 	if err != nil {
 		t.Fatalf("NewDispatcher: %v", err)

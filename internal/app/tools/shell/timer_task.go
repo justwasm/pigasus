@@ -10,11 +10,11 @@ import (
 	"time"
 
 	taskregistry "github.com/justwasm/pigasus/internal/app/task"
-	"github.com/justwasm/pigasus/internal/app/tools"
 )
 
 // ScheduledTaskOptions configures a scheduled timer or cron background task.
 type ScheduledTaskOptions struct {
+	TaskRegistry   *taskregistry.Registry
 	Home           string
 	ConvID         string
 	TaskID         string
@@ -65,6 +65,7 @@ func StartScheduledTask(opts ScheduledTaskOptions) (*BackgroundTask, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	t := &BackgroundTask{
+		registry: owningTaskRegistry(opts.TaskRegistry),
 		id:       fullID,
 		command:  cmdName,
 		started:  opts.CreatedAt,
@@ -83,7 +84,9 @@ func StartScheduledTask(opts ScheduledTaskOptions) (*BackgroundTask, error) {
 		return nil
 	}
 
+	t.mu.Lock()
 	if !backgroundTasks.register(t) {
+		t.mu.Unlock()
 		cancel()
 		return nil, errDuplicateTask
 	}
@@ -99,7 +102,7 @@ func StartScheduledTask(opts ScheduledTaskOptions) (*BackgroundTask, error) {
 	schedTimers[fullID] = record
 	schedTimersMu.Unlock()
 
-	if reg := tools.SharedTaskRegistry(); reg != nil {
+	if reg := t.registry; reg != nil {
 		reg.Register(&taskregistry.Task{
 			ID:         fullID,
 			Name:       cmdName,
@@ -113,15 +116,14 @@ func StartScheduledTask(opts ScheduledTaskOptions) (*BackgroundTask, error) {
 		reg.RegisterHandle(fullID, &taskregistry.TaskHandle{
 			Abort: func() {
 				_, _ = t.Kill()
-				markRegistryState(fullID, taskregistry.StateKilled)
 			},
 			Cancel: func() {
 				_, _ = t.Kill()
-				markRegistryState(fullID, taskregistry.StateKilled)
 			},
 		})
 	}
 
+	t.mu.Unlock()
 	if opts.Duration > 0 {
 		go runOneShotTimer(ctx, t, record, opts)
 	} else {
@@ -144,22 +146,13 @@ func runOneShotTimer(ctx context.Context, t *BackgroundTask, record *activeTimer
 
 	select {
 	case <-ctx.Done():
-		t.mu.Lock()
-		t.done = true
-		t.completed = true
-		t.killed = true
-		t.mu.Unlock()
-		t.finish()
-		markRegistryState(t.id, taskregistry.StateKilled)
+		t.finishTimer(taskregistry.StateKilled, nil)
 		return
 
 	case <-timer.C:
-		t.mu.Lock()
-		t.done = true
-		t.completed = true
-		t.mu.Unlock()
-		t.finish()
-		markRegistryState(t.id, taskregistry.StateDone)
+		if !t.finishTimer(taskregistry.StateDone, nil) {
+			return
+		}
 
 		_ = appendTaskLogFile(opts.LogPath, fmt.Sprintf("Timer fired at %s\n", time.Now().Format(time.RFC3339)))
 
@@ -187,13 +180,7 @@ func runRecurringCron(ctx context.Context, t *BackgroundTask, record *activeTime
 		now := time.Now()
 		next, err := NextCronTime(opts.CronExpr, now)
 		if err != nil {
-			t.mu.Lock()
-			t.err = err
-			t.done = true
-			t.completed = true
-			t.mu.Unlock()
-			t.finish()
-			markRegistryState(t.id, taskregistry.StateFailed)
+			t.finishTimer(taskregistry.StateFailed, err)
 			return
 		}
 
@@ -206,25 +193,16 @@ func runRecurringCron(ctx context.Context, t *BackgroundTask, record *activeTime
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			t.mu.Lock()
-			t.done = true
-			t.completed = true
-			t.killed = true
-			t.mu.Unlock()
-			t.finish()
-			markRegistryState(t.id, taskregistry.StateKilled)
+			t.finishTimer(taskregistry.StateKilled, nil)
 			return
 
 		case <-timer.C:
 			iterations++
 			isFinal := opts.MaxIterations > 0 && iterations >= opts.MaxIterations
 			if isFinal {
-				t.mu.Lock()
-				t.done = true
-				t.completed = true
-				t.mu.Unlock()
-				t.finish()
-				markRegistryState(t.id, taskregistry.StateDone)
+				if !t.finishTimer(taskregistry.StateDone, nil) {
+					return
+				}
 			}
 
 			NotifyTask(TaskNotification{
@@ -282,4 +260,19 @@ func appendTaskLogFile(logPath, text string) error {
 	defer f.Close()
 	_, err = f.WriteString(text)
 	return err
+}
+
+// finishTimer atomically claims a terminal transition before publishing completion.
+func (t *BackgroundTask) finishTimer(state taskregistry.State, err error) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.done {
+		return false
+	}
+	t.done, t.completed = true, true
+	t.killed = state == taskregistry.StateKilled
+	t.err = err
+	t.markRegistryState(state)
+	t.finish()
+	return true
 }

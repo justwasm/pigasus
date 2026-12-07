@@ -28,6 +28,34 @@ type TurnService struct {
 	// between turns.
 	activeBridge *EngineBridge
 	prog         *tea.Program
+	// send delivers a message to whatever hosts this model. It is a seam
+	// because the TUI can be driven by another model — the terminal
+	// workbench embeds one RootModel per agent tab — instead of owning a
+	// *tea.Program. SetProgram keeps the two in step, so a session that
+	// runs its own program behaves exactly as before.
+	send func(tea.Msg)
+}
+
+// Send delivers a message to the host. It is safe to call from any
+// goroutine, and before a host is attached the message is dropped — which
+// is what the nil-program checks at the call sites used to do.
+func (t *TurnService) Send(msg tea.Msg) {
+	if t == nil || t.send == nil {
+		return
+	}
+	t.send(msg)
+}
+
+// SetSend installs the host's message sink; a nil sink detaches the model.
+func (t *TurnService) SetSend(send func(tea.Msg)) {
+	if t != nil {
+		t.send = send
+	}
+}
+
+// CanSend reports whether a host is attached.
+func (t *TurnService) CanSend() bool {
+	return t != nil && t.send != nil
 }
 
 // Backend returns the active backend client.
@@ -121,9 +149,15 @@ func (t *TurnService) Program() *tea.Program {
 
 // SetProgram records the running Bubble Tea program.
 func (t *TurnService) SetProgram(prog *tea.Program) {
-	if t != nil {
-		t.prog = prog
+	if t == nil {
+		return
 	}
+	t.prog = prog
+	if prog == nil {
+		t.send = nil
+		return
+	}
+	t.send = prog.Send
 }
 
 // CancelTurn cancels the in-flight turn through its bridge.

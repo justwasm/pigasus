@@ -426,6 +426,10 @@ type WebArgs struct {
 	// `antigravity/cli/…` answers it false. See internal/auth.
 	Desktop bool
 
+	// Live enables the local Live voice UI without changing the Mendel identity
+	// or granting access to any upstream voice service.
+	Live bool
+
 	// Persona specifies the onboarding persona ID (e.g. "knowledge-work", "engineering").
 	Persona string
 

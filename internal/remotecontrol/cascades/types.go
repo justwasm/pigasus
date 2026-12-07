@@ -107,11 +107,6 @@ type Cascade struct {
 	// Model is the resolved model label. Empty when the
 	// dashboard omitted model.
 	Model string
-	// HistoryTurns is the conversation as the client that owns it knows it.
-	// The host has its own copy in the conversation store, and that copy is
-	// only as good as the store's reach; a client that sends its turns wins,
-	// because it ran the conversation.
-	HistoryTurns []HistoryTurn
 	// BackendLabel is the backend the cascade should route to
 	// ("gateway" | "shim"). Empty means "use the host's default".
 	BackendLabel string

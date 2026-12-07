@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"sync"
 	"time"
@@ -107,7 +108,12 @@ func (s *Session) start() {
 // working directory) travel as their own frames, the way the
 // reference reports them.
 func (s *Session) handleOutput(chunk []byte) {
-	title, cwd := s.scanner.scan(chunk)
+	title, cwd, statuses, queries := s.scanner.scan(chunk)
+	for range queries {
+		if err := s.writeRaw([]byte("\x1b]7501;?\x1b\\")); err != nil {
+			log.Printf("rcterminal: OSC 7501 support reply: %v", err)
+		}
+	}
 
 	s.mu.Lock()
 	s.scroll = append(s.scroll, chunk...)
@@ -129,6 +135,10 @@ func (s *Session) handleOutput(chunk []byte) {
 		s.cwdNow = cwd
 		s.mu.Unlock()
 		s.broadcast(Frame{Kind: FrameCwd, Cwd: cwd})
+	}
+	for i := range statuses {
+		status := statuses[i]
+		s.broadcast(Frame{Kind: FrameProgramStatus, ProgramStatus: &status})
 	}
 	s.broadcast(Frame{Kind: FrameOutput, Output: chunk, Offset: offset})
 }
@@ -271,18 +281,15 @@ func (s *Session) writeLoop(ptmx terminalDevice) {
 			if n > 0 {
 				chunk = chunk[n:]
 			}
+			if err == nil && n == 0 {
+				err = io.ErrShortWrite
+			}
 			if err != nil {
 				s.writeMu.Lock()
 				s.writeErr = err
 				s.writeBuf = nil
 				s.writeMu.Unlock()
-				return
-			}
-			if n == 0 {
-				s.writeMu.Lock()
-				s.writeErr = io.ErrShortWrite
-				s.writeBuf = nil
-				s.writeMu.Unlock()
+				log.Printf("rcterminal: PTY input write: %v", err)
 				return
 			}
 		}

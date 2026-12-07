@@ -30,6 +30,7 @@ import (
 
 	"github.com/justwasm/pigasus/internal/app/toolrunner"
 	coreprojects "github.com/justwasm/pigasus/internal/core/cliflags/projects"
+	"github.com/justwasm/pigasus/internal/core/wirehistory"
 	"github.com/justwasm/pigasus/internal/core/wirelog"
 	"github.com/justwasm/pigasus/internal/features/tools/clipboard"
 	"github.com/justwasm/pigasus/internal/tui/panels"
@@ -317,7 +318,9 @@ func (m *RootModel) statusLineScriptActive() bool {
 
 func (m *RootModel) statusAreaState() statusline.AreaState {
 	as := m.statusLine.AreaState(statusrow.Render(m.statusRowState()))
-	if m.display.transientNotice != "" {
+	if m.display.exitConfirm {
+		as.Notice = as.Builtin
+	} else if m.display.transientNotice != "" {
 		as.Notice = m.display.transientNotice
 	}
 	return as
@@ -745,6 +748,9 @@ func (m *RootModel) debugPanel() *debugpanel.Panel {
 		m.overlays.panel.debugp = debugpanel.New(debugpanel.Seams{
 			Logs: func() debugpanel.State { return m.logsState() },
 			Wire: func() debugpanel.WireState { return m.contextWireState() },
+			WireHistory: func() ([]wirehistory.Call, int, bool) {
+				return wirehistory.Shared().Calls(m.session.conversationID)
+			},
 			Trajectory: func() debugpanel.TrajectoryState {
 				return m.contextTrajectoryState()
 			},

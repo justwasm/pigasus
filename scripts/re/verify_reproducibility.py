@@ -40,6 +40,10 @@ def compare_trees(label: str, golden_dir: pathlib.Path, test_dir: pathlib.Path, 
     golden_files = {p.relative_to(golden_dir): p for p in golden_dir.rglob("*") if p.is_file()}
     test_files = {p.relative_to(test_dir): p for p in test_dir.rglob("*") if p.is_file()}
 
+    if not golden_files or not test_files:
+        print("  Error: Refusing to validate an empty extraction.")
+        return False
+
     all_keys = sorted(set(golden_files.keys()) | set(test_files.keys()))
     mismatches = 0
     matched = 0
@@ -68,7 +72,7 @@ def compare_trees(label: str, golden_dir: pathlib.Path, test_dir: pathlib.Path, 
             matched += 1
 
     print(f"  Result: {matched} identical files, {mismatches} mismatches.")
-    return mismatches == 0
+    return matched > 0 and mismatches == 0
 
 
 def newest_extraction() -> pathlib.Path:
@@ -102,20 +106,23 @@ def verify_agy(tmp_root: pathlib.Path) -> bool:
 
 
 def verify_ls(tmp_root: pathlib.Path) -> bool:
-    golden = REPO / "out" / "ide-language-server-2.36.0"
+    golden = REPO / "out" / "ide-language-server"
     if not golden.is_dir():
-        print("Golden out/ide-language-server-2.36.0 not found, skipping.")
+        print("Golden out/ide-language-server not found.")
         return False
 
     from extract_ls import extract_language_server, find_app_bundle, get_app_version
 
     app_path = find_app_bundle()
     version = get_app_version(app_path)
+    if golden.resolve().name != f"ide-language-server-{version}":
+        print(f"App version {version} does not match baseline {golden.resolve().name}.")
+        return False
     test_out = tmp_root / f"ide-language-server-{version}"
     extract_language_server(app_path, test_out, version)
 
     # Compare key extracted asset subdirectories
-    subdirs = ["seeds", "embed-fs", "protos", "ide-js"]
+    subdirs = ["seeds", "embed-fs", "protos", "ide-js", "app-metadata"]
     ok = True
     for sd in subdirs:
         g_sub = golden / sd

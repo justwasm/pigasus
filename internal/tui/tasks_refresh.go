@@ -24,10 +24,10 @@ func isTasksRefreshMsg(msg tea.Msg) bool {
 // dirty state: a change racing with Update is either consumed there or wakes
 // the program again. No timer/model state is accessed from this goroutine.
 func (m *RootModel) sendTasksChanged() {
-	if m.turn.prog == nil || !m.tasks.queueWake() {
+	if !m.turn.CanSend() || !m.tasks.queueWake() {
 		return
 	}
-	m.turn.prog.Send(tasksChangedMsg{})
+	m.turn.Send(tasksChangedMsg{})
 }
 
 func (t *TasksModel) queueWake() bool {

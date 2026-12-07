@@ -1,7 +1,7 @@
 {
   "name": "pigasus",
-  "version": "1.5.23",
-  "pigasusVersion": "1.5.23",
+  "version": "1.5.25",
+  "pigasusVersion": "1.5.25",
   "description": "Cross-platform runner for Pigasus (Antigravity CLI compatible agent)",
   "bin": {
     "pigasus": "bin/pigasus.js",

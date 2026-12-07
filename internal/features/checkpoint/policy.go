@@ -763,6 +763,7 @@ func (p *Policy) decision(j *job, projected int) actor.CheckpointDecision {
 		UserRequests:        append([]string(nil), j.userRequests...),
 		Model:               j.model,
 		Strategy:            j.strategy,
+		Reason:              j.reason,
 		IncludedThroughStep: j.included,
 		KeepRecent:          j.keepRecent,
 		KeepInput:           j.keepInput,
@@ -779,10 +780,7 @@ func (p *Policy) projected(probe actor.CheckpointProbe, view actor.CheckpointVie
 		viewMsgs = append(viewMsgs, actor.ConversationMessage{Role: actor.RoleUser, Content: view.Resume})
 	}
 	viewMsgs = append(viewMsgs, flatten(view.Steps)...)
-	msgs := toBackend(viewMsgs)
-	msgs = append(msgs, toBackend(view.Pending)...)
-	estimated := compaction.TranscriptTokens(msgs) +
-		compaction.ContextOverheadTokens(p.cfg.SystemPrompt, p.cfg.ToolDeclarations)
+	estimated := projectionTokens(append(viewMsgs, view.Pending...), p.cfg.SystemPrompt, p.cfg.ToolDeclarations)
 	if p.profile.UseModelReportedTokenCount && probe.LastStep != nil && probe.LastStep.Usage != nil {
 		reported := probe.LastStep.Usage.PromptTokens + probe.LastStep.Usage.OutputTokens
 		if reported == 0 && probe.LastStep.Usage.TotalTokens > 0 {
@@ -897,6 +895,28 @@ func flatten(steps []actor.CheckpointStep) []actor.ConversationMessage {
 		out = append(out, st.Messages...)
 	}
 	return out
+}
+
+// EstimateProjectionTokens applies the checkpoint text estimator to an actual
+// provider projection. The completeness flag is false for images: their token
+// cost is provider-specific and must not be presented as full context occupancy.
+func EstimateProjectionTokens(req actor.GenerateRequest) (tokens int, complete bool) {
+	declarations, err := json.Marshal(req.Tools)
+	if err != nil {
+		return 0, false
+	}
+	tokens = projectionTokens(req.Messages, req.SystemPrompt, declarations)
+	for _, msg := range req.Messages {
+		if len(msg.Images) > 0 {
+			return tokens, false
+		}
+	}
+	return tokens, true
+}
+
+// projectionTokens shares the exact byte-count arithmetic with checkpointing.
+func projectionTokens(messages []actor.ConversationMessage, system string, declarations []byte) int {
+	return compaction.TranscriptTokens(toBackend(messages)) + compaction.ContextOverheadTokens(system, declarations)
 }
 
 func toBackend(msgs []actor.ConversationMessage) []backend.Message {

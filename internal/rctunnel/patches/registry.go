@@ -3,6 +3,7 @@ package patches
 import (
 	"encoding/json"
 	"regexp"
+	"strings"
 )
 
 // Adaptive regular expressions matching across Antigravity 2.8.x, 2.9.x and future minified builds.
@@ -15,7 +16,7 @@ var (
 	authServiceShowLoginFlowRe     = regexp.MustCompile(`async showLoginFlow\(\)\{`)
 	authServiceStubLoginRedirectRe = regexp.MustCompile(`loginWithRedirect:async\(\)=>\{console\.log\("\[AuthService\] loginWithRedirect"\)\},showLoginFlow:async\(\)=>\{console\.log\("\[AuthService\] showLoginFlow"\)\}`)
 
-	skipOnboardingRe = regexp.MustCompile(`c\.hasOnboardingScreens&&[a-zA-Z0-9_$]+!==2&&(?:\([a-zA-Z0-9_$]+\(\),[a-zA-Z0-9_$]+\(\{to:"/onboarding",(?:search:[a-zA-Z0-9_$]+,)?replace:!0,throw:!0\}\)\)|[a-zA-Z0-9_$]+\(\{to:"/onboarding",(?:search:[a-zA-Z0-9_$]+,)?replace:!0,throw:!0\}\))`)
+	skipOnboardingRe = regexp.MustCompile(`(?:c\.hasOnboardingScreens&&[a-zA-Z0-9_$]+!==2&&(?:\([a-zA-Z0-9_$]+\(\),[a-zA-Z0-9_$]+\(\{to:"/onboarding",(?:search:[a-zA-Z0-9_$]+,)?replace:!0,throw:!0\}\)\)|[a-zA-Z0-9_$]+\(\{to:"/onboarding",(?:search:[a-zA-Z0-9_$]+,)?replace:!0,throw:!0\}\))|c\.hasOnboardingScreens&&d!==2&&\(AQd\(\),uQd\(\),Jn\(\{to:"/onboarding",search:hsa,replace:!0,throw:!0\}\)\))`)
 
 	mobileEnterNewlineRe                = regexp.MustCompile(`registerCommand\(([a-zA-Z0-9_$]+),([a-zA-Z0-9_$]+)=>\{if\(![a-zA-Z0-9_$]+\)return!1;((?:var [a-zA-Z0-9_$]+=[a-zA-Z0-9_$]+\.shiftKey&&\([a-zA-Z0-9_$]+\.metaKey\|\|[a-zA-Z0-9_$]+\.ctrlKey\);if\([a-zA-Z0-9_$]+\.shiftKey&&![a-zA-Z0-9_$]+\)return!1;)?)[a-zA-Z0-9_$]+\.preventDefault\(\);`)
 	mobileProjectAddButtonRe            = regexp.MustCompile(`if\((\w+)==="project"\|\|(\w+)==="environment"\|\|(\w+)==="status"\)\{let\s+([a-zA-Z0-9_$]+)=([a-zA-Z0-9_$]+)\?void 0:([a-zA-Z0-9_$]+)==="project"\?"New Conversation in Project":([a-zA-Z0-9_$]+)==="environment"\?"New Conversation in Workspace":[\r\n\s]*void 0`)
@@ -96,12 +97,14 @@ func All() []Patch {
 	return []Patch{
 		// Without this the phone's browser would call https://127.0.0.1:<port>,
 		// which resolves to the phone itself. Nothing works until it is fixed.
+		// The 1.5.25 bundle resolves its websocket against window.location,
+		// so this legacy loopback-origin fix is only needed by older bundles.
 		{
 			ID:       "base-url-origin",
-			Desc:     "Point the web app at the browser origin instead of https://127.0.0.1",
+			Desc:     "Point older web bundles at the browser origin instead of https://127.0.0.1",
 			Target:   MainJS,
 			Kind:     Literal,
-			Required: true,
+			Optional: true,
 			Find:     "get baseUrl(){return`https://127.0.0.1:${this.port}`}",
 			Replace:  "get baseUrl(){return typeof window!==\"undefined\"?window.location.origin:`https://127.0.0.1:${this.port}`}",
 		},
@@ -112,7 +115,12 @@ func All() []Patch {
 			Kind:     Regexp,
 			Required: true,
 			FindRe:   skipOnboardingRe,
-			Replace:  `return null`,
+			ReplaceMatch: func(groups [][]byte, _ Options) string {
+				if strings.Contains(string(groups[0]), `AQd(),uQd()`) {
+					return `!1`
+				}
+				return `return null`
+			},
 		},
 		// Returning false from the Lexical ENTER command handler lets the browser/editor
 		// handle native newline insertion and IME composition commit cleanly.

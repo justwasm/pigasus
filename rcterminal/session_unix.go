@@ -59,9 +59,8 @@ func spawn(dir string, extraEnv []string) (*Session, error) {
 	}
 	cmd := exec.Command(shell, "-l")
 	cmd.Dir = dir
-	env := append(os.Environ(), "TERM=xterm-256color")
-	env = append(env, extraEnv...)
-	env = append(env, "PIGASUS_TERMINAL_ID="+termID)
+	env := mergeEnv(os.Environ(), append([]string{"TERM=xterm-256color"}, extraEnv...)...)
+	env = mergeEnv(env, "PIGASUS_TERMINAL_ID="+termID)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
 	// A new session with the pty slave as the controlling terminal:
@@ -99,6 +98,33 @@ func shellPath() string {
 		return sh
 	}
 	return "/bin/bash"
+}
+
+// mergeEnv appends overrides onto base while replacing any earlier entry with
+// the same key so child shells never see duplicate environment variables.
+func mergeEnv(base []string, overrides ...string) []string {
+	out := make([]string, 0, len(base)+len(overrides))
+	index := make(map[string]int, len(base)+len(overrides))
+	add := func(kv string) {
+		eq := strings.IndexByte(kv, '=')
+		if eq <= 0 {
+			return
+		}
+		key := kv[:eq]
+		if pos, ok := index[key]; ok {
+			out[pos] = kv
+			return
+		}
+		index[key] = len(out)
+		out = append(out, kv)
+	}
+	for _, kv := range base {
+		add(kv)
+	}
+	for _, kv := range overrides {
+		add(kv)
+	}
+	return out
 }
 
 // pump reads the pty until the shell is gone.

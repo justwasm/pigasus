@@ -25,7 +25,6 @@ import (
 	"github.com/justwasm/pigasus/internal/app/session/convstore"
 	"github.com/justwasm/pigasus/internal/app/task"
 	"github.com/justwasm/pigasus/internal/app/toolrunner"
-	"github.com/justwasm/pigasus/internal/app/tools"
 	"github.com/justwasm/pigasus/internal/app/tools/shell"
 	"github.com/justwasm/pigasus/internal/app/tools/surface"
 	"github.com/justwasm/pigasus/internal/cli"
@@ -1444,8 +1443,8 @@ func TestResumeConversation_RestoresActiveSchedules(t *testing.T) {
 	m.session.conversationID = convID
 	m.seedConversation(c)
 
-	// Verify task is registered in shared task registry as running KindTimer
-	reg := tools.SharedTaskRegistry()
+	// Verify the resumed timer belongs to this session's task registry.
+	reg := m.tasks.reg
 	fullID := convID + "/task-future"
 	tk := reg.Get(fullID)
 	if tk == nil {

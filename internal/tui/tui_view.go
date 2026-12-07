@@ -122,8 +122,11 @@ func (m *RootModel) isAltScreenDisabled() bool {
 }
 
 // effectiveAltScreen returns the actual alternate screen state for the frame:
-// true if session altScreen is enabled, or if the current active view demands altScreen.
+// true for a hosted viewport, an enabled session, or a view demanding altScreen.
 func (m *RootModel) effectiveAltScreen() bool {
+	if m.viewport.hosted {
+		return true
+	}
 	if m.isAltScreenDisabled() {
 		return false
 	}
@@ -222,7 +225,7 @@ func (m *RootModel) buildTeaView(body string, cursorX, cursorY int) tea.View {
 	if title := m.windowTitleText(); title != "" {
 		v.WindowTitle = title
 	}
-	v.ProgramStatus = m.programStatus()
+	v.ProgramStatus = m.ProgramStatus()
 	if m.shouldShowInputCursor(cursorX, cursorY) {
 		v.Cursor = &tea.Cursor{
 			Position: tea.Position{X: cursorX, Y: cursorY},
@@ -255,7 +258,7 @@ func (m *RootModel) isViewCacheValid() bool {
 	if m.overlays.wireHUD != nil && m.overlays.wireHUD.IsVisible() {
 		return false
 	}
-	if m.prompt.picker.Visible() || m.hasActiveModal() || (m.audio.Surface != nil && m.audio.Surface.Active() && m.audio.Surface.Phase() != voice.PhaseLive) || (m.activeItems.Panel != nil && m.activeItems.Panel.Focused()) || m.askQuestion.Active() || (m.askQuestion.panel != nil && m.askQuestion.panel.Active()) || m.hasSelection() || m.prompt.HasInputSelection() || m.hasBtwSelection() || m.hasPanelSelection() {
+	if m.prompt.picker.Visible() || m.hasActiveModal() || m.hasActivePermissionPrompt() || (m.audio.Surface != nil && m.audio.Surface.Active() && m.audio.Surface.Phase() != voice.PhaseLive) || (m.activeItems.Panel != nil && m.activeItems.Panel.Focused()) || m.askQuestion.Active() || (m.askQuestion.panel != nil && m.askQuestion.panel.Active()) || m.hasSelection() || m.prompt.HasInputSelection() || m.hasBtwSelection() || m.hasPanelSelection() {
 		return false
 	}
 	if m.viewport.cachedScroll != m.viewport.scroll || m.viewport.cachedAutoScroll != m.viewport.autoScroll {
@@ -706,9 +709,9 @@ func (m *RootModel) inputCursorX() int {
 	return prefixWidth
 }
 
-// programStatus reports Wagyu's current state to terminals that support the
-// Program Status Protocol.
-func (m *RootModel) programStatus() *tea.ProgramStatus {
+// ProgramStatus reports the current session state without rendering its view.
+// Hosts use it for background tab indicators as well as the Program Status Protocol.
+func (m *RootModel) ProgramStatus() *tea.ProgramStatus {
 	return programstatus.Resolve(programstatus.Inputs{
 		PendingPermission:  m.session.pendingPermission,
 		HasPendingQuestion: m.askQuestion.panel.HasPendingQuestion(),

@@ -534,7 +534,10 @@ func (m *RootModel) updateMouseAndMiscMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool
 		m.askQuestion.OpenQuestions(msg.questions, m.viewport.width, msg.replyCh)
 		return m, nil, true
 	case askQuestionCancelMsg:
-		m.askQuestion.Cancel()
+		// A delayed cancellation must not dismiss a newer request.
+		if m.askQuestion.replyCh == msg.replyCh {
+			m.askQuestion.Cancel()
+		}
 		return m, nil, true
 	case askQuestionPendingMsg:
 		if m.askQuestion.panel != nil {

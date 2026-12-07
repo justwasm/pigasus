@@ -25,9 +25,11 @@ import (
 
 // EngineBridge abstracts and coordinates turn execution for the TUI.
 type EngineBridge struct {
-	turns              *session.TurnRuntime
-	engine             agentturn.Engine
-	prog               *tea.Program
+	turns  *session.TurnRuntime
+	engine agentturn.Engine
+	// send is the host's message sink. It is prog.Send when the model owns
+	// its program, and the embedding host's own sink otherwise.
+	send               func(tea.Msg)
 	promptMgr          *PermissionPromptState
 	onUsage            func(*backend.ChunkMeta)
 	onFrame            func(agentlink.Frame)
@@ -37,6 +39,30 @@ type EngineBridge struct {
 	hookStop           func(context.Context)
 	hookPost           func(context.Context)
 	sessionEpoch       func() uint64
+}
+
+// programSend adapts a program to the message seam. A nil program yields a
+// nil sink, so emit stays a no-op instead of every caller re-checking.
+func programSend(prog *tea.Program) func(tea.Msg) {
+	if prog == nil {
+		return nil
+	}
+	return prog.Send
+}
+
+// emit posts a message to the host, if one is attached.
+func (b *EngineBridge) emit(msg tea.Msg) {
+	if b == nil || b.send == nil {
+		return
+	}
+	b.send(msg)
+}
+
+// SetSend installs the host's message sink for an embedded session.
+func (b *EngineBridge) SetSend(send func(tea.Msg)) {
+	if b != nil {
+		b.send = send
+	}
 }
 
 // BridgeOptions configures an EngineBridge.
@@ -62,7 +88,7 @@ func NewEngineBridge(opts BridgeOptions) *EngineBridge {
 	b := &EngineBridge{
 		turns:              session.NewTurnRuntime(),
 		engine:             opts.Engine,
-		prog:               opts.Program,
+		send:               programSend(opts.Program),
 		promptMgr:          opts.PromptMgr,
 		onUsage:            opts.OnUsage,
 		onFrame:            opts.OnFrame,
@@ -159,9 +185,7 @@ func (b *EngineBridge) handleACPPermission(ctx context.Context, req agentturn.Pe
 	if b.onPermissionPrompt != nil {
 		b.onPermissionPrompt(pReq)
 	}
-	if b.prog != nil {
-		b.prog.Send(PermissionPromptRaisedMsg{Prompt: prompt})
-	}
+	b.emit(PermissionPromptRaisedMsg{Prompt: prompt})
 
 	res, err := prompt.Wait(ctx)
 	if err != nil {
@@ -220,19 +244,17 @@ func (b *EngineBridge) runTurnOn(turnCtx context.Context, model string, msgs []b
 		epoch = b.sessionEpoch()
 	}
 	turnCtx = backend.ContextWithRetryNotifier(turnCtx, func(p backend.RetryProgress) {
-		if b.prog != nil {
-			var ms int64
-			if !p.RetryAt.IsZero() {
-				ms = p.RetryAt.UnixMilli()
-			}
-			reason := clilog.Sanitize(apierror.FormatRetryReason(p.Err))
-			b.prog.Send(modelRetryStatusMsg{
-				attempt:       p.Attempt,
-				maxAttempts:   p.MaxAttempts,
-				retryAtUnixMS: ms,
-				reason:        reason,
-			})
+		var ms int64
+		if !p.RetryAt.IsZero() {
+			ms = p.RetryAt.UnixMilli()
 		}
+		reason := clilog.Sanitize(apierror.FormatRetryReason(p.Err))
+		b.emit(modelRetryStatusMsg{
+			attempt:       p.Attempt,
+			maxAttempts:   p.MaxAttempts,
+			retryAtUnixMS: ms,
+			reason:        reason,
+		})
 	})
 	if turnCtx.Err() != nil {
 		return toolsteps.TurnDoneMsg{
@@ -253,7 +275,7 @@ func (b *EngineBridge) runTurnOn(turnCtx context.Context, model string, msgs []b
 		return toolsteps.TurnDoneMsg{Err: err}
 	}
 
-	c := &turnCollector{prog: b.prog}
+	c := &turnCollector{send: b.send}
 	for f := range frames {
 		if b.onFrame != nil {
 			b.onFrame(f)

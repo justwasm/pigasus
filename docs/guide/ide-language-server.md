@@ -1,4 +1,6 @@
-# The IDE language server — the second reference binary
+# The App language server — the second reference binary
+
+> **Active baseline:** Antigravity App/Hub **2.38.0**, under `out/ide-language-server-2.38.0/`, with `out/ide-language-server/` as the stable active alias. The separately distributed Antigravity IDE has a different release channel; do not infer its version from App/Hub releases. The analysis below is historical (2.33.0 unless otherwise labeled), not a statement that those addresses or contracts remain current.
 
 > The Antigravity **IDE** ships its own Go binary, `language_server`, built from
 > the **same monorepo commit** as the `agy` CLI this repo clones. It is not the
@@ -6,7 +8,7 @@
 > the CLI cannot show (the IDE's own tool-safety layer, its prompt templates,
 > its MCP manager, its model catalogue).
 >
-> Evidence and the full write-up: `out/ide-language-server-2.33.0/README.md` (retired to git history; active extraction lives at `out/ide-language-server-2.36.0/`, aliased by `out/ide-language-server/`).
+> Evidence and the full write-up: `out/ide-language-server-2.33.0/README.md` (retired to git history; active extraction lives at `out/ide-language-server-2.38.0/`, aliased by `out/ide-language-server/`).
 
 ## What it is
 
@@ -665,10 +667,11 @@ Two wire details the proxy has to get right (`internal/infra/refbackend`):
   payload) and the response is a sequence of them. The reference answers
   `application/json` on a streaming method with **HTTP 415**.
 
-The reference's 24 server-streaming methods were recovered from the
-IDE's own service descriptor (`out/ide-language-server/extract_ls_descriptor.py`)
-and are hard-coded in `internal/infra/refbackend/connect.go`. A method outside
-that set is a unary call.
+历史参考的 24 个 server-streaming 方法来自当时的服务描述符；当前
+App 2.38.0 描述符提取器为 `scripts/re/extract_ls_frontend.py`。
+活动 schema 现有 23 个 server-streaming 方法；参考代理的传输表已加入
+`StreamModelResponse`，由 `internal/infra/refbackend/streaming_methods_test.go`
+逐项核对。代理可以转发不代表本地后端已经实现该方法。
 
 Cycle: [`rc-web-parity`](../cycles/rc-web-parity/deliverable.md).
 
@@ -738,11 +741,22 @@ so a wrong key does not throw — it disappears. The IDE's descriptor is
 the oracle for the names:
 
 ```bash
-python3 out/ide-language-server/extract_ls_descriptor.py msg UpdateStatus
+python3 - <<'PY'
+from pathlib import Path
+from google.protobuf import descriptor_pb2, text_format
+fds = descriptor_pb2.FileDescriptorSet.FromString(
+    Path('out/ide-language-server/protos/frontend.protoset').read_bytes())
+for fd in fds.file:
+    for message in fd.message_type:
+        if message.name == 'UpdateStatus':
+            print(fd.name)
+            print(text_format.MessageToString(message))
+PY
 ```
 
 and the clone's answers can be compared against a live reference method
-by method:
+by method. The following helper belongs to the historical analysis and
+is retired to git history, not provided by the current active extraction:
 
 ```bash
 python3 out/ide-language-server/ls_shape_diff.py \
@@ -911,7 +925,19 @@ Full record, with the measurements and the two ways forward (implement
 the broker, or attach to the IDE's `<webview>` over CDP):
 [`out/langserver/agent-browser-bridge.md`](../../out/langserver/agent-browser-bridge.md).
 
-## How to work with it
+## How to work with the current baseline
+
+```bash
+python3 scripts/re/extract_ls.py
+python3 scripts/re/verify_reproducibility.py --target ls
+```
+
+The analysis utilities in the historical examples below are retired to git
+history; they are not present under the active alias and are not current
+extraction commands. See `docs/guide/reverse-engineering-sop.md` for the
+maintained pipeline.
+
+### Historical analysis commands (retired)
 
 ```bash
 # rebuild the whole evidence set (3.6 s for the seeds)

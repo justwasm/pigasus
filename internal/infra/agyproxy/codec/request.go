@@ -158,8 +158,8 @@ func OpenAIToTurn(req OpenAIChatRequest, media Media, sessionID, requestID strin
 	}
 	return geminicode.Turn{
 		Model: canonicalModel, Project: geminicode.DefaultProject,
-		SystemPrompt:    strings.Join(systemPromptParts, "\n\n"),
-		Messages:        turnMessages, Tools: turnTools, Temperature: temp,
+		SystemPrompt: strings.Join(systemPromptParts, "\n\n"),
+		Messages:     turnMessages, Tools: turnTools, Temperature: temp,
 		MaxOutputTokens: maxTokens, ThinkingLevel: thinkingLevel,
 		SessionID: sessionID, RequestID: requestID,
 	}
@@ -182,8 +182,8 @@ func AnthropicToTurn(req AnthropicRequest, media Media, sessionID, requestID str
 	}
 	return geminicode.Turn{
 		Model: NormalizeModelName(req.Model), Project: geminicode.DefaultProject,
-		SystemPrompt:    ParseAnthropicSystem(req.System),
-		Messages:        ParseAnthropicMessages(req.Messages, media), Tools: tools,
+		SystemPrompt: ParseAnthropicSystem(req.System),
+		Messages:     ParseAnthropicMessages(req.Messages, media), Tools: tools,
 		Temperature: temp, MaxOutputTokens: maxTokens,
 		SessionID: sessionID, RequestID: requestID,
 	}

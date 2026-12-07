@@ -3,7 +3,7 @@
 
 Supports downloading and caching binaries across platforms (darwin, linux, windows; arm64, amd64):
   1. agy (CLI)              - from Google Cloud Run auto-updater & GCS bucket
-  2. language_server (IDE)  - from Hub auto-updater releases / GCS bucket & IDE updater
+  2. language_server (App)  - from Hub auto-updater manifest / GCS bucket
   3. localharness (SDK)     - from PyPI wheel distribution (google-antigravity)
 
 Usage:
@@ -11,6 +11,7 @@ Usage:
 """
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -29,7 +30,6 @@ DEFAULT_CACHE = REPO / ".cache" / "upstream"
 # Official Upstream Service Endpoints
 CLI_UPDATER_BASE = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app"
 HUB_UPDATER_BASE = "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app"
-IDE_UPDATER_BASE = "https://antigravity-ide-auto-updater-974169037036.us-central1.run.app"
 PUBLIC_GCS_BASE = "https://storage.googleapis.com/antigravity-public"
 PYPI_API_BASE = "https://pypi.org/pypi/google-antigravity/json"
 
@@ -77,8 +77,9 @@ def download_file(url: str, dest_path: pathlib.Path, expected_sha512=None, expec
         with open(temp_path, "rb") as f:
             data = f.read()
             if expected_sha512:
-                actual = hashlib.sha512(data).hexdigest()
-                if actual.lower() != expected_sha512.lower():
+                digest = hashlib.sha512(data).digest()
+                actual = digest.hex()
+                if expected_sha512 not in (actual, base64.b64encode(digest).decode()):
                     temp_path.unlink(missing_ok=True)
                     raise ValueError(f"SHA-512 mismatch: got {actual}, want {expected_sha512}")
             if expected_sha256:
@@ -144,11 +145,49 @@ def fetch_agy(version: str = None, os_name: str = None, arch: str = None, cache_
     return target_bin
 
 
+def fetch_app_language_server(version, arch, cache_dir):
+    """Fetch the macOS App's binary from its own verified Hub manifest."""
+    import yaml
+
+    node_arch = {"arm64": "arm64", "amd64": "x64"}.get(arch)
+    if node_arch is None:
+        raise ValueError(f"Unsupported macOS architecture: {arch}")
+    manifest_url = f"{HUB_UPDATER_BASE}/manifest/latest-{node_arch}-mac.yml"
+    # The updater returns only a version when the client is already current.
+    request = urllib.request.Request(manifest_url, headers={"x-app-version": "0.0.0"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        manifest_bytes = response.read()
+    manifest = yaml.safe_load(manifest_bytes)
+    actual_version = str(manifest["version"])
+    if version and version != actual_version:
+        raise ValueError(f"App manifest is {actual_version}, not requested {version}")
+    package = manifest["files"][0]
+    target_dir = cache_dir / "app" / actual_version / f"darwin_{arch}"
+    archive = target_dir / "Antigravity.zip"
+    expected_sha512 = package["sha512"]
+    if not archive.is_file() or base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode() != expected_sha512:
+        download_file(package["url"], archive, expected_sha512=expected_sha512)
+    if archive.stat().st_size != package["size"]:
+        raise ValueError("App archive size does not match manifest")
+    target = target_dir / "language_server"
+    with zipfile.ZipFile(archive) as source:
+        target.write_bytes(source.read("Antigravity.app/Contents/Resources/bin/language_server"))
+    target.chmod(0o755)
+    (target_dir / "manifest.yml").write_bytes(manifest_bytes)
+    print(f"    [App] Verified {actual_version}: {target}")
+    return target
+
+
 def fetch_language_server(version: str = None, os_name: str = None, arch: str = None, cache_dir: pathlib.Path = None) -> pathlib.Path:
-    """Fetch language_server binary for linux or IDE package for darwin."""
+    """Fetch the macOS Hub App or the standalone Linux language server."""
     os_name = normalize_os(os_name)
     arch = normalize_arch(arch)
     cache_dir = cache_dir or DEFAULT_CACHE
+
+    if os_name == "darwin":
+        return fetch_app_language_server(version, arch, cache_dir)
+    if os_name != "linux":
+        raise ValueError("Only Linux language_server and macOS App downloads are supported")
 
     # Query hub updater releases list
     releases_url = f"{HUB_UPDATER_BASE}/releases"
@@ -164,8 +203,7 @@ def fetch_language_server(version: str = None, os_name: str = None, arch: str = 
                 target_release = r
                 break
         if not target_release:
-            print(f"Warning: version {version} not in Hub releases, using latest {releases[0].get('version')}")
-            target_release = releases[0]
+            raise ValueError(f"Version {version} not in Hub releases")
     else:
         target_release = releases[0]
 
@@ -189,35 +227,6 @@ def fetch_language_server(version: str = None, os_name: str = None, arch: str = 
         print(f"    [language_server] Downloaded Linux server ({target_bin.stat().st_size:,} B) to {target_bin}")
         return target_bin
 
-    # For Darwin / Windows: download IDE zip package from IDE updater
-    platform_key = "darwin-arm64" if (os_name == "darwin" and arch == "arm64") else ("darwin" if os_name == "darwin" else "win32-x64-user")
-    ide_url = f"{IDE_UPDATER_BASE}/api/update/{platform_key}/stable/latest"
-    print(f"    [language_server] Querying IDE download URL: {ide_url}")
-    req = urllib.request.Request(ide_url, headers={"User-Agent": "openagy-re-fetch/1.0"})
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        ide_data = json.loads(resp.read().decode())
-
-    pkg_url = ide_data.get("url")
-    if not pkg_url:
-        raise ValueError(f"No IDE package URL found: {ide_data}")
-
-    zip_path = target_dir / "Antigravity_IDE.zip"
-    download_file(pkg_url, zip_path)
-
-    print(f"    [language_server] Extracting language_server from IDE archive...")
-    with zipfile.ZipFile(zip_path, "r") as z:
-        for name in z.namelist():
-            if name.endswith("bin/language_server") or name.endswith("language_server.exe"):
-                with z.open(name) as src:
-                    target_bin.write_bytes(src.read())
-                    target_bin.chmod(0o755)
-                break
-
-    if not target_bin.is_file():
-        raise FileNotFoundError(f"language_server binary not found inside {zip_path}")
-
-    print(f"    [language_server] Extracted binary ({target_bin.stat().st_size:,} B) to {target_bin}")
-    return target_bin
 
 
 def match_wheel_for_platform(filename: str, os_name: str, arch: str) -> bool:

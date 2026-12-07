@@ -30,7 +30,7 @@ func (p *Panel) HandleKey(key tea.Key) (bool, tea.Cmd) {
 
 	p.mu.Lock()
 
-	// -1. Interactive menu active or toggled (Alt+M / F10)
+	// -1. Interactive menu active or toggled (F10)
 	if p.menuOpen {
 		handled, cmd, runFn := p.handleMenuKeyLocked(key)
 		p.mu.Unlock()
@@ -177,6 +177,16 @@ func (p *Panel) HandleKey(key tea.Key) (bool, tea.Cmd) {
 
 	// Per AGENTS.md §10, all keystrokes in focused modal are claimed
 	return true, nil
+}
+
+// EnterCopyMode activates keyboard copy mode on the panel.
+func (p *Panel) EnterCopyMode() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.enterCopyModeLocked(copyVisualNone)
 }
 
 func (p *Panel) enterCopyModeLocked(visual copyVisualKind) {

@@ -56,9 +56,9 @@ import (
 // ~/.gemini/antigravity-cli/jetbox_state.json. Fields verified
 // against the v1.3.5 binary's actual file (cycle 42 实证).
 type JetboxState struct {
-	AgentEnvironment   string `json:"agent_environment"`    // "local" / "managed" / "remote"
-	ThemeMode          string `json:"theme_mode"`           // "dark" / "light" / "system"
-	ConversationWidth  string `json:"conversation_width"`   // "wide" / "narrow"
+	AgentEnvironment    string `json:"agent_environment"`               // "local" / "managed" / "remote"
+	ThemeMode           string `json:"theme_mode"`                      // "dark" / "light" / "system"
+	ConversationWidth   string `json:"conversation_width"`              // "wide" / "narrow"
 	TerminalPlacement   string `json:"terminal_placement"`              // "below_input" / "right" / etc
 	PostOnboardingStep  string `json:"post_onboarding_step"`            // "agent_configuration" / etc
 	UserNuxEvent        string `json:"user_nux_event"`                  // "first_run" / etc

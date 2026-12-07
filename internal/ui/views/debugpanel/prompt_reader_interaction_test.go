@@ -14,7 +14,7 @@ import (
 
 // TestPromptNamesTheProjection pins the visible name while preserving old routes.
 func TestPromptNamesTheProjection(t *testing.T) {
-	for _, name := range []string{"prompt", "wire", "payload", "next"} {
+	for _, name := range []string{"prompt", "payload", "next"} {
 		view, ok := ViewByName(name)
 		if !ok || view != ViewWire {
 			t.Fatalf("%q resolved to %v, %v", name, view, ok)

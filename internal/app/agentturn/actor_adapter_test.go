@@ -14,6 +14,7 @@ import (
 	"github.com/justwasm/pigasus/agentlink"
 	"github.com/justwasm/pigasus/internal/core/apierror"
 	"github.com/justwasm/pigasus/internal/core/backend"
+	"github.com/justwasm/pigasus/internal/core/wirehistory"
 )
 
 // mockMultiStepClient simulates a model that first calls a tool, and then produces a final answer.
@@ -71,11 +72,13 @@ func (m *mockMultiStepClient) Stream(ctx context.Context, req backend.StreamRequ
 
 func TestLocalTurn_ActorExecution(t *testing.T) {
 	mockClient := &mockMultiStepClient{}
+	conversationID := t.TempDir()
 
 	engine := NewLocal(func(_ context.Context, model string) (Env, func()) {
 		return Env{
-			Backend: mockClient,
-			Model:   "test-actor-model",
+			ConversationID: conversationID,
+			Backend:        mockClient,
+			Model:          "test-actor-model",
 			Tools: []backend.ToolDecl{
 				{
 					Name:        "double",
@@ -153,6 +156,18 @@ func TestLocalTurn_ActorExecution(t *testing.T) {
 	if resultFrame.Usage == nil || resultFrame.Usage.TotalTokens != 23 {
 		t.Errorf("expected 23 total tokens, got: %+v", resultFrame.Usage)
 	}
+	captured, _, ok := wirehistory.Shared().Calls(conversationID)
+	if !ok || len(captured) != 2 {
+		t.Fatalf("wire-history calls = %d, found=%v; want both provider calls", len(captured), ok)
+	}
+	if len(captured[0].Messages) != 1 || len(captured[1].Messages) != 3 {
+		t.Fatalf("wire history lost tool round: %d -> %d messages", len(captured[0].Messages), len(captured[1].Messages))
+	}
+	if !strings.Contains(captured[1].Messages[1].Text, `"tool_calls"`) ||
+		!strings.Contains(captured[1].Messages[2].Text, `"tool_call_id":"call_calc_1"`) {
+		t.Fatalf("wire history lost structured tool calls/results: %+v", captured[1].Messages)
+	}
+
 }
 
 func TestLocalTurn_ActorMultiTurnHistory(t *testing.T) {
@@ -576,6 +591,7 @@ func (c *checkpointTestClient) Stream(ctx context.Context, req backend.StreamReq
 // the first call asks for a tool, the second call is preceded by a summary,
 // and the turn finishes normally with both steps kept.
 func TestLocalTurn_ThresholdAutoCompaction(t *testing.T) {
+	conversationID := t.TempDir()
 	client := &checkpointTestClient{
 		summaryText: "<summary>\n1. Primary Request: Solve math.\n2. Key Technical Concepts: Algebra.\n</summary>",
 	}
@@ -583,8 +599,9 @@ func TestLocalTurn_ThresholdAutoCompaction(t *testing.T) {
 	calls := 0
 	engine := NewLocal(func(_ context.Context, model string) (Env, func()) {
 		return Env{
-			Backend: client,
-			Model:   "gpt-oss-120b-medium",
+			ConversationID: conversationID,
+			Backend:        client,
+			Model:          "gpt-oss-120b-medium",
 			// ~33k tokens of base context: below the 80k - 8k hard
 			// limit, so the first model call fits.
 			SystemPrompt: strings.Repeat("x", 100_000),
@@ -740,6 +757,23 @@ func TestLocalTurn_ThresholdAutoCompaction(t *testing.T) {
 	if sawHugeToolOutput {
 		t.Error("Turn 2 request unexpectedly leaked the folded massive tool output from Turn 1")
 	}
+	captured, _, ok := wirehistory.Shared().Calls(conversationID)
+	client.mu.Lock()
+	requests := append([]backend.StreamRequest(nil), client.recordedReqs...)
+	client.mu.Unlock()
+	if !ok || len(captured) != len(requests) || len(captured) != 5 {
+		t.Fatalf("captured=%d requests=%d found=%v; want first turn, summary, continuations, and second turn", len(captured), len(requests), ok)
+	}
+	if requests[1].RequestType != "checkpoint" || captured[1].Kind != wirehistory.KindCheckpoint {
+		t.Fatalf("summary request not captured: type=%q kind=%q", requests[1].RequestType, captured[1].Kind)
+	}
+	if !strings.Contains(captured[1].Messages[len(captured[1].Messages)-1].Text, "continuation summary") {
+		t.Fatal("summary capture did not include the actual checkpoint instruction")
+	}
+	if len(captured[2].Messages) == 0 || !strings.Contains(captured[2].Messages[0].Text, "# Resuming from a compaction") {
+		t.Fatalf("captured the pre-checkpoint projection instead of the provider request: %+v", captured[2].Messages)
+	}
+
 }
 
 func TestBackendStreamAdapter_PreservesTypedHTTPError(t *testing.T) {

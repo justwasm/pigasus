@@ -46,6 +46,7 @@ import (
 // to the conversation's task log, and are addressed by that id. See
 // background_task.go.
 type BackgroundTask struct {
+	registry *taskregistry.Registry
 	// id is the reference's task id: "<conversation-id>/task-<n>".
 	id      string
 	command string
@@ -112,8 +113,9 @@ var backgroundTasks = &bgTable{tasks: map[string]*BackgroundTask{}}
 // and stderr are the task's buffers, and the wait-window path (the
 // reference's WaitMsBeforeAsync) starts the command before it knows
 // whether the command will be foregrounded or backgrounded.
-func (b *bgTable) newTask(taskID, logPath, name string, cmd *exec.Cmd) (*BackgroundTask, error) {
+func (b *bgTable) newTask(taskID, logPath, name string, cmd *exec.Cmd, registry *taskregistry.Registry) (*BackgroundTask, error) {
 	t := &BackgroundTask{
+		registry: owningTaskRegistry(registry),
 		id:       taskID,
 		command:  name,
 		cmd:      cmd,
@@ -123,13 +125,35 @@ func (b *bgTable) newTask(taskID, logPath, name string, cmd *exec.Cmd) (*Backgro
 		finished: make(chan struct{}),
 	}
 	if cmd != nil {
-		cmd.Stdout = &t.out
-		cmd.Stderr = &t.out
+		cmd.Stdout = t
+		cmd.Stderr = t
 	}
 	if !b.register(t) {
 		return nil, errDuplicateTask
 	}
 	return t, nil
+}
+
+// Write records output in memory and on disk while the command is running.
+// The Web UI reads logPath through its file provider; waiting until exit leaves its
+// task output pane empty for the entire lifetime of a background command.
+func (t *BackgroundTask) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n, err := t.out.Write(p)
+	if err != nil || t.logPath == "" {
+		return n, err
+	}
+	f, openErr := os.OpenFile(t.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if openErr != nil {
+		return n, openErr
+	}
+	_, writeErr := f.Write(p[:n])
+	closeErr := f.Close()
+	if writeErr != nil {
+		return n, writeErr
+	}
+	return n, closeErr
 }
 
 // watch hands the task's wait function to the monitor goroutine.
@@ -143,7 +167,7 @@ func (b *bgTable) watch(t *BackgroundTask, wait func() error, stdin io.Closer) {
 // send_command_input can write to it. taskID and logPath are the task's
 // identity in the reference's shape — the caller mints them because the
 // tool knows the conversation.
-func (b *bgTable) start(ws, taskID, logPath, name string, argv []string, timeout time.Duration) (*BackgroundTask, error) {
+func (b *bgTable) start(ws, taskID, logPath, name string, argv []string, timeout time.Duration, registry *taskregistry.Registry) (*BackgroundTask, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("empty command")
 	}
@@ -157,7 +181,7 @@ func (b *bgTable) start(ws, taskID, logPath, name string, argv []string, timeout
 	cmd.Env = AgentShellEnv()
 	setProcessGroup(cmd)
 
-	t, err := b.newTask(taskID, logPath, name, cmd)
+	t, err := b.newTask(taskID, logPath, name, cmd, registry)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -358,14 +382,14 @@ func (b *bgTable) get(id string) (*BackgroundTask, bool) {
 	return t, ok
 }
 
-func (b *bgTable) list() []string {
+func (b *bgTable) list(registry *taskregistry.Registry) []string {
 	b.mu.Lock()
 	ids := append([]string(nil), b.order...)
 	b.mu.Unlock()
 	sort.Strings(ids)
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if t, ok := b.get(id); ok {
+		if t, ok := b.get(id); ok && (registry == nil || t.registry == registry) {
 			out = append(out, t.Status())
 		}
 	}
@@ -458,48 +482,28 @@ func (t *BackgroundTask) Kill() (string, error) {
 	if done {
 		return fmt.Sprintf("Task %s has already finished.", t.id), nil
 	}
-	if killFn != nil {
-		if err := killFn(); err != nil {
-			return "", err
+	if killFn != nil || cmd == nil || cmd.Process == nil {
+		if !t.finishTimer(taskregistry.StateKilled, nil) {
+			return fmt.Sprintf("Task %s has already finished.", t.id), nil
 		}
-		t.mu.Lock()
-		t.killed = true
-		t.done = true
-		t.completed = true
-		t.mu.Unlock()
+		if killFn != nil {
+			if err := killFn(); err != nil {
+				return "", err
+			}
+		}
 		if t.cancel != nil {
 			t.cancel()
 		}
-		t.finish()
-		// The task's own registry row has to follow: a killed timer used to
-		// stay StateRunning in the package-level registry, so the
-		// active-items tray kept drawing it in every later model of the
-		// same process.
-		markRegistryState(t.id, taskregistry.StateKilled)
 		return fmt.Sprintf("Task %s killed.", t.id), nil
 	}
-	if cmd == nil || cmd.Process == nil {
-		// A scheduled timer (and any other process-less task) is cancelled
-		// by ending its wait, not by signalling a child. Before this, the
-		// cancellation returned an error and left the registry row in
-		// StateRunning for the rest of the process: the active-items tray
-		// and /tasks then showed a timer that no longer existed, and every
-		// later model in the same process inherited those rows.
-		t.mu.Lock()
-		t.killed = true
-		t.done = true
-		t.completed = true
-		t.mu.Unlock()
-		if t.cancel != nil {
-			t.cancel()
-		}
-		t.finish()
-		markRegistryState(t.id, taskregistry.StateKilled)
-		return fmt.Sprintf("Task %s killed.", t.id), nil
-	}
+	t.mu.Lock()
 	if err := killProcessGroup(cmd); err != nil {
+		t.mu.Unlock()
 		return "", err
 	}
+	t.killed = true
+	t.mu.Unlock()
+	t.markRegistryState(taskregistry.StateKilled)
 	// Cycle 258: AGY 1.4.0 changelog line 24 — the output that was
 	// buffered up to the moment of the kill is also the final output
 	// of the task; record it now so a caller that polls command_status
@@ -510,9 +514,6 @@ func (t *BackgroundTask) Kill() (string, error) {
 	// propagates within microseconds) the sync.Once in log.appendOnce
 	// makes this call a no-op.
 	recordFinalOutput(&t.out, &t.log, "killed by user")
-	t.mu.Lock()
-	t.killed = true
-	t.mu.Unlock()
 	t.cancel()
 	// Wait for the command to be reaped before returning. The task's log
 	// file is written by the monitor goroutine when the command exits
@@ -528,26 +529,30 @@ func (t *BackgroundTask) Kill() (string, error) {
 }
 
 // registerShellBackgroundTask registers a running background shell task into
-// the shared task registry so it is surfaced in the active-items block under the prompt and in /tasks.
+// its owning task registry so it is surfaced in the active-items block under the prompt and in /tasks.
 func registerShellBackgroundTask(t *BackgroundTask, command string) {
 	if t == nil {
 		return
 	}
-	reg := tools.SharedTaskRegistry()
+	reg := t.registry
 	if reg == nil {
 		return
 	}
-	reg.Register(&taskregistry.Task{
-		ID:        t.id,
-		Name:      command,
-		Kind:      taskregistry.KindShell,
-		State:     taskregistry.StateRunning,
-		StartedAt: t.started,
-		Command:   command,
-		OutputFunc: func() string {
-			return t.out.String()
-		},
-	})
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	row := &taskregistry.Task{
+		ID:         t.id,
+		Name:       command,
+		Kind:       taskregistry.KindShell,
+		State:      taskregistry.StateRunning,
+		StartedAt:  t.started,
+		Command:    command,
+		OutputFunc: func() string { return t.out.String() },
+	}
+	if t.done || t.killed {
+		t.setShellCompletion(row, t.err)
+	}
+	reg.Register(row)
 	reg.RegisterHandle(t.id, &taskregistry.TaskHandle{
 		Abort: func() {
 			_, _ = t.Kill()
@@ -558,20 +563,20 @@ func registerShellBackgroundTask(t *BackgroundTask, command string) {
 	})
 }
 
-// markRegistryState moves a shared-registry row to a terminal state.
+// markRegistryState moves the owning registry row to a terminal state.
 //
 // A cancelled task has to leave the active-items tray and /tasks, and the
-// row is the only thing those surfaces read: the registry is package-level,
-// so a row left in StateRunning outlives the task it describes.
-func markRegistryState(id string, state taskregistry.State) {
-	if id == "" {
+// row is the only thing those surfaces read, so a row left in StateRunning
+// outlives the task it describes.
+func (t *BackgroundTask) markRegistryState(state taskregistry.State) {
+	if t == nil || t.id == "" {
 		return
 	}
-	reg := tools.SharedTaskRegistry()
+	reg := t.registry
 	if reg == nil {
 		return
 	}
-	reg.Update(id, func(t *taskregistry.Task) {
+	reg.Update(t.id, func(t *taskregistry.Task) {
 		if t.State == taskregistry.StateDone || t.State == taskregistry.StateFailed || t.State == taskregistry.StateKilled {
 			return
 		}
@@ -582,28 +587,44 @@ func markRegistryState(id string, state taskregistry.State) {
 	})
 }
 
-// updateShellBackgroundTaskCompletion updates the shared task registry upon command exit.
+// updateShellBackgroundTaskCompletion updates the owning task registry upon command exit.
 func updateShellBackgroundTaskCompletion(t *BackgroundTask, exitErr error) {
 	if t == nil {
 		return
 	}
-	reg := tools.SharedTaskRegistry()
+	reg := t.registry
 	if reg == nil {
 		return
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	reg.Update(t.id, func(tk *taskregistry.Task) {
-		if tk.State == taskregistry.StateKilled {
-			return
-		}
-		if exitErr == nil {
-			tk.State = taskregistry.StateDone
-			tk.ExitCode = 0
-		} else {
-			tk.State = taskregistry.StateFailed
-			tk.ExitCode = 1
-			tk.Err = exitErr
-		}
-		tk.EndedAt = time.Now()
-		tk.Output = t.out.String()
+		t.setShellCompletion(tk, exitErr)
 	})
+}
+
+// owningTaskRegistry resolves the compatibility fallback once, before task publication.
+func owningTaskRegistry(registry *taskregistry.Registry) *taskregistry.Registry {
+	if registry != nil {
+		return registry
+	}
+	return tools.SharedTaskRegistry()
+}
+
+// setShellCompletion applies a terminal snapshot while the task mutex is held.
+func (t *BackgroundTask) setShellCompletion(row *taskregistry.Task, exitErr error) {
+	if row.State == taskregistry.StateKilled || t.killed {
+		row.State = taskregistry.StateKilled
+	} else if exitErr == nil {
+		row.State = taskregistry.StateDone
+		row.ExitCode = 0
+	} else {
+		row.State = taskregistry.StateFailed
+		row.ExitCode = 1
+		row.Err = exitErr
+	}
+	if row.EndedAt.IsZero() {
+		row.EndedAt = time.Now()
+	}
+	row.Output = t.out.String()
 }

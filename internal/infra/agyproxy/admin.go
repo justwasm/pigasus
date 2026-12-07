@@ -465,6 +465,7 @@ func cmdServe(opts AdminOptions, args []string) error {
 	cfg := Config{
 		Addr:            *addrFlag,
 		Upstream:        set.Upstream,
+		ModelsFunc:      configuredModels,
 		CaptureDir:      capDir,
 		CaptureMaxBytes: &maxBytes,
 		Balance:         *balanceFlag,

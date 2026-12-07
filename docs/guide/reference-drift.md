@@ -1340,8 +1340,18 @@ Live tooling resolves the tree instead of hard-coding a version
 PROVENANCE entries name where a sync *came from*; they are records, and the
 directory they name may since have been pruned.
 
-`make check-reproducibility` now compares against
-`out/ide-language-server-2.36.0`. The 2.34.0 tree is retired.
+`python3 scripts/re/verify_reproducibility.py --target ls` 现在读取活动链接
+`out/ide-language-server`，当前指向 App/Hub **2.38.0**。2.36.0 提取树与
+2.34.0 残留目录已经淘汰；历史报告中的来源版本不改写。运行时采用
+`protos/frontend.protoset`（53 文件、378 RPC、23 服务端流式 RPC），原始
+Go 二进制另提取 `protos/language_server.protoset`（640 文件），两者不能
+直接互换：原始描述符含内部 `proto2.*` option 类型名。重建脚本归属
+`scripts/re/`，不依赖已淘汰产物。CLI 和 SDK 的独立版本基线保持不变。
+
+2.38.0 相对 2.36.0 的 LanguageServerService：新增 13、移除 5、保留方法
+签名未改变。新增 `StreamModelResponse` 只登记为契约，当前流式测试明确
+标记其未实现；描述符更新不是所有上游功能已经对齐的证明。完整 RPC 清单
+位于 `internal/remotecontrol/testdata/language_server_rpcs_2.38.0.txt`。
 
 <!-- BEGIN AUTOMATED DRIFT REPORT -->
 ## Automated Reference Drift Inspection & Parity Audit

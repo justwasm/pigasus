@@ -227,4 +227,3 @@ func GroupTurns(steps []Step) []TurnSpan {
 	}
 	return spans
 }
-

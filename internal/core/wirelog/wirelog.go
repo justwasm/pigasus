@@ -40,6 +40,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/justwasm/pigasus/internal/core/clilog"
@@ -79,6 +80,9 @@ type Record struct {
 	// the ring evicting older records: a row's identity does not change
 	// because its neighbours aged out.
 	Seq int64
+
+	// Generation identifies the recorder lifetime, including resets.
+	Generation uint64
 
 	// Started is when the request was sent; Duration is how long the
 	// exchange took end to end, including the response body.
@@ -175,11 +179,14 @@ func (r Record) Label() string {
 // working no-op, which is what lets a caller that was handed no store run
 // the transport unwrapped.
 type Store struct {
-	mu   sync.RWMutex
-	recs []Record // ring, oldest first once full
-	cap  int
-	seq  int64
+	mu         sync.RWMutex
+	recs       []Record // ring, oldest first once full
+	cap        int
+	seq        int64
+	generation uint64
 }
+
+var storeGeneration atomic.Uint64
 
 // New returns a store holding the last capacity records. A capacity below
 // 1 is DefaultCapacity.
@@ -187,7 +194,7 @@ func New(capacity int) *Store {
 	if capacity < 1 {
 		capacity = DefaultCapacity
 	}
-	return &Store{cap: capacity}
+	return &Store{cap: capacity, generation: storeGeneration.Add(1)}
 }
 
 // Add appends a record and returns it with its Seq assigned.
@@ -199,6 +206,7 @@ func (s *Store) Add(r Record) Record {
 	defer s.mu.Unlock()
 	s.seq++
 	r.Seq = s.seq
+	r.Generation = s.generation
 	if len(s.recs) < s.cap {
 		s.recs = append(s.recs, r)
 		return r
@@ -259,6 +267,7 @@ func (s *Store) Reset() {
 	defer s.mu.Unlock()
 	s.recs = nil
 	s.seq = 0
+	s.generation = storeGeneration.Add(1)
 }
 
 // Shared is the process's store, which the transport installs into and the

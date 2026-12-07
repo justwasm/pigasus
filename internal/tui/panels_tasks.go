@@ -95,7 +95,7 @@ func (m *RootModel) shouldTickTasks() bool {
 func (m *RootModel) startTasksSubscription() {
 	if m.tasks.ctrl != nil {
 		m.tasks.ctrl.SetOnChange(func() {
-			if m.turn.prog != nil {
+			if m.turn.CanSend() {
 				m.sendTasksChanged()
 			}
 		})
@@ -112,7 +112,7 @@ func (m *RootModel) startTasksSubscription() {
 		for ev := range ch {
 			_ = ev
 			atomic.StoreInt32(&m.tasks.dirty, 1)
-			if m.turn.prog != nil {
+			if m.turn.CanSend() {
 				m.sendTasksChanged()
 			}
 		}

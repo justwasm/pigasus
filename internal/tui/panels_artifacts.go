@@ -95,7 +95,7 @@ func (m *RootModel) editFileInEditorCmd(path string) tea.Cmd {
 		m.conversation.response = append(m.conversation.response, notice)
 	}
 	c := exec.Command(name, append(args, path)...)
-	return tea.ExecProcess(c, func(err error) tea.Msg {
+	return m.execProcess(c, func(err error) tea.Msg {
 		return editorFinishedMsg{err: err}
 	})
 }

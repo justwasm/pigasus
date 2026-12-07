@@ -356,7 +356,7 @@ func (m *RootModel) slashOpen(args string) (bool, tea.Cmd) {
 	if editorCmd == nil {
 		return true, nil
 	}
-	return true, tea.ExecProcess(editorCmd, func(err error) tea.Msg {
+	return true, m.execProcess(editorCmd, func(err error) tea.Msg {
 		return editorFinishedMsg{err: err}
 	})
 }

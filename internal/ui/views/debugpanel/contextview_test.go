@@ -458,15 +458,18 @@ func TestTheViewIsLive(t *testing.T) {
 	}
 }
 
-// TestTheContextViewIsInTheTabCycle — the fifth tab is reachable by tab and
-// by its number key.
+// TestTheContextViewIsInTheTabCycle — Context keeps its sixth-tab position,
+// and Wire history is appended as the seventh tab.
 func TestTheContextViewIsInTheTabCycle(t *testing.T) {
 	names := make([]string, 0, ViewCount())
 	for i := 0; i < ViewCount(); i++ {
 		names = append(names, View(i).Name())
 	}
-	if got := names[len(names)-1]; got != "Context" {
-		t.Fatalf("the bar's labels are %v, want Context last", names)
+	if int(ViewContext) != 5 || names[int(ViewContext)] != "Context" {
+		t.Fatalf("the bar's labels are %v, want Context in its original position", names)
+	}
+	if got := names[len(names)-1]; got != "Wire" {
+		t.Fatalf("the bar's labels are %v, want Wire appended last", names)
 	}
 
 	p := fixture()
@@ -478,6 +481,10 @@ func TestTheContextViewIsInTheTabCycle(t *testing.T) {
 	p.HandleKey(tea.Key{Code: rune(key[0]), Text: key})
 	if p.View() != ViewContext {
 		t.Errorf("key %s landed on %v, want Context", key, p.View())
+	}
+	p.HandleKey(tea.Key{Code: '7', Text: "7"})
+	if p.View() != ViewWireHistory {
+		t.Errorf("key 7 landed on %v, want Wire history", p.View())
 	}
 }
 

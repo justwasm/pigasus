@@ -32,7 +32,6 @@ import (
 	"time"
 
 	"github.com/justwasm/pigasus/internal/app/session/convstore"
-	"github.com/justwasm/pigasus/internal/remotecontrol/files"
 	"github.com/justwasm/pigasus/internal/remotecontrol/rpc"
 )
 
@@ -159,15 +158,8 @@ func (d *Dispatcher) handleLSGetConversationMetadata(params json.RawMessage) (an
 	if !ok {
 		return nil, &rpc.ErrorBody{Code: -32019, Message: "not_found", Data: "trajectory not found"}, true
 	}
-	metadata := map[string]any{}
-	if ws := d.lsWorkspace(); ws != "" {
-		metadata["workspaceUris"] = []string{files.NormalizedURI(ws)}
-	}
-	if !snap.CreatedAt.IsZero() {
-		metadata["createdAt"] = snap.CreatedAt.UTC().Format(time.RFC3339)
-	}
 	return map[string]any{
-		"metadata":     metadata,
+		"metadata":     lsSnapshotMetadata(snap),
 		"numSteps":     len(snap.Steps),
 		"trajectoryId": snap.TrajectoryID,
 	}, nil, true
@@ -243,6 +235,13 @@ func (d *Dispatcher) handleLSGetAllCascadeTrajectories(params json.RawMessage) (
 				summaries[meta.ID] = lsCascadeSummary(snap)
 			}
 		}
+	}
+	for id, summary := range summaries {
+		raw, err := json.Marshal(summary)
+		if err != nil {
+			continue
+		}
+		summaries[id] = lsSummaryWithAnnotations(id, raw)
 	}
 	// proto-JSON omits an empty map: a store that holds no
 	// conversation answers {} — the reference's own answer.

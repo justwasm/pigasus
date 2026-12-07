@@ -40,6 +40,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justwasm/pigasus/internal/app/session/convstore"
 	"github.com/justwasm/pigasus/internal/app/tools/shell"
 	"github.com/justwasm/pigasus/internal/remotecontrol/cascades"
 	"github.com/justwasm/pigasus/internal/remotecontrol/rpc"
@@ -99,8 +100,26 @@ func (d *Dispatcher) handleLSCancelCascadeInvocation(ctx context.Context, params
 	if cascadeID == "" {
 		return nil, &rpc.ErrorBody{Code: -32602, Message: "Invalid params", Data: "cascadeId is required"}, true
 	}
+	if d.cfg.Subagents != nil && d.cfg.Subagents.StopSubagent(cascadeID) {
+		if lsBoolField(fields, "killBackgroundTasks", "kill_background_tasks") {
+			d.stopSubagentTree(cascadeID, false)
+			shell.KillConversationTasks(cascadeID)
+		}
+		return map[string]any{}, nil, true
+	}
+	if lsBoolField(fields, "killBackgroundTasks", "kill_background_tasks") {
+		d.stopSubagentTree(cascadeID, false)
+	}
 	c, ok := d.lsCascadeFor(cascadeID)
 	if !ok {
+		// Archiving also stops conversations from previous server processes.
+		// They have no live invocation to cancel, but are not missing.
+		if convstore.HasConversation(cascadeID) {
+			if lsBoolField(fields, "killBackgroundTasks", "kill_background_tasks") {
+				shell.KillConversationTasks(cascadeID)
+			}
+			return map[string]any{}, nil, true
+		}
 		return nil, &rpc.ErrorBody{Code: rpc.ErrCodeCascadeNotFound, Message: "Cascade not found", Data: cascadeID}, true
 	}
 	d.lsCancelCascade(c, "user requested")
@@ -108,9 +127,8 @@ func (d *Dispatcher) handleLSCancelCascadeInvocation(ctx context.Context, params
 	if lsBoolField(fields, "killBackgroundTasks", "kill_background_tasks") {
 		shell.KillConversationTasks(cascadeID)
 	}
-	// notify_parent tells a parent cascade that its child was
-	// cancelled. The clone has no cascade tree — no subagent runs under
-	// a cascade — so there is no parent to tell.
+	// Child cancellation is routed through Subagents above.
+
 	return map[string]any{}, nil, true
 }
 
@@ -130,8 +148,19 @@ func (d *Dispatcher) handleLSForceStopCascadeTree(params json.RawMessage) (any, 
 	if conversationID == "" {
 		return nil, &rpc.ErrorBody{Code: -32602, Message: "Invalid params", Data: "conversationId is required"}, true
 	}
+	stoppedChildren := d.stopSubagentTree(conversationID, true)
+	if len(stoppedChildren) > 0 {
+		if c, ok := d.lsCascadeFor(conversationID); ok {
+			d.lsCancelCascade(c, "user requested")
+			stoppedChildren = append(stoppedChildren, conversationID)
+		}
+		return map[string]any{"stoppedConversationIds": stoppedChildren}, nil, true
+	}
 	c, ok := d.lsCascadeFor(conversationID)
 	if !ok {
+		if convstore.HasConversation(conversationID) {
+			return map[string]any{"stoppedConversationIds": []string{}}, nil, true
+		}
 		return nil, &rpc.ErrorBody{Code: rpc.ErrCodeCascadeNotFound, Message: "Cascade not found", Data: conversationID}, true
 	}
 	d.lsCancelCascade(c, "user requested")

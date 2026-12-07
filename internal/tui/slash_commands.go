@@ -766,7 +766,7 @@ func (m *RootModel) slashKeybindingsEdit() (bool, tea.Cmd) {
 	if editorCmd == nil {
 		return true, nil
 	}
-	return true, tea.ExecProcess(editorCmd, func(err error) tea.Msg {
+	return true, m.execProcess(editorCmd, func(err error) tea.Msg {
 		return editorFinishedMsg{err: err}
 	})
 }
@@ -1066,8 +1066,8 @@ func (m *RootModel) runBtwSideQuestion(args string) tea.Cmd {
 		return nil
 	}
 
-	// In non-interactive test mode (m.turn.prog == nil and !m.overlays.asyncBtw), execute synchronously
-	if m.turn.prog == nil && !m.overlays.asyncBtw {
+	// In non-interactive test mode (!m.turn.CanSend() and !m.overlays.asyncBtw), execute synchronously
+	if !m.turn.CanSend() && !m.overlays.asyncBtw {
 		m.overlays.activeBtwCancel = nil
 		cancel()
 		if runErr := run(); runErr != nil {

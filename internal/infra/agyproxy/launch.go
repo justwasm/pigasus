@@ -50,6 +50,40 @@ func LaunchWithVersion(versionSpec string, args []string) int {
 	return runWrappedChild(real, filteredArgs, addr)
 }
 
+// StartEmbedded starts an ephemeral loopback proxy for an in-process host such
+// as `pigasus terminal`. It never logs to stderr and reads configured models
+// dynamically so registry edits take effect without restarting the host.
+func StartEmbedded() (*Server, string, func(), error) {
+	logf, closeLog := openEmbeddedLog()
+	cfg := resolveSettings(loadConfig())
+	maxBytes := cfg.CaptureMaxBytes
+	srv, err := New(Config{
+		Addr:            DefaultAddr,
+		Upstream:        cfg.Upstream,
+		ModelsFunc:      configuredModels,
+		CaptureDir:      cfg.CaptureDir,
+		CaptureMaxBytes: &maxBytes,
+		Logf:            logf,
+		Balance:         cfg.Balance,
+		Aggregate:       cfg.Aggregate,
+	})
+	if err != nil {
+		closeLog()
+		return nil, "", nil, err
+	}
+	addr, err := srv.Start()
+	if err != nil {
+		_ = srv.Close()
+		closeLog()
+		return nil, "", nil, err
+	}
+	cleanup := func() {
+		_ = srv.Close()
+		closeLog()
+	}
+	return srv, addr, cleanup, nil
+}
+
 // configuredModels returns the operator's models from the provider registry
 // (~/.openagy/providers.json).
 //
@@ -219,7 +253,7 @@ func runWrappedChild(real string, args []string, addr string) int {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = withEnv(os.Environ(), "CLOUD_CODE_URL", "http://"+addr)
+	cmd.Env = withEnv(withoutEnv(os.Environ(), EnvTerminalProxy), "CLOUD_CODE_URL", "http://"+addr)
 
 	cleanupSignals := forwardSignals(cmd)
 	defer cleanupSignals()
@@ -255,13 +289,17 @@ func forwardSignals(cmd *exec.Cmd) func() {
 // so the child sees exactly one CLOUD_CODE_URL (a stale one inherited from a
 // parent wrapper would otherwise win on some platforms).
 func withEnv(env []string, key, value string) []string {
+	return append(withoutEnv(env, key), key+"="+value)
+}
+
+func withoutEnv(env []string, key string) []string {
 	prefix := key + "="
-	out := make([]string, 0, len(env)+1)
+	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		if strings.HasPrefix(kv, prefix) {
 			continue
 		}
 		out = append(out, kv)
 	}
-	return append(out, prefix+value)
+	return out
 }

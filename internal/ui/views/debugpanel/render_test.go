@@ -24,7 +24,7 @@ import (
 func TestFrameNeverExceedsTheWidth(t *testing.T) {
 	for _, width := range []int{40, 60, 80, 100, 120} {
 		for _, height := range []int{14, 24} {
-			for _, v := range []View{ViewLogs, ViewWire, ViewTrajectory} {
+			for _, v := range []View{ViewLogs, ViewWire, ViewTrajectory, ViewWireHistory} {
 				p := New(Seams{
 					Logs: func() State {
 						return State{Path: "/tmp/cli.log", Lines: []string{
@@ -283,7 +283,7 @@ func TestTrajectoryHeadingPluralises(t *testing.T) {
 // TestQClosesLikeEsc — q is the other cancel key every viewer in the tree
 // answers, and a panel that claims it without acting looks stuck.
 func TestQClosesLikeEsc(t *testing.T) {
-	for _, v := range []View{ViewLogs, ViewWire, ViewTrajectory} {
+	for _, v := range []View{ViewLogs, ViewWire, ViewTrajectory, ViewWireHistory} {
 		closed := false
 		p := New(Seams{
 			Logs:       func() State { return State{Path: "/tmp/x.log", Lines: []string{"a"}} },

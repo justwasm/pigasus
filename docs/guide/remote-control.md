@@ -11,6 +11,12 @@
 > gets. Evidence and the full write-up:
 > [`docs/cycles/rc-cloud-remote-view/`](../cycles/rc-cloud-remote-view/deliverable.md).
 
+## Local Web diagnostics
+
+The independently authenticated, read-only `/debug/` workbench and diagnostics
+API are documented in [Web diagnostics](web-debug.md), including evidence scopes,
+resource bounds, context-accounting gaps and host-mode limitations.
+
 ## What it is
 
 ```
@@ -350,6 +356,20 @@ pigasus remote-control start --desktop    # the persistent daemon
 With the flag on, the clone's page carries the same feature surface as the
 reference's: the microphone, the permission-preset selector, the sidebar
 search, "Customizations", and the overview panel with its Terminal tab.
+
+### Local Live voice UI
+
+`pigasus web --live` (alias `--voice`) independently enables the local Live
+voice and audio transcription UI. It sets `enable-voice-relay`,
+`enable-voice-remote-control`, and `enable-audio-transcription` after remote
+Mendel flags are merged, including when the remote values are disabled.
+Without the switch, the existing flag defaults are unchanged.
+
+This option does not change the Mendel identity or authorize upstream voice
+services: credentials and service access are still required. It can be combined
+with `--desktop` or `--api-only`, but not with `--ui-only` or
+`--reference-backend`, because the override requires the local RPC backend.
+`--live=false` / `--voice=false` explicitly disable the local override.
 
 ### The remote-control path
 
@@ -843,9 +863,9 @@ before the new prompt:
 | | |
 |---|---|
 | **Where the history comes from** | the conversation store — `conversations/<id>.db`, the same file the sidebar reads and the same file the turn is appended to when it ends |
-| **Which turns** | the user and assistant prose (`Conversation.ChatTurns`); the tool calls are not replayed |
-| **How much** | `convstore.DefaultHistoryTurns` (40) and `convstore.DefaultHistoryChars` (100 000) — the caps the `--continue` path uses |
-| **Where it is replayed** | `pigrt.Runtime.SeedHistory` — the same seam `--print -c` uses, so the wire is identical to the CLI's resumed turn |
+| **Which turns** | user/assistant text and paired tool calls/results (`Conversation.ContextTurns`), starting at the latest stored checkpoint |
+| **How much** | all post-checkpoint history; this Web seam does not silently truncate to 40 messages or 100 000 bytes. The actor checkpoint policy handles model capacity |
+| **Where it is replayed** | `seedCascadeHistory` → `actor.Trajectory.SeedHistory`, including native assistant tool calls and matching tool-result messages |
 
 The read happens **before** the turn runs, and the turn's own steps are
 appended to the store **after** it ends — so the message being sent is never
@@ -866,8 +886,20 @@ uuid and sends it as the cascade id, and the clone stores the turn under it
 cascade for — one opened from the sidebar — is resumed from the same file
 (`lsResumeCascade`), so it carries its history too.
 
-The replay is **best-effort**: a store that cannot be read leaves the session
-as it was and the turn runs, the way the print path's implicit trajectory is.
+Client `historyTurns` are request-local bootstrap data, not a sticky cascade
+snapshot. They are used only when there is no local context, and persisted before
+execution so subsequent turns and server restarts keep the imported prefix.
+Stored history wins over stale client snapshots, including queued messages.
+
+A surfaced store-read error fails the turn instead of knowingly sending an empty
+context. `LoadConversation` retains its compatibility behavior for empty or
+non-SQLite placeholder stores. Replay uses raw stored tool output so display
+normalization cannot discard exit codes or task IDs. Legacy tool arguments that
+are not JSON objects are retained as explicitly labeled prose evidence, not
+malformed native calls. An unfinished tool
+without a result is marked unknown; a recorded background task ID is historical
+evidence, **not** a claim that the task is still running. This repair restores
+context, not background-process survival across server restarts.
 
 ## The conversation's name
 
@@ -898,6 +930,27 @@ The summaries table is the **reference's** table — 21 columns, with
 every write names them. The clone creates the same table
 (`internal/app/session/convstore/summary_schema.go`) and migrates an older clone's
 six-column table in place.
+
+## Archiving a conversation in the Web UI
+
+The sidebar archives through `UpdateConversationAnnotations` with
+`annotations.archived`, not by deleting a trajectory or its summary. The
+handler supports `cascadeId` and batch `cascadeIds`, plus merge or replacement
+updates. The store persists the reference's `ConversationAnnotations` schema
+in `annotations/<id>.pbtxt` using atomic replacement. An explicit
+`archived: false` restores the conversation; renaming merges the title so it
+does not erase archive, pin or read-state annotations.
+
+Both `JetboxSubscribeToSummaries` and `GetAllCascadeTrajectories` overlay the
+persisted annotations on their summaries. The subscription's change detector
+includes the annotations directory, so existing clients receive archive and
+restore changes without reconnecting. Archive retains the conversation file.
+
+The sidebar also calls `ForceStopCascadeTree` when archiving. A conversation
+that exists on disk but has no live cascade in this process has nothing to
+stop: it succeeds with an empty stopped-id list. `CancelCascadeInvocation`
+likewise succeeds for that stored, inactive conversation; genuinely missing
+ids still return `Cascade not found`.
 
 ## The steps are the reference's own blobs
 
@@ -979,25 +1032,24 @@ own ring gauges — and the numbers follow a switch. The same route serves the
 standalone `pigasus web` and the remote view, because both speak the same
 WebSocket protocol.
 
-## The picker lists a tiered model once per tier
+## The picker groups reasoning tiers in a submenu
 
-The Web UI's model picker reads one list — the `clientModelConfigs` of
-`GetUserStatus` — and it maps every entry through one function. That
-function reads the entry's **label** and sends the entry's **number** back
-(`StartCascade`'s `requestedModel`); it reads **no** tier field, so a
-reasoning tier cannot travel as a field.
+The Web UI receives the per-tier `clientModelConfigs` alongside the native
+`groupedModels` family metadata in `GetUserStatus`. The main menu shows one
+row per adjustable model; its **Thinking effort** submenu selects a tier.
+Configured families carry their `reasoning_effort` default and preserve the
+order of `reasoning_efforts`. Single-tier and ordinary models stay plain rows.
 
-It travels as a **row**, the way the reference's own catalogue does it: a
-model that declares tiers (`reasoning_efforts` in
-`~/.openagy/providers.json`) is listed once per tier — *MiniMax M3.1
-Flash (High)*, *… (Xhigh)* — and each row gets its own number, so the
-selection comes back as that row's id (`minimax-m3.1-flash-xhigh`). The
-registry answers that id with the base model **at that tier**, and the tier
-rides the request as the upstream's `reasoning_effort` hint.
+Each tier still has a distinct numeric choice: `StartCascade.requestedModel`
+resolves to that tier's catalogue id, and the registry applies its reasoning
+effort to the upstream request. Grouped entries use the tier catalogue id as
+`modelId`, which is how the native picker joins a choice to its family; the
+provider's upstream model name is unchanged in the registry.
 
-Nothing in `internal/rcfrontend/assets/main.js` changed.
-
-Evidence: [`docs/cycles/cycle-335-model-reasoning-tiers/`](../cycles/cycle-335-model-reasoning-tiers/deliverable.md).
+The implementation uses the existing submenu in the embedded frontend, without
+patching `internal/rcfrontend/assets/main.js`. Historical row-expansion evidence
+is in [`cycle-335-model-reasoning-tiers`](../cycles/cycle-335-model-reasoning-tiers/deliverable.md);
+that report predates the explicit grouping metadata.
 
 ## The credits panel and the queued card
 
@@ -1030,6 +1082,9 @@ threw away stayed in the queue. The IDE's shape is now routed to the queue
 (`internal/remotecontrol/ls_queue_rpc.go`), which drops the message **by id**:
 the index moves when the queue grows or shrinks, the id does not. The
 reference CLI's own dialect still reaches the dashboard's handler.
+
+For queue RPC errors, delivery strategies, and the remaining version/state
+limitations, see [Web message delivery](web-message-delivery.md).
 
 ## The file answers speak proto-JSON
 
@@ -1326,6 +1381,33 @@ into the turn — the turn ended 0.04 s, 0.02 s, 0.04 s and 0.37 s after the
 cancel respectively. `killBackgroundTasks` kills the background tasks through
 `internal/app/tools/shell/tasks_kill.go`.
 
+## Background Tasks: runtime IDs and trajectory steps
+
+The Tasks view reads `StreamAgentStateUpdates.backgroundTasksUpdate`, rather
+than polling `ListBackgroundTasks`. Each running entry carries a `taskSnapshot`
+with the runtime `taskId`, description, summary, `logUri`, and a `stepIndex` used
+by `CancelCascadeSteps({cascadeId, stepIndices})`. The Actor's global step index,
+the shell's `task-N` counter, and the Web UI's trajectory-array index are separate
+index spaces. `internal/remotecontrol/ls_tasks.go` joins launch acknowledgements
+by the full runtime task ID and projects the matching trajectory index; the
+runtime ID itself remains unchanged for shell cancellation and logs.
+
+The output pane reads the task's `logUri` with the normal file provider
+(`StatUri`, `ReadFile`, and directory watching). Shell commands append output
+to that file while running, rather than waiting for process exit. When the
+running snapshot disappears, `accumulatedSectionsUpdate.accumulatedSections`
+retains a `background_tasks` item containing the same task ID and a
+`renderInfo.taskView` with its command header and log URI. These items can be
+rehydrated from persisted launch acknowledgements after reopening a conversation.
+The existing state-stream poll detects task completion without requiring another
+trajectory edit. `ListBackgroundTasks` remains the direct RPC for running-task
+inventory, with an optional `conversationId` filter.
+
+Regression coverage: `internal/remotecontrol/ls_tasks_test.go` checks a real
+background process with a deliberately different Actor index, actual cancellation,
+protobuf round-trip of the completed item, live `ReadFile` output, and natural
+completion on the state stream. Browser interaction is verified separately.
+
 ## Where to look
 
 | | |
@@ -1384,7 +1466,7 @@ cancel respectively. `killBackgroundTasks` kills the background tasks through
 | `internal/remotecontrol/ls_cancel.go` | the three cancel RPCs, and the turn they kill |
 | `internal/remotecontrol/dispatch_quota.go` | the quota panel's route |
 | `internal/remotecontrol/dispatch_codeassist.go` | the credits panel's route: the cloud's code-assist state, cached |
-| `internal/remotecontrol/ls_queue_rpc.go` | the queue's RPCs: send all, drop by index, drop by id |
+| `internal/remotecontrol/ls_queue_rpc.go` | deprecated send-all/index-delete errors; pending-message deletion by id |
 | `internal/remotecontrol/model_config_fields.go` | the model config's fields the Web UI's picker reads — the eleven, and proto-JSON's rule for each |
 | `internal/features/auth/mendel.go` | the Mendel read, and the identity that decides the flag set |
 | `internal/remotecontrol/mendel/mendel.go` | the answer the page reads, and the per-identity cache |

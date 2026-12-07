@@ -1251,6 +1251,8 @@ func usageWeb(prog string) string {
 		"                    terminal, the redesigned aux pane. The page and the\n" +
 		"                    bundle are the same either way — the switch is the\n" +
 		"                    identity the page's Mendel read carries\n" +
+		"  --live, --voice   Enable experimental Live voice and audio transcription UI;\n" +
+		"                    requires backends; independent of --desktop, not service authorization\n" +
 		"  --persona         Initial onboarding persona (e.g. knowledge-work, engineering)\n" +
 		"  --skin            Initial product skin (developer, non-technical)\n"
 }
@@ -1273,6 +1275,7 @@ type webOpts struct {
 	open             bool
 	referenceBackend string
 	desktop          bool
+	live             bool
 	persona          string
 	skin             string
 	apiOnly          bool
@@ -1336,6 +1339,15 @@ func parseWebFlags(j *JetskiCLI, args []string, usage string) (webOpts, error) {
 			}
 		case "--desktop":
 			opts.desktop = true
+		case "--live", "--voice":
+			opts.live = true
+			if hasVal {
+				enabled, err := strconv.ParseBool(val)
+				if err != nil {
+					return opts, usageFail(j, usage, "Error: invalid boolean for "+a+": "+val)
+				}
+				opts.live = enabled
+			}
 		case "--persona":
 			if err := consume(&opts.persona, a); err != nil {
 				return opts, err
@@ -1350,6 +1362,9 @@ func parseWebFlags(j *JetskiCLI, args []string, usage string) (webOpts, error) {
 	}
 	if opts.apiOnly && opts.uiOnly {
 		return opts, usageFail(j, usage, "Error: --api-only and --ui-only cannot be used together")
+	}
+	if opts.live && (opts.uiOnly || strings.TrimSpace(opts.referenceBackend) != "") {
+		return opts, usageFail(j, usage, "Error: --live/--voice requires the local RPC backend; cannot combine with --ui-only or --reference-backend")
 	}
 	return opts, nil
 }
@@ -1376,6 +1391,7 @@ func runWeb(j *JetskiCLI, args []string) error {
 		Open:             opts.open,
 		ReferenceBackend: opts.referenceBackend,
 		Desktop:          opts.desktop,
+		Live:             opts.live,
 		Persona:          opts.persona,
 		Skin:             opts.skin,
 		ApiOnly:          opts.apiOnly,

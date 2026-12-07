@@ -22,6 +22,7 @@ func (s *managerSignaler) Poll(context.Context, PollRequest) (PollResponse, erro
 	return s.response, nil
 }
 func (s *managerSignaler) Send(context.Context, SendRequest) error { s.sends++; return nil }
+
 // TestManagerRejectsUntrustedAndMisdirectedOffers pins that neither kind of
 // offer reaches the answerer *and* that neither ends the manager.
 //

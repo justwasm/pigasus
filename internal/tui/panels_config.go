@@ -58,7 +58,7 @@ func (m *RootModel) applyThemeLive(scheme string) tea.Cmd {
 }
 
 func (m *RootModel) applyAltScreenLive(stored any) {
-	m.viewport.altScreen = altScreenModeValue(stored)
+	m.viewport.altScreen = m.viewport.hosted || altScreenModeValue(stored)
 }
 
 func (m *RootModel) applyVerbosityLive(verbosity string) {

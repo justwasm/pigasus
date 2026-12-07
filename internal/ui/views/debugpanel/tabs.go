@@ -50,10 +50,13 @@ const (
 	// ViewContext is how big the context really is and how full the window
 	// really is, measured rather than modelled.
 	ViewContext
+
+	// ViewWireHistory is the retained, conversation-scoped model-call history.
+	ViewWireHistory
 )
 
 // viewNames are the bar's labels, in bar order.
-var viewNames = []string{"Summary", "Logs", "Prompt", "Trajectory", "Requests", "Context"}
+var viewNames = []string{"Summary", "Logs", "Prompt", "Trajectory", "Requests", "Context", "Wire"}
 
 // ViewCount is how many views the surface has.
 func ViewCount() int { return len(viewNames) }
@@ -84,17 +87,19 @@ func (v View) Name() string {
 // while it was the only view about a request. Once the Requests view
 // existed, that made `/debug request` and `/debug requests` land on different
 // views — a one-letter difference with no way to tell from the command
-// which one you got. So the words are now disjoint: Wire answers to its historical
-// aliases (the host-side prompt projection), Requests to every spelling of "request",
-// and Context to what it measures. TestViewWordsAreDisjoint fails if that
-// stops being true.
+// which one you got. The words are disjoint: "wire" opens retained model-call
+// history, "prompt" and its remaining aliases open the host-side projection,
+// Requests answers every spelling of "request", and Context names what it
+// measures. TestViewWordsAreDisjoint fails if that stops being true.
 func ViewByName(name string) (View, bool) {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "summary", "sum", "overview", "dashboard", "all":
 		return ViewSummary, true
 	case "logs", "log", "file":
 		return ViewLogs, true
-	case "wire", "payload", "next", "prompt":
+	case "wire":
+		return ViewWireHistory, true
+	case "payload", "next", "prompt":
 		return ViewWire, true
 	case "trajectory", "traj", "steps", "history":
 		return ViewTrajectory, true

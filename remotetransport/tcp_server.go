@@ -260,6 +260,9 @@ const connectRPCPrefix = "/exa.language_server_pb."
 // that serves the page and not only the clone's own one.
 func (s *TCPServer) newConnectRPCRouter(webUI http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.serveDiagnosticsRoute(w, r, webUI) {
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, connectRPCPrefix) {
 			s.handleRPCCall(w, r)
 			return

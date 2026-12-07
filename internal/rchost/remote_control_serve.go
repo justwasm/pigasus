@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/justwasm/pigasus/actor"
 	"github.com/justwasm/pigasus/agentbrowser"
 	"github.com/justwasm/pigasus/endpoints"
 	"github.com/justwasm/pigasus/internal/cli"
@@ -156,7 +157,7 @@ func buildServeStackWithOptions(addr, instanceID, token string, opts ServeOption
 	sess := remotecontrol.NewSessionState(cli.ReferenceVersion)
 	sess.Workspace = cwd
 
-	disp, err := buildServeDispatcherWithOptions(cwd, addr, sess, instanceID, desktopMendelUserAgent(opts.Desktop), opts.Backend, opts.StatelessMode)
+	disp, err := buildServeDispatcherWithOptions(cwd, addr, sess, instanceID, desktopMendelUserAgent(opts.Desktop), serveDispatcherOptions{backend: opts.Backend, stateless: opts.StatelessMode})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -373,19 +374,50 @@ func activeAccountEmail() string {
 }
 
 func buildServeDispatcher(cwd, addr string, sess *remotecontrol.SessionState, instanceID string, mendelUserAgent string) (*remotecontrol.Dispatcher, error) {
-	return buildServeDispatcherWithOptions(cwd, addr, sess, instanceID, mendelUserAgent, nil, false)
+	return buildServeDispatcherWithOptions(cwd, addr, sess, instanceID, mendelUserAgent, serveDispatcherOptions{})
 }
 
-func buildServeDispatcherWithOptions(cwd, addr string, sess *remotecontrol.SessionState, instanceID string, mendelUserAgent string, customBackend cascades.Backend, statelessMode bool) (*remotecontrol.Dispatcher, error) {
+// serveDispatcherOptions holds optional local runtime features for a dispatcher.
+type serveDispatcherOptions struct {
+	backend   cascades.Backend
+	stateless bool
+	liveVoice bool
+}
+
+func buildServeDispatcherWithOptions(cwd, addr string, sess *remotecontrol.SessionState, instanceID string, mendelUserAgent string, opts serveDispatcherOptions) (*remotecontrol.Dispatcher, error) {
+	// Arm the request recorder before the first backend exists: this is the
+	// one constructor both `serve` and `web` reach, and /debug/ serves a
+	// Requests view backed by that recorder. Arming it per entry point was
+	// missed by `web`, so every request the page could have shown was dropped
+	// at the transport and the view read as "no requests yet" while turns
+	// ran. Recording keeps a bounded ring (wirelog.DefaultCapacity) of head
+	// and tail bytes, the same cost the TUI already pays.
+	armRequestRecording()
 	fsProvider := buildHostFSProvider(nil, cwd)
 	projectStore := buildHostProjectStore(fsProvider)
 	// One broker for the whole daemon: the dispatcher's three
 	// LanguageServerService RPCs and the turn's `webview_browser` tool
 	// have to meet in the same instance.
 	broker := agentbrowser.NewBroker()
-	msgBackend := customBackend
+	var disp *remotecontrol.Dispatcher
+	msgBackend := opts.backend
 	if msgBackend == nil {
-		msgBackend = buildHostMessageBackend(cwd, "", broker)
+		msgBackend = buildHostMessageBackend(cwd, "", broker, hostObservers{
+			Request: func(id string, req actor.GenerateRequest, contextWindow int) {
+				if disp != nil {
+					disp.CaptureDiagnosticsPrompt(promptDiagnosticsCapture(id, req, contextWindow))
+					// The same projection feeds the request-history view, which
+					// compares calls rather than rendering one.
+					model, system, tools, messages := promptDiagnosticsWire(id, req)
+					disp.CaptureWireCall(id, model, system, tools, messages)
+				}
+			},
+			Execution: func(id string, ev remotecontrol.DiagnosticsExecution) {
+				if disp != nil {
+					disp.CaptureDiagnosticsExecution(id, ev)
+				}
+			},
+		})
 	}
 	disp, err := remotecontrol.NewDispatcher(remotecontrol.Config{
 		Session:        sess,
@@ -402,7 +434,7 @@ func buildServeDispatcherWithOptions(cwd, addr string, sess *remotecontrol.Sessi
 		// The model the user selected in settings.json, so a cascade that
 		// names none runs on their choice rather than the compiled-in default.
 		DefaultModel:            defaultConfiguredModel(),
-		StatelessMode:           statelessMode,
+		StatelessMode:           opts.stateless,
 		Browser:                 broker,
 		PermissionsStore:        buildHostPermissionStore(),
 		PluginsStore:            buildHostPluginStore(),
@@ -417,6 +449,7 @@ func buildServeDispatcherWithOptions(cwd, addr string, sess *remotecontrol.Sessi
 		AccountEmail:            activeAccountEmail(),
 		RemoteControlInstanceID: instanceID,
 		MendelUserAgent:         mendelUserAgent,
+		LiveVoice:               opts.liveVoice,
 	})
 	if err != nil {
 		return nil, cli.ExitCodeError(1, fmt.Sprintf("Error: dispatcher init failed: %v", err))
@@ -444,12 +477,13 @@ func startServeServer(disp *remotecontrol.Dispatcher, addr, token string) (*remo
 	webUI := http.Handler(webSrv)
 	voiceSvc := buildHostVoiceService(cwd, token)
 	srv, err := remotetransport.NewTCPServer(context.Background(), disp, remotetransport.TCPConfig{
-		Addr:         addr,
-		Path:         "/rpc",
-		OriginPolicy: &seed,
-		WebUIHandler: webUI,
-		VoiceHandler: voiceSvc,
-		CSRFToken:    token,
+		Addr:               addr,
+		Path:               "/rpc",
+		OriginPolicy:       &seed,
+		WebUIHandler:       webUI,
+		DiagnosticsHandler: diagnosticsHandlerForDispatcher(disp),
+		VoiceHandler:       voiceSvc,
+		CSRFToken:          token,
 	})
 	if err != nil {
 		return nil, cli.ExitCodeError(1, fmt.Sprintf("Error: failed to bind %s: %v", addr, err))

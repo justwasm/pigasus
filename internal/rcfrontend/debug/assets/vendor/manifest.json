@@ -1,0 +1,47 @@
+{
+  "packages": [
+    {
+      "name": "preact",
+      "version": "10.26.4",
+      "license": "MIT",
+      "source": "https://registry.npmjs.org/preact/-/preact-10.26.4.tgz",
+      "sha256": "3ee2f67884ecaad0652a3bb75d1b6734518dc276f0af653e9fb2d24bfc441c27",
+      "files": [
+        {
+          "source": "package/dist/preact.module.js",
+          "path": "preact-10.26.4.js",
+          "sha256": "2ce1b7b810fc14cda3f4242e636311b5a5e6d5a6cb1f3274fe948fe3bba3d32e"
+        },
+        {
+          "source": "package/hooks/dist/hooks.module.js",
+          "path": "preact-hooks-10.26.4.js",
+          "sha256": "0e62f95470546ddf657f9cf5f84aaf9de01bb869ee742c2095429cd2b4c9ea0f"
+        },
+        {
+          "source": "package/LICENSE",
+          "path": "preact-LICENSE.txt",
+          "sha256": "1fe6958409c8c257a70c587a18b6f7f412b179b456630790d30b2ec9a8e4b7d4"
+        }
+      ]
+    },
+    {
+      "name": "htm",
+      "version": "3.1.1",
+      "license": "Apache-2.0",
+      "source": "https://registry.npmjs.org/htm/-/htm-3.1.1.tgz",
+      "sha256": "2425b9bee11409177bcabc7f32e319926fc6690c1701c0b257c88bdff2d5ba90",
+      "files": [
+        {
+          "source": "package/dist/htm.module.js",
+          "path": "htm-3.1.1.js",
+          "sha256": "ab33dd3f38059b9be4d5f5350128eefb2356639c4e0bbe9d9e8b3ba75847e9e4"
+        },
+        {
+          "source": "package/LICENSE",
+          "path": "htm-LICENSE.txt",
+          "sha256": "740725f7252e750af735d0028cc534970772f513331e9f68150fede8fb3ce00f"
+        }
+      ]
+    }
+  ]
+}

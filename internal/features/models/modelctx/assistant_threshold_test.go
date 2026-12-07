@@ -1,8 +1,9 @@
 package modelctx
 
 import (
-	"github.com/justwasm/pigasus/internal/features/models/configtest"
 	"testing"
+
+	"github.com/justwasm/pigasus/internal/features/models/configtest"
 )
 
 // TestConfiguredAssistantThreshold keeps the count trigger independent from token limits.

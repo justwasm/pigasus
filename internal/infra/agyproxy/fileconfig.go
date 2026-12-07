@@ -27,6 +27,10 @@ const (
 	EnvAccountPool          = "OPENAGY_ACCOUNT_POOL"
 	EnvAggregate            = "OPENAGY_PROXY_AGGREGATE"
 	EnvAccountPoolAggregate = "OPENAGY_ACCOUNT_POOL_AGGREGATE"
+	// EnvTerminalProxy records the loopback URL of an embedded proxy started by
+	// `pigasus terminal` so child `pigasus` / `agyproxy` invocations avoid
+	// routing back into the same proxy in a loop.
+	EnvTerminalProxy = "PIGASUS_TERMINAL_PROXY"
 )
 
 // fileConfig is the persisted proxy state. Pointers distinguish "absent"

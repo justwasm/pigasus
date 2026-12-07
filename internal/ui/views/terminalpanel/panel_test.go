@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/justwasm/pigasus/internal/ui/views/terminalpanel"
+	"github.com/justwasm/pigasus/rcterminal"
 )
 
 func TestTerminalPanel_BasicLifecycleAndRender(t *testing.T) {
@@ -421,7 +422,7 @@ func TestTerminalPanel_PassThroughEscAndStandalone(t *testing.T) {
 	}
 }
 
-func TestTerminalPanel_OmniBarBorderlessAndMenu(t *testing.T) {
+func TestTerminalPanel_HostChromeRendersBodyOnly(t *testing.T) {
 	var switchedTo string
 	var newTabCalled bool
 	tabs := []terminalpanel.TabInfo{
@@ -430,10 +431,10 @@ func TestTerminalPanel_OmniBarBorderlessAndMenu(t *testing.T) {
 		{ID: "t3", Title: "server", Active: false},
 	}
 
-	p := terminalpanel.New(23, 80, terminalpanel.Seams{
+	p := terminalpanel.New(24, 80, terminalpanel.Seams{
 		PassThroughEsc: true,
 		Standalone:     true,
-		OmniBar:        true,
+		HostChrome:     true,
 		Width:          func() int { return 80 },
 		Height:         func() int { return 24 },
 		Cwd:            func() string { return "/Users/gear/GitHub/openagy" },
@@ -448,57 +449,105 @@ func TestTerminalPanel_OmniBarBorderlessAndMenu(t *testing.T) {
 		},
 		Quit: func() tea.Cmd { return nil },
 	})
-	p.WriteOutput([]byte("FULL_BLEED_LINE_1\r\nFULL_BLEED_LINE_2"))
+	p.WriteOutput([]byte("BODY_LINE_1\r\nBODY_LINE_2"))
 
 	rendered := p.Render()
 	lines := strings.Split(rendered, "\n")
+	// The host owns the bar row, so the panel fills exactly the rows it is
+	// given: no bar, no border, body from row 0.
 	if len(lines) != 24 {
-		t.Fatalf("OmniBar rendered lines = %d, want 24 (1 omni bar + 23 body)", len(lines))
+		t.Fatalf("HostChrome rendered lines = %d, want 24", len(lines))
 	}
-	if strings.Contains(rendered, "╭─") || strings.Contains(rendered, "╰─") || strings.Contains(rendered, "│ ") {
-		t.Fatalf("OmniBar should not render box borders:\n%s", rendered)
+	if strings.Contains(rendered, "╭─") || strings.Contains(rendered, "│ ") || strings.Contains(rendered, "Alt+N:New") {
+		t.Fatalf("HostChrome must not draw a bar or borders:\n%s", rendered)
 	}
-	topPlain := ansi.Strip(lines[0])
-	if !strings.Contains(topPlain, "1:zsh") || !strings.Contains(topPlain, "2:pigasus") || !strings.Contains(topPlain, "[≡ Menu]") {
-		t.Fatalf("OmniBar top row missing tabs or menu button: %q", topPlain)
-	}
-	if !strings.HasPrefix(ansi.Strip(lines[1]), "FULL_BLEED_LINE_1") {
-		t.Fatalf("expected full-bleed body starting at col 0 on row 1, got %q", ansi.Strip(lines[1]))
+	if !strings.HasPrefix(ansi.Strip(lines[0]), "BODY_LINE_1") {
+		t.Fatalf("expected body from row 0, got %q", ansi.Strip(lines[0]))
 	}
 
-	// Selection extraction in OmniBar mode preserves col 0 and last row
-	sel := terminalpanel.ExtractSelectionTextWithOptions(lines, 0, 0, 2, 16, true, true)
-	if sel != "FULL_BLEED_LINE_1\nFULL_BLEED_LINE_2" {
+	// Selection extraction keeps col 0 and every row.
+	sel := terminalpanel.ExtractSelectionTextWithOptions(lines, 0, 0, 1, 10, true, true)
+	if sel != "BODY_LINE_1\nBODY_LINE_2" {
 		t.Fatalf("ExtractSelectionTextWithOptions = %q", sel)
 	}
 
-	// Click on tab 2 in OmniBar row 0
-	tab2Byte := strings.Index(topPlain, "2:pigasus")
-	if tab2Byte < 0 {
-		t.Fatalf("could not locate 2:pigasus in %q", topPlain)
+	// A click on a bar row is not the panel's: the panel has no bar, so it
+	// must not claim the tab regions the host draws.
+	if handled, _ := p.HandleMouse(tea.Mouse{X: 3, Y: 0, Button: tea.MouseLeft}, false, false); handled && switchedTo != "" {
+		t.Fatalf("panel acted on a host-owned bar row: switchedTo=%q", switchedTo)
 	}
-	tab2X := ansi.StringWidth(topPlain[:tab2Byte])
-	handled, _ := p.HandleMouse(tea.Mouse{X: tab2X + 1, Y: 0, Button: tea.MouseLeft}, false, false)
-	if !handled || switchedTo != "t2" {
-		t.Fatalf("click on tab 2: handled=%v switchedTo=%q", handled, switchedTo)
-	}
+	_ = newTabCalled
+}
 
-	// Click on [+] button in OmniBar row 0
-	plusByte := strings.Index(topPlain, "[+]")
-	if plusByte < 0 {
-		t.Fatalf("could not locate [+] in %q", topPlain)
+// TestRenderChromeTabsAndHits pins the single chrome implementation the host
+// uses: the tab labels, the close affordances, the new-tab button and the
+// regions a click maps back to.
+func TestRenderChromeTabsAndHits(t *testing.T) {
+	tabs := []terminalpanel.TabInfo{
+		{ID: "t1", Title: "zsh", Active: true},
+		{ID: "t2", Title: "pigasus", Status: &rcterminal.ProgramStatus{State: "done"}},
 	}
-	plusX := ansi.StringWidth(topPlain[:plusByte])
-	handled, _ = p.HandleMouse(tea.Mouse{X: plusX + 1, Y: 0, Button: tea.MouseLeft}, false, false)
-	if !handled || !newTabCalled {
-		t.Fatalf("click on [+]: handled=%v newTabCalled=%v", handled, newTabCalled)
+	line, hits := terminalpanel.RenderChrome(terminalpanel.ChromeState{
+		Tabs:  tabs,
+		Width: 80,
+		Hint:  "Alt+N:New",
+	})
+	plain := ansi.Strip(line)
+	if !strings.Contains(plain, "1:zsh") || !strings.Contains(plain, "2:pigasus •") {
+		t.Fatalf("chrome is missing tab labels or the completion indicator: %q", plain)
 	}
-
-	// Open menu and verify session metadata moved into menu header
-	p.SetMenuOpen(true)
-	menuFrame := ansi.Strip(p.Render())
-	if !strings.Contains(menuFrame, "Terminal Menu") || !strings.Contains(menuFrame, "80x23") || !strings.Contains(menuFrame, "cwd: /Users/gear/GitHub/openagy") {
-		t.Fatalf("expected session metadata inside menu:\n%s", menuFrame)
+	if !strings.Contains(line, "\x1b[1m\x1b[38;2;133;153;0m") {
+		t.Fatalf("completed tab is not highlighted: %q", line)
+	}
+	if w := ansi.StringWidth(line); w != 80 {
+		t.Fatalf("chrome width = %d, want the full 80 columns", w)
+	}
+	var switchIDs, closeIDs []string
+	newTab := false
+	var menuHit *terminalpanel.ChromeHit
+	for i := range hits {
+		hit := hits[i]
+		switch hit.Kind {
+		case terminalpanel.ChromeSwitchTab:
+			switchIDs = append(switchIDs, hit.ID)
+		case terminalpanel.ChromeCloseTab:
+			closeIDs = append(closeIDs, hit.ID)
+		case terminalpanel.ChromeNewTab:
+			newTab = true
+		case terminalpanel.ChromeOpenMenu:
+			h := hit
+			menuHit = &h
+		}
+	}
+	if strings.Join(switchIDs, ",") != "t1,t2" {
+		t.Fatalf("switch regions = %v, want both tabs", switchIDs)
+	}
+	if strings.Join(closeIDs, ",") != "t1,t2" {
+		t.Fatalf("close regions = %v, want both tabs", closeIDs)
+	}
+	if !newTab {
+		t.Fatal("chrome has no new-tab region")
+	}
+	if menuHit == nil {
+		t.Fatal("chrome has no menu region")
+	}
+	if gotW, wantW := menuHit.EndX-menuHit.StartX, ansi.StringWidth("[≡ Menu]"); gotW != wantW {
+		t.Fatalf("menu hit width = %d, want %d", gotW, wantW)
+	}
+	openLine, _ := terminalpanel.RenderChrome(terminalpanel.ChromeState{
+		Tabs:     tabs,
+		Width:    80,
+		Hint:     "Alt+N:New",
+		MenuOpen: true,
+	})
+	if !strings.Contains(openLine, "\x1b[7m[≡ Menu]") {
+		t.Fatalf("MenuOpen=true did not highlight menu button: %q", openLine)
+	}
+	// Regions are ordered left to right and never overlap.
+	for i := 1; i < len(hits); i++ {
+		if hits[i].StartX < hits[i-1].EndX {
+			t.Fatalf("chrome regions overlap: %+v then %+v", hits[i-1], hits[i])
+		}
 	}
 }
 

@@ -1247,21 +1247,15 @@ func (m *RootModel) updateKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.prompt.enterBurstCount = 0
 	}
 
-	// A composer selection owns Ctrl+C: it copies the selected text and
-	// the press is not the exit chord.
-	//
-	// agy 1.5.17 gives the prompt box's mouse selection three keys —
-	// "`Ctrl+C` copy, and `Ctrl+X` cut without overwriting your clipboard
-	// on release". Before this, Ctrl+C always ran cli.escape and armed
-	// the two-step exit even with text highlighted, so a highlighted
-	// range could not be copied at all.
+	// A composer selection owns Ctrl+C before Vim or exit handling sees it.
+	// Other modifiers keep the existing editor and keybinding routes.
 	if key.Code == 'c' && key.Mod.Contains(tea.ModCtrl) && !key.Mod.Contains(tea.ModAlt) &&
 		m.prompt.HasInputSelection() && !m.hasActiveModal() &&
 		m.overlays.panel.kind != panelregistry.Terminal {
 		if text, ok := m.prompt.CopyInputSelection(); ok {
 			m.display.exitConfirm = false
 			_ = clipboard.Write(text)
-			return m, m.copySelectionCmd(text)
+			return m, m.copyInputSelectionCmd(text)
 		}
 		m.ResetInputSelection()
 		return m, nil

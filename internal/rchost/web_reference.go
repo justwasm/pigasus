@@ -42,11 +42,15 @@ type originPolicySetter interface {
 // read then carries the hub identity, and the backend serves the flag
 // set that carries the desktop features — the voice input, the jetbox
 // terminal, the aux pane redesign. See internal/auth's package comment
-// for the measurement.
-func buildWebDispatcher(cwd, addr string, sess *remotecontrol.SessionState, referenceBackend string, desktop bool) (remotetransport.Dispatcher, *refbackend.Process, string, error) {
+// for the measurement. Live only enables the local voice UI flags; it does
+// not change that identity or authorize an upstream voice service.
+func buildWebDispatcher(cwd, addr string, sess *remotecontrol.SessionState, referenceBackend string, desktop, live bool) (remotetransport.Dispatcher, *refbackend.Process, string, error) {
 	ref := strings.TrimSpace(referenceBackend)
+	if live && ref != "" {
+		return nil, nil, "", cli.ExitCodeError(1, "Error: --live/--voice requires the local RPC backend; cannot combine with --reference-backend")
+	}
 	if ref == "" {
-		disp, err := buildServeDispatcher(cwd, addr, sess, "", desktopMendelUserAgent(desktop))
+		disp, err := buildServeDispatcherWithOptions(cwd, addr, sess, "", desktopMendelUserAgent(desktop), serveDispatcherOptions{liveVoice: live})
 		if err != nil {
 			return nil, nil, "", err
 		}

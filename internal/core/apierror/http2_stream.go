@@ -74,9 +74,9 @@ func HTTP2StreamReset(err error) StreamResetKind {
 func streamResetRetryable(code http2.ErrCode) bool {
 	switch code {
 	case http2.ErrCodeInternal, // peer-side fault we cannot influence
-		http2.ErrCodeRefusedStream, // the spec's "not processed, try again"
-		http2.ErrCodeCancel,        // the peer abandoned the stream
-		http2.ErrCodeStreamClosed,  // the peer closed it before the body ended
+		http2.ErrCodeRefusedStream,   // the spec's "not processed, try again"
+		http2.ErrCodeCancel,          // the peer abandoned the stream
+		http2.ErrCodeStreamClosed,    // the peer closed it before the body ended
 		http2.ErrCodeEnhanceYourCalm: // rate limiting
 		return true
 	}

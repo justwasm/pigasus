@@ -253,6 +253,7 @@ func TestCompactSizeColumnIsAdaptive(t *testing.T) {
 		})
 	}
 }
+
 // TestCompactDedupRule pins the per-field rule recovered from the reference.
 //
 // 【一手】 Recovered from two real conversations compacted by agy 1.5.20 and
@@ -270,8 +271,8 @@ func TestCompactDedupRule(t *testing.T) {
 	// 0x92 0x01, with the payload length following.
 	mk := func(f16, f18 []byte) []byte {
 		var out []byte
-		out = append(out, 0x08, 0x01)                      // field 1 varint, filler
-		out = append(out, 0x82, 0x01, byte(len(f16)))      // field 16
+		out = append(out, 0x08, 0x01)                 // field 1 varint, filler
+		out = append(out, 0x82, 0x01, byte(len(f16))) // field 16
 		out = append(out, f16...)
 		if f18 != nil {
 			out = append(out, 0x92, 0x01, byte(len(f18))) // field 18

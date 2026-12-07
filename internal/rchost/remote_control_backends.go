@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/justwasm/pigasus/actor"
 	"github.com/justwasm/pigasus/agentbrowser"
 	"github.com/justwasm/pigasus/internal/app/session/convstore"
 	"github.com/justwasm/pigasus/internal/cli"
@@ -16,6 +17,7 @@ import (
 	"github.com/justwasm/pigasus/internal/features/auth"
 	"github.com/justwasm/pigasus/internal/features/models"
 	"github.com/justwasm/pigasus/internal/features/models/catalog"
+	"github.com/justwasm/pigasus/internal/infra/backend/backendselect"
 	"github.com/justwasm/pigasus/internal/remotecontrol"
 	"github.com/justwasm/pigasus/internal/remotecontrol/cascades"
 )
@@ -25,6 +27,15 @@ import (
 var BackendPicker = func(modelName string) backend.Client {
 	return backend.NewMock()
 }
+
+// armRequestRecording is the dispatcher constructors' one call site for the
+// opt-in request recorder (backendselect.EnableRecording).
+//
+// It is a variable so a test can observe that the constructor reaches it: the
+// sync.Once inside EnableRecording makes "was it armed here?" unobservable
+// once any other test in the package has armed the process already, so a test
+// that only checked RecordingEnabled would pass for the wrong reason.
+var armRequestRecording = backendselect.EnableRecording
 
 // BackendPickerErr is BackendPicker with the error a missing model carries.
 //
@@ -52,7 +63,18 @@ var BackendPickerErr = func(modelName string) (backend.Client, error) {
 // dispatcher's three LanguageServerService RPCs serve, so the IDE half
 // (the Web UI's window) and the agent half (the turn's
 // `webview_browser` tool) meet in one place.
-func buildHostMessageBackend(workspace, modelName string, broker *agentbrowser.Broker) cascades.Backend {
+// hostObservers carries the optional observation seams a host wires into the
+// message backend. The zero value runs turns unobserved, and the diagnostics
+// surface then reports the facts it would have carried as uncaptured.
+type hostObservers struct {
+	// Request receives the provider projection at each model call.
+	Request func(conversationID string, req actor.GenerateRequest, contextWindow int)
+	// Execution receives the turn facts the diagnostics surface reports:
+	// turn boundaries, provider usage and applied checkpoints.
+	Execution func(conversationID string, ev remotecontrol.DiagnosticsExecution)
+}
+
+func buildHostMessageBackend(workspace, modelName string, broker *agentbrowser.Broker, observers hostObservers) cascades.Backend {
 	// A model that cannot be served is reported to the turn, not papered over
 	// with the mock. The error is carried on a client whose Turn fails with it,
 	// so the user sees the model's name in the turn's error rather than a
@@ -61,23 +83,23 @@ func buildHostMessageBackend(workspace, modelName string, broker *agentbrowser.B
 	if beErr != nil {
 		be = backend.NewFailing(beErr)
 	}
-	return &remotecontrol.ActorBackend{
-		SessionFactory: NewRemoteCascadeSession(
-			RemoteCascadeOptions{
-				Backend: be,
-				BackendFactory: func(m string) backend.Client {
-					c, err := BackendPickerErr(resolveModelName(m))
-					if err != nil {
-						return backend.NewFailing(err)
-					}
-					return c
-				},
-				Workspace: workspace,
-				AgentDir:  auth.AntigravityHome(),
-				Browser:   broker,
+	return newRemoteSubagentBackend(
+		RemoteCascadeOptions{
+			Backend:          be,
+			ObserveRequest:   observers.Request,
+			ObserveExecution: observers.Execution,
+			BackendFactory: func(m string) backend.Client {
+				c, err := BackendPickerErr(resolveModelName(m))
+				if err != nil {
+					return backend.NewFailing(err)
+				}
+				return c
 			},
-		),
-	}
+			Workspace: workspace,
+			AgentDir:  auth.AntigravityHome(),
+			Browser:   broker,
+		},
+	)
 }
 
 // resolveModelName returns the model a turn runs on: the model's own id
@@ -172,41 +194,48 @@ func hostListModels(backend, filter, defaultModel string) ([]remotecontrol.Model
 			Backend:         chosen,
 			EffortSupported: true,
 			Default:         isDef,
+			EffortGroup:     models.BaseModelID(e.ID),
+			DefaultEffort:   catalog.ResolveDefaultEffort(catalog.BaseModelEfforts[models.BaseModelID(e.ID)]),
 		})
 	}
 
 	// Configured models follow.
-	for _, m := range models.TierRows(models.CachedRegistry().List()) {
-		label := strings.TrimSpace(m.DisplayName)
-		if label == "" {
-			label = m.Name
-		}
-		isDef := false
-		if !defaultSet {
-			isDef = strings.EqualFold(m.Name, targetDefault) || strings.EqualFold(label, targetDefault)
-			if isDef {
-				defaultSet = true
+	for _, base := range models.CachedRegistry().List() {
+		for _, m := range models.EffortTierRows(base) {
+			label := strings.TrimSpace(m.DisplayName)
+			if label == "" {
+				label = m.Name
 			}
+			isDef := false
+			if !defaultSet {
+				isDef = strings.EqualFold(m.Name, targetDefault) || strings.EqualFold(label, targetDefault)
+				if isDef {
+					defaultSet = true
+				}
+			}
+			out = append(out, remotecontrol.ModelInfo{
+				ID:               m.Name,
+				Label:            label,
+				Backend:          "gateway",
+				EffortSupported:  effortSupportedOrDefault(m.EffortSupported),
+				Default:          isDef,
+				EffortGroup:      base.Name,
+				EffortGroupLabel: base.DisplayName,
+				DefaultEffort:    models.DefaultEffort(base),
+				SupportsImages:   m.SupportsImages,
+				// The model's own attributes, as the configuration states
+				// them. A model that says nothing carries nothing, and the
+				// Web UI's picker falls back to its own defaults.
+				SupportedMimeTypes:         m.SupportedMimeTypes,
+				Disabled:                   m.Disabled,
+				QuotaInfo:                  m.QuotaInfo,
+				SupportsThoughtCirculation: m.SupportsThoughtCirculation,
+				ModelURL:                   m.ModelURL,
+				ModelID:                    m.ExternalModelName,
+				TagTitle:                   m.TagTitle,
+				TagDescription:             m.TagDescription,
+			})
 		}
-		out = append(out, remotecontrol.ModelInfo{
-			ID:              m.Name,
-			Label:           label,
-			Backend:         "gateway",
-			EffortSupported: effortSupportedOrDefault(m.EffortSupported),
-			Default:         isDef,
-			SupportsImages:  m.SupportsImages,
-			// The model's own attributes, as the configuration states
-			// them. A model that says nothing carries nothing, and the
-			// Web UI's picker falls back to its own defaults.
-			SupportedMimeTypes:         m.SupportedMimeTypes,
-			Disabled:                   m.Disabled,
-			QuotaInfo:                  m.QuotaInfo,
-			SupportsThoughtCirculation: m.SupportsThoughtCirculation,
-			ModelURL:                   m.ModelURL,
-			ModelID:                    m.ExternalModelName,
-			TagTitle:                   m.TagTitle,
-			TagDescription:             m.TagDescription,
-		})
 	}
 	if len(out) == 0 {
 		return remotecontrol.DefaultModelInfo, nil

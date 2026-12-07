@@ -284,6 +284,7 @@ func TestTheMendelAnswerDesktopOfflineGuaranteesDesktopFlags(t *testing.T) {
 		"enable-audio-transcription": false,
 		"enable-jetbox-terminal-v2":  false,
 		"enable-aux-pane-redesign":   false,
+		"enable-git-vcs-ui":          false,
 	}
 
 	for _, e := range ans.ExperimentConfig.Experiments {

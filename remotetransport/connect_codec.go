@@ -18,7 +18,7 @@
 // take the identical code path.
 //
 // Evidence:
-//   - out/ide-language-server/extract_ls_protoset.py 【一手】
+//   - scripts/re/extract_ls_frontend.py 【一手】
 //   - the CLI web bundle's "[XChannelTransport] Unary mode: binary
 //     (proto)" log line, observed live in the cloud remote-control page
 package remotetransport

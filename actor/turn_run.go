@@ -36,6 +36,9 @@ type turnRun struct {
 	// rejectedRetry reports that a provider rejection was already answered
 	// with a checkpoint in this turn.
 	rejectedRetry bool
+	// retryStep reports that a history-limit refusal arrived while the stream
+	// was open and the context has been folded, so the step runs again.
+	retryStep bool
 }
 
 // beginTurn arms a turn: it rejects one cancelled while queued, builds the turn

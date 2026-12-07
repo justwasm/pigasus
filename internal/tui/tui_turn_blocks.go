@@ -347,8 +347,8 @@ func (m *RootModel) installTaskNotifier() {
 				Priority: n.Priority,
 				At:       n.At,
 			})
-			if m.turn.prog != nil {
-				m.turn.prog.Send(taskNotificationMsg{})
+			if m.turn.CanSend() {
+				m.turn.Send(taskNotificationMsg{})
 			}
 		})
 		return
@@ -358,8 +358,8 @@ func (m *RootModel) installTaskNotifier() {
 	}
 	shell.SetTaskNotifier(func(n shell.TaskNotification) {
 		m.tasks.inbox.Add(n)
-		if m.turn.prog != nil {
-			m.turn.prog.Send(taskNotificationMsg{})
+		if m.turn.CanSend() {
+			m.turn.Send(taskNotificationMsg{})
 		}
 	})
 }
@@ -575,8 +575,8 @@ func (m *RootModel) notifySubagentMessage(sender, content string) {
 			Priority: shell.TaskPriorityHigh,
 			At:       time.Now(),
 		})
-		if m.turn.prog != nil {
-			m.turn.prog.Send(taskNotificationMsg{})
+		if m.turn.CanSend() {
+			m.turn.Send(taskNotificationMsg{})
 		}
 		return
 	}
@@ -589,8 +589,8 @@ func (m *RootModel) notifySubagentMessage(sender, content string) {
 		Priority: shell.TaskPriorityHigh,
 		At:       time.Now(),
 	})
-	if m.turn.prog != nil {
-		m.turn.prog.Send(taskNotificationMsg{})
+	if m.turn.CanSend() {
+		m.turn.Send(taskNotificationMsg{})
 	}
 }
 

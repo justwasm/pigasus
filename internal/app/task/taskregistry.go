@@ -148,9 +148,8 @@ func (t *Task) Clone() *Task {
 	return &cp
 }
 
-// Registry is the singleton-ish table of tasks for one process. The
-// cmd/wagyu binary wires one Registry into Subagent and one Registry
-// into the runMode, so they share the same view of "what's running".
+// Registry tracks the tasks owned by one runtime. Interactive TUI roots each
+// allocate their own registry; standalone compatibility callers may share one.
 type Registry struct {
 	mu sync.Mutex
 	// seq is a monotonic counter used to mint IDs when the caller

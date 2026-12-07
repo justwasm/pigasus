@@ -73,7 +73,7 @@ func TestCheck_AgentPluginsNameGrammar(t *testing.T) {
 
 func TestCheck_LogoTypeErrorStopsScanning(t *testing.T) {
 	got := check(t, fstest.MapFS{
-		"plugin.json": file(`{"name":"ok-plugin","logo":5}`),
+		"plugin.json":             file(`{"name":"ok-plugin","logo":5}`),
 		"skills/ignored/SKILL.md": file("not frontmatter\n"),
 	}, "plugin.json")
 	if got.ManifestOK {

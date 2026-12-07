@@ -432,9 +432,9 @@ func TestRoutingScenarios(t *testing.T) {
 		{
 			// An empty pool answers with no account and says why — the policy
 			// never invents an account that is not there.
-			ID:   "empty-pool-answers-nothing",
-			Name: "空池不产出账号并说明原因",
-			cfg:  pooledCfg(0.5).Normalised(),
+			ID:     "empty-pool-answers-nothing",
+			Name:   "空池不产出账号并说明原因",
+			cfg:    pooledCfg(0.5).Normalised(),
 			states: nil,
 			pin:    "",
 			check: func(t *testing.T, d Decision) {

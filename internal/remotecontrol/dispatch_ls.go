@@ -104,9 +104,8 @@ type lsSendUserCascadeMessageParams struct {
 	// so the message request is the only place the choice survives.
 	CascadeConfig lsCascadeConfig `json:"cascadeConfig"`
 	// DeliveryStrategy says what the server does with the message
-	// when a turn is already in flight: hold it until that turn ends
-	// (WHEN_IDLE), or interrupt the turn and send it now
-	// (NEXT_INVOCATION).
+	// when a turn is already in flight: every strategy waits for the
+	// running executor. WHEN_IDLE additionally waits for full idleness.
 	//
 	// 【反编译】 exa.language_server_pb.SendUserCascadeMessageRequest:
 	// delivery_strategy = 22, of type
@@ -126,9 +125,9 @@ func (d *Dispatcher) routeLanguageServerCascadeMethods(ctx context.Context, meth
 	case "CancelCascade":
 		return d.handleLSCancelCascade(params)
 	case "SendAllQueuedMessages":
-		return d.handleLSSendAllQueuedMessages(params)
+		return lsDeprecatedQueueRPC()
 	case "DeleteQueuedUserInputStep":
-		return d.handleLSDeleteQueuedUserInputStep(params)
+		return lsDeprecatedQueueRPC()
 	case "DeleteAgentMessage":
 		// The IDE's own name for dropping a queued message: it
 		// carries the pending message's id and the conversation it
@@ -178,8 +177,9 @@ func (d *Dispatcher) routeLanguageServerCascadeMethods(ctx context.Context, meth
 		return d.handleLSJetboxWriteSummary(params)
 	case "RequestAgentStatePageUpdate", "requestAgentStatePageUpdate":
 		return d.handleLSRequestAgentStatePageUpdate(params)
-	case "JetboxDeleteSummary",
-		"UpdateConversationAnnotations", "RecordAnalyticsEvent":
+	case "UpdateConversationAnnotations", "updateConversationAnnotations":
+		return d.handleLSUpdateConversationAnnotations(params)
+	case "JetboxDeleteSummary", "RecordAnalyticsEvent":
 		return map[string]any{}, nil, true
 	case "RecordError":
 		return d.handleLSRecordError(params)
@@ -265,7 +265,10 @@ func (d *Dispatcher) handleLSStartCascade(params json.RawMessage) (any, *rpc.Err
 	}
 	// Seed the trajectory so the StreamAgentStateUpdates stream can
 	// find it even when the client subscribes before it sends.
-	d.trajectories.Get(c.ID)
+	traj := d.trajectories.Get(c.ID)
+	if projectID := strings.TrimSpace(c.ProjectID); projectID != "" {
+		traj.SetMetadata(map[string]any{"projectId": projectID})
+	}
 	return map[string]any{
 		"cascadeId":      c.ID,
 		"cascade_id":     c.ID,
@@ -352,15 +355,10 @@ func (d *Dispatcher) handleLSSendUserCascadeMessage(ctx context.Context, params 
 	} else if model := d.lsCascadeConfigModel(req.CascadeConfig); model != "" {
 		c.Model = model
 	}
-	// The client's own copy of the conversation, when it sent one: the host's
-	// store is only as good as its reach, and the client ran the conversation.
-	if turns := lsHistoryFromRequest(req.CascadeConfig); len(turns) > 0 {
-		c.HistoryTurns = turns
-	}
 	if !ok {
 		return nil, &rpc.ErrorBody{Code: rpc.ErrCodeCascadeNotFound, Message: "Cascade not found", Data: cascadeID}, true
 	}
-	return d.admitLSCascadeMessage(ctx, c, text, images, req.DeliveryStrategy)
+	return d.admitLSCascadeMessage(ctx, c, text, images, req.DeliveryStrategy, lsHistoryFromRequest(req.CascadeConfig))
 }
 
 // lsGRPCStatusInternal is codes.Internal (13): the gRPC status a failed turn
@@ -426,7 +424,7 @@ func (d *Dispatcher) handleLSCancelCascade(params json.RawMessage) (any, *rpc.Er
 // The message that finds the conversation idle runs right away, and the
 // request waits for the turn — and for every message the queue hands
 // it afterwards.
-func (d *Dispatcher) admitLSCascadeMessage(ctx context.Context, c *cascades.Cascade, text string, images []cascades.Image, strategy lsDeliveryStrategy) (any, *rpc.ErrorBody, bool) {
+func (d *Dispatcher) admitLSCascadeMessage(ctx context.Context, c *cascades.Cascade, text string, images []cascades.Image, strategy lsDeliveryStrategy, history []cascades.HistoryTurn) (any, *rpc.ErrorBody, bool) {
 	traj := d.trajectories.Get(c.ID)
 	if traj == nil {
 		return nil, &rpc.ErrorBody{Code: -32603, Message: "Internal error", Data: "no trajectory store"}, true
@@ -435,6 +433,7 @@ func (d *Dispatcher) admitLSCascadeMessage(ctx context.Context, c *cascades.Casc
 		ID:       traj.nextPendingID(),
 		Text:     text,
 		Images:   images,
+		History:  history,
 		Strategy: strategy,
 		Step:     lsEncodeUserInputStep(text, true, time.Now()),
 	}
@@ -529,6 +528,9 @@ func (d *Dispatcher) runLSTurn(ctx context.Context, c *cascades.Cascade, msg lsQ
 	defer cancel()
 	p := &sendRemoteAgentCascadeMessageParams{Text: msg.Text}
 	prompt := buildSendPrompt(c, p)
+	// Web trajectories and their execution tools use the cascade ID as the
+	// conversation identity, including the first turn before any reply exists.
+	prompt.ConversationID = c.ID
 	// The pictures the user attached ride with the turn: they are
 	// part of the message, not of the conversation around it.
 	prompt.Images = msg.Images
@@ -537,11 +539,19 @@ func (d *Dispatcher) runLSTurn(ctx context.Context, c *cascades.Cascade, msg lsQ
 	// one conversation, not one context per message. The store is the
 	// source of truth — the same file the sidebar reads — and the turn
 	// that runs now is appended to it when it ends.
-	turns := lsConversationHistory(c.ID)
-	if sent := c.HistoryTurns; len(sent) > 0 {
-		// The client that ran the conversation is the better source: its copy
-		// does not depend on this host's store reach.
-		turns = sent
+	turns, err := lsConversationHistory(c.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(turns) == 0 && len(msg.History) > 0 {
+		// A client snapshot only bootstraps a conversation missing locally.
+		// Persist it before execution so future requests/restarts retain it.
+		turns = msg.History
+		if !d.cfg.StatelessMode {
+			if err := lsImportHistory(c, turns); err != nil {
+				return nil, err
+			}
+		}
 	}
 	prompt.History = turns
 	opts := buildSendOptions(p)
@@ -629,6 +639,11 @@ func (d *Dispatcher) lsStoreTurn(c *cascades.Cascade, text string, steps []convs
 	}
 	if err := convstore.AppendConversationSteps(c.ID, workspace, stored); err != nil {
 		log.Printf("remotecontrol: store conversation %s: %v", c.ID, err)
+	}
+	if projectID := strings.TrimSpace(c.ProjectID); projectID != "" {
+		if err := convstore.SetConversationProject(c.ID, projectID); err != nil {
+			log.Printf("remotecontrol: store project %s for %s: %v", projectID, c.ID, err)
+		}
 	}
 }
 
@@ -720,6 +735,10 @@ func (d *Dispatcher) handleLSSetUserInfo(params json.RawMessage) (any, *rpc.Erro
 // The emit callback is called once per frame; the dispatcher owns the
 // frame cadence. DispatchStream returns when ctx is done.
 func (d *Dispatcher) DispatchStream(ctx context.Context, method string, payload string, emit func(json.RawMessage) error) (bool, error) {
+	if canonical, ok := remoteAgentMethods[method]; ok && canonical == "WatchAgentRemoteSession" {
+		_, e, _ := d.routeRemoteAgentMethods(ctx, method, json.RawMessage(payload))
+		return true, e
+	}
 	switch method {
 	case "StreamAgentStateUpdates", "streamAgentStateUpdates":
 		return d.streamAgentStateUpdates(ctx, payload, emit)
@@ -740,7 +759,7 @@ func (d *Dispatcher) DispatchStream(ctx context.Context, method string, payload 
 	case "WatchDirectory", "watchDirectory":
 		return d.streamWatchDirectory(ctx)
 	case "WatchVersionControlState", "watchVersionControlState":
-		return d.streamWatchVersionControlState(ctx, emit)
+		return d.streamReviewVersionControlState(ctx, payload, emit)
 	case "JetboxSubscribeToGcertState", "jetboxSubscribeToGcertState":
 		return d.streamJetboxSubscribeToGcertState(ctx, emit)
 	case "StreamTerminalOutput", "streamTerminalOutput":
@@ -809,6 +828,9 @@ func (d *Dispatcher) streamAgentStateUpdates(ctx context.Context, payload string
 		<-ctx.Done()
 		return true, nil
 	}
+	if handled, err := d.streamSubagentState(ctx, conversationID, emit); handled {
+		return true, err
+	}
 	traj := d.trajectories.Get(conversationID)
 	if traj == nil {
 		return true, errors.New("no trajectory store")
@@ -820,7 +842,7 @@ func (d *Dispatcher) streamAgentStateUpdates(ctx context.Context, payload string
 	// update is the pagination that follows it — and so does the
 	// clone.
 	traj.Seed(lsStoredSteps(conversationID))
-	snap := traj.Snapshot()
+	snap := d.lsWorkspaceSnapshot(traj.Snapshot())
 	if err := emitLSFrame(emit, snap); err != nil {
 		return true, err
 	}
@@ -838,7 +860,7 @@ func (d *Dispatcher) streamAgentStateUpdates(ctx context.Context, payload string
 			if ctx.Err() != nil {
 				return true, nil
 			}
-			nextSnap := traj.Snapshot()
+			nextSnap := d.lsWorkspaceSnapshot(traj.Snapshot())
 			if lsTaskRefsEqual(snap.BackgroundTasks, nextSnap.BackgroundTasks) {
 				continue
 			}
@@ -851,7 +873,7 @@ func (d *Dispatcher) streamAgentStateUpdates(ctx context.Context, payload string
 		if version == snap.Version {
 			continue
 		}
-		snap = traj.Snapshot()
+		snap = d.lsWorkspaceSnapshot(traj.Snapshot())
 		if err := emitLSFrame(emit, snap); err != nil {
 			return true, err
 		}

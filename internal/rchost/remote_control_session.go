@@ -18,6 +18,7 @@ import (
 	"github.com/justwasm/pigasus/internal/app/prompt/agyprompt"
 	"github.com/justwasm/pigasus/internal/app/session/setup"
 	"github.com/justwasm/pigasus/internal/app/subagenttools"
+	taskregistry "github.com/justwasm/pigasus/internal/app/task"
 	"github.com/justwasm/pigasus/internal/app/toolrunner"
 	"github.com/justwasm/pigasus/internal/app/tools/surface"
 	"github.com/justwasm/pigasus/internal/app/tools/tasks"
@@ -33,14 +34,22 @@ import (
 )
 
 type RemoteCascadeOptions struct {
-	Backend        backend.Client
-	BackendFactory func(string) backend.Client
-	Workspace      string
-	AgentDir       string
-	Browser        *agentbrowser.Broker
+	SubagentRegistry func(string) (*subagenttools.Registry, *taskregistry.Registry)
+	Backend          backend.Client
+	BackendFactory   func(string) backend.Client
+	Workspace        string
+	AgentDir         string
+	Browser          *agentbrowser.Broker
 	// InteractionHost answers ask_question / ask_permission from the
 	// remote transport. Nil keeps the tools' headless behaviour.
 	InteractionHost interaction.Host
+	// ObserveRequest receives the actual provider projection at each model call.
+	// Observers must not mutate the request or interrupt the turn.
+	ObserveRequest func(conversationID string, req actor.GenerateRequest, contextWindow int)
+	// ObserveExecution receives the execution facts the diagnostics surface
+	// reports (turn boundaries, provider usage, applied checkpoints). Nil leaves
+	// the surface reporting those facts as uncaptured.
+	ObserveExecution func(conversationID string, ev remotecontrol.DiagnosticsExecution)
 }
 
 type browserActorTool struct {
@@ -94,7 +103,7 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 	if be == nil {
 		be = backend.NewMock()
 	}
-	provider := agentturn.NewBackendProviderAdapter(be, modelName)
+	var provider actor.Provider = agentturn.NewBackendProviderAdapter(be, modelName)
 
 	convID := s.prompt.ConversationID
 	if convID == "" {
@@ -105,7 +114,11 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 	catalog := surface.RuntimeCatalog(s.opts.Workspace)
 	surface.ConfigureConversation(catalog, convID)
 	surface.ConfigureImageGenerator(catalog, imageProvider)
-	if host := s.opts.InteractionHost; host != nil {
+	host := interaction.HostFrom(ctx)
+	if host == nil {
+		host = s.opts.InteractionHost
+	}
+	if host != nil {
 		// The interactive tools are the only ones that need the
 		// transport: re-register them so their calls park on the host
 		// instead of answering for themselves.
@@ -114,7 +127,19 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 		catalog.Register(&tasks.AskCustomPermission{Host: host})
 	}
 	catalogTools := agenttools.MainAgentTools(catalog)
+	var subRegistry *subagenttools.Registry
+	var subTasks *taskregistry.Registry
+	if s.opts.SubagentRegistry != nil {
+		subRegistry, subTasks = s.opts.SubagentRegistry(convID)
+	}
+	permPolicy := setup.PolicyFrom("", false)
 	subTools := subagenttools.Tools(subagenttools.Deps{
+		PermissionGateFor: func(worktree string) subagenttools.BeforeToolCallGate {
+			return &remoteSubagentGate{policy: &permPolicy, host: host, workspace: worktree, conversationID: convID}
+		},
+		SystemPrompt:   func() string { return buildRemoteSystemPrompt(s.opts.Workspace, s.opts.AgentDir, convID) },
+		Registry:       subRegistry,
+		Tasks:          subTasks,
 		Provider:       provider,
 		Backend:        be,
 		Model:          modelName,
@@ -157,9 +182,27 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 	// Measured 2026-12-01: `remote-control serve` never called
 	// `setup.PolicyFrom` at all; only the agent server did. The daemon was
 	// serving turns with no policy in the picture.
-	permPolicy := setup.PolicyFrom("", false)
 	allTools = agentturn.GateTools(allTools, &permPolicy)
 
+	var decls []actor.ToolDefinition
+	for _, t := range allTools {
+		decls = append(decls, t.Definition())
+	}
+	toolDecls, _ := json.Marshal(decls)
+	policy := checkpoint.New(checkpoint.Config{
+		Model:            modelName,
+		SystemPrompt:     sysPrompt,
+		ToolDeclarations: toolDecls,
+		Backend:          s.opts.Backend,
+		BackendFor:       s.opts.BackendFactory,
+	})
+
+	defer policy.Close()
+
+	if s.opts.ObserveRequest != nil {
+		// Children share the underlying provider, not this conversation's capture.
+		provider = &observingProvider{Provider: provider, conversationID: convID, observe: s.opts.ObserveRequest, contextWindow: func() int { return policy.Limit().ContextWindow }}
+	}
 	act, err := actor.Spawn(actor.Config{
 		ID: convID,
 		Default: actor.TurnConfig{
@@ -177,19 +220,6 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 
 	seedCascadeHistory(act, s.prompt.History)
 
-	var decls []actor.ToolDefinition
-	for _, t := range allTools {
-		decls = append(decls, t.Definition())
-	}
-	toolDecls, _ := json.Marshal(decls)
-	policy := checkpoint.New(checkpoint.Config{
-		Model:            modelName,
-		SystemPrompt:     sysPrompt,
-		ToolDeclarations: toolDecls,
-		Backend:          s.opts.Backend,
-		BackendFor:       s.opts.BackendFactory,
-	})
-
 	events <- remotecontrol.SessionEvent{Type: remotecontrol.SessionEventStart}
 
 	var replyBuf strings.Builder
@@ -198,15 +228,29 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 	turnDone := make(chan struct{})
 	var turnDoneOnce sync.Once
 	signalDone := func() { turnDoneOnce.Do(func() { close(turnDone) }) }
+	s.reportTurnStart(convID)
 	turn, startErr := act.StartTurn(ctx, actor.TurnRequest{
 		Prompt: promptText,
 		TurnConfig: actor.TurnConfig{
 			Checkpoint: func(stepCtx context.Context, probe actor.CheckpointProbe) (actor.CheckpointDecision, error) {
-				return policy.BeforeStep(stepCtx, act, probe)
+				decision, err := policy.BeforeStep(stepCtx, act, probe)
+				if err == nil && decision.Apply && s.opts.ObserveExecution != nil {
+					s.opts.ObserveExecution(convID, remotecontrol.DiagnosticsExecution{
+						Kind: remotecontrol.DiagnosticsCompactionApplied,
+						Compaction: &remotecontrol.DiagnosticsCompaction{
+							Reason:       decision.Reason,
+							TokensBefore: decision.TokensBefore,
+							TokensAfter:  decision.TokensAfter,
+							Model:        decision.Model,
+						},
+					})
+				}
+				return decision, err
 			},
 		},
 	})
 	if startErr != nil {
+		s.reportTurnEnd(convID, nil, startErr)
 		events <- remotecontrol.SessionEvent{
 			Type:  remotecontrol.SessionEventError,
 			Error: startErr,
@@ -217,7 +261,6 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 
 	go func() {
 		defer close(drainDone)
-		defer policy.Close()
 		for ev := range turn.Events() {
 			switch ev.Type {
 			case actor.EventDelta:
@@ -240,6 +283,18 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 				}
 			case actor.EventUsage:
 				if ev.Usage != nil {
+					if s.opts.ObserveExecution != nil {
+						s.opts.ObserveExecution(convID, remotecontrol.DiagnosticsExecution{
+							Kind: remotecontrol.DiagnosticsUsageReported,
+							Usage: &remotecontrol.DiagnosticsUsage{
+								PromptTokens:     ev.Usage.PromptTokens,
+								CompletionTokens: ev.Usage.OutputTokens,
+								TotalTokens:      ev.Usage.TotalTokens,
+								ReasoningTokens:  ev.Usage.ThoughtsTokens,
+								CachedTokens:     ev.Usage.CachedTokens,
+							},
+						})
+					}
 					events <- remotecontrol.SessionEvent{
 						Type: remotecontrol.SessionEventUsage,
 						Usage: &remotecontrol.SessionUsage{
@@ -376,6 +431,8 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 	act.Close()
 	<-drainDone
 
+	s.reportTurnEnd(convID, turn, nil)
+
 	stopReason := cascades.StopReasonEndTurn
 	events <- remotecontrol.SessionEvent{
 		Type:       remotecontrol.SessionEventDone,
@@ -391,41 +448,57 @@ func (s *remoteCascadeSession) Send(ctx context.Context, promptText string, even
 	return []remotecontrol.SessionMessage{msg}, nil
 }
 
+// reportTurnStart records that a turn began, for the diagnostics surface.
+//
+// It is reported before the turn is started, not after: a turn that never got
+// going is still a turn the user asked for, and the surface has to be able to
+// say so instead of showing nothing happened.
+func (s *remoteCascadeSession) reportTurnStart(convID string) {
+	if s.opts.ObserveExecution == nil {
+		return
+	}
+	s.opts.ObserveExecution(convID, remotecontrol.DiagnosticsExecution{Kind: remotecontrol.DiagnosticsTurnStarted})
+}
+
+// reportTurnEnd records how a turn finished. startErr is the failure that kept
+// the turn from starting; otherwise the handle carries the outcome.
+func (s *remoteCascadeSession) reportTurnEnd(convID string, turn *actor.TurnHandle, startErr error) {
+	if s.opts.ObserveExecution == nil {
+		return
+	}
+	ev := remotecontrol.DiagnosticsExecution{Kind: remotecontrol.DiagnosticsTurnEnded, Status: remotecontrol.DiagnosticsTurnCompleted}
+	switch {
+	case startErr != nil:
+		ev.Status, ev.Err = remotecontrol.DiagnosticsTurnFailed, startErr
+	case turn != nil && turn.Err() != nil:
+		ev.Err = turn.Err()
+		ev.Status = remotecontrol.DiagnosticsTurnFailed
+		if errors.Is(ev.Err, actor.ErrTurnCancelled) || errors.Is(ev.Err, context.Canceled) {
+			ev.Status = remotecontrol.DiagnosticsTurnCancelled
+		}
+	}
+	s.opts.ObserveExecution(convID, ev)
+}
+
 func seedCascadeHistory(act *actor.Actor, turns []cascades.HistoryTurn) {
 	if act == nil || len(turns) == 0 {
 		return
 	}
-	traj := act.Trajectory()
-	var current *actor.TurnRecord
+	messages := make([]actor.ConversationMessage, 0, len(turns))
 	for _, t := range turns {
-		if strings.EqualFold(strings.TrimSpace(t.Role), "assistant") {
-			if current != nil && current.FinalOutput == "" {
-				current.FinalOutput = t.Text
-				traj.AddTurn(current)
-				current = nil
-			} else {
-				tr := &actor.TurnRecord{
-					ID:          fmt.Sprintf("hist_%d", time.Now().UnixNano()),
-					Input:       "",
-					FinalOutput: t.Text,
-					Status:      "done",
-				}
-				traj.AddTurn(tr)
-			}
-		} else {
-			if current != nil {
-				traj.AddTurn(current)
-			}
-			current = &actor.TurnRecord{
-				ID:     fmt.Sprintf("hist_%d", time.Now().UnixNano()),
-				Input:  t.Text,
-				Status: "done",
-			}
+		switch strings.ToLower(strings.TrimSpace(t.Role)) {
+		case "tool":
+			messages = append(messages,
+				actor.ConversationMessage{Role: actor.RoleAssistant, ToolCalls: []actor.ToolCall{{ID: t.ToolID, Name: t.ToolName, Input: t.ToolArgs}}},
+				actor.ConversationMessage{Role: actor.RoleTool, Content: t.Text, ToolCallID: t.ToolID, ToolName: t.ToolName},
+			)
+		case "assistant":
+			messages = append(messages, actor.ConversationMessage{Role: actor.RoleAssistant, Content: t.Text})
+		default:
+			messages = append(messages, actor.ConversationMessage{Role: actor.RoleUser, Content: t.Text})
 		}
 	}
-	if current != nil {
-		traj.AddTurn(current)
-	}
+	act.Trajectory().SeedHistory(messages)
 }
 
 func NewRemoteCascadeSession(opts RemoteCascadeOptions) remotecontrol.SessionFactory {

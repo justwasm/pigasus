@@ -397,7 +397,7 @@ func RenderList(w io.Writer, rows []Info, opts ListOptions) {
 	// prints a 3-wide cell (`ID   SIZE`) while a real 36-character UUID prints
 	// 36 (`ID                                    SIZE`). A fixed width is wrong in
 	// both directions on both columns.
-	idWidth := 2 // len("ID")
+	idWidth := 2   // len("ID")
 	sizeWidth := 4 // len("SIZE")
 	for _, r := range rows[:limit] {
 		if n := len(r.ID); n > idWidth {

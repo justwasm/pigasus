@@ -64,6 +64,20 @@ func (r *turnRun) stepOnce() bool {
 	sr := r.beginStep(steer, recovery)
 	r.consume(stream, sr, stepCtx, stepCancel)
 
+	if r.retryStep {
+		// The provider refused the request for carrying too much history, and
+		// the refusal arrived inside an open stream. The context is already
+		// folded, so the refused step is discarded and the same step runs again
+		// on the new context: the retry regenerates whatever this one produced,
+		// and a refusal is a request-validation failure that carries nothing.
+		//
+		// This is deliberately not the interrupted path below: no continuation
+		// copy is queued, because nothing was interrupted.
+		r.retryStep = false
+		r.finalizeStep(sr, stepOutcome{dropCalls: true, dropIfEmpty: true})
+		return true
+	}
+
 	if sr.interrupted {
 		// Keep the partial step, so the model and the user see the same text,
 		// then continue the same turn with the recovery instruction.
@@ -263,6 +277,14 @@ func (r *turnRun) streamError(err error, stepCtx context.Context) bool {
 	case stepCtx.Err() != nil:
 		// Step generation was cut short by a steering interruption; the turn
 		// itself is healthy, so the step is simply finished.
+	case r.recoverRejectedCall(err):
+		// The history-limit refusal can also arrive after the stream opened: the
+		// gateway reports a refused request as an SSE error frame, and xingchi's
+		// Responses endpoint answers `response.failed` with
+		// `context_length_exceeded` on an already-open 200 stream. The policy
+		// folded the context, so the step is retried rather than failing a turn
+		// whose only problem was the size of what it sent.
+		r.retryStep = true
 	case shouldRecover(r.cfg, err):
 		if r.depth < maxRecoveries(r.cfg) {
 			return true

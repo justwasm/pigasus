@@ -98,8 +98,8 @@ func (m *RootModel) armRenameFocus() {
 		return
 	}
 	cmd := m.overlays.panel.rn.Focus()
-	if cmd != nil && m.turn.prog != nil {
-		m.turn.prog.Send(cmd)
+	if cmd != nil && m.turn.CanSend() {
+		m.turn.Send(cmd)
 	}
 }
 

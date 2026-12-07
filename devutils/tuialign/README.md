@@ -137,6 +137,12 @@ Inside live mode:
 
 ---
 
+## Trace 辅助诊断
+
+画面无法解释的鼠标、复制和键盘协议问题，可按 [TRACE.md](TRACE.md) 使用
+`TEA_TRACE` 和现有 `PIGASUS_BIN` 启动包装采集证据；无需新增 DSL 或改变默认报告。
+trace 不等于物理按键已被终端转发，也不等于系统剪切板已更新。
+
 ## 4. Scenario DSL (`.align`) Reference
 
 | Command | Description | Example |

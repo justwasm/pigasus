@@ -127,8 +127,8 @@ func (m *RootModel) slashBattle(args string) (bool, tea.Cmd) {
 
 	panel := m.ensureBattlePanel()
 	m.agents.battle.Manager.OnUpdate(func(snap battlemode.SessionSnapshot) {
-		if m.turn.prog != nil {
-			m.turn.prog.Send(battlepanel.MsgSnapshot{Snapshot: snap})
+		if m.turn.CanSend() {
+			m.turn.Send(battlepanel.MsgSnapshot{Snapshot: snap})
 		}
 	})
 
@@ -154,8 +154,8 @@ func (m *RootModel) slashBattle(args string) (bool, tea.Cmd) {
 	runner := m.battleArmRunner()
 	go func() {
 		_ = mgr.Run(ctx, task, runner)
-		if m.turn.prog != nil {
-			m.turn.prog.Send(battlepanel.MsgSnapshot{Snapshot: mgr.Snapshot()})
+		if m.turn.CanSend() {
+			m.turn.Send(battlepanel.MsgSnapshot{Snapshot: mgr.Snapshot()})
 		}
 	}()
 

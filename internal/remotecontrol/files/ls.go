@@ -4,8 +4,10 @@ package files
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -43,6 +45,18 @@ func LSRoute(s LSSeams, method string, params json.RawMessage) (any, *rpc.ErrorB
 	return handler(s, params)
 }
 
+// lsReadError preserves the JSON-RPC envelope while exposing the actual file error to Connect clients.
+func lsReadError(err error) *rpc.ErrorBody {
+	status := 13
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		status = 5
+	case errors.Is(err, fs.ErrPermission):
+		status = 7
+	}
+	return &rpc.ErrorBody{Code: -32004, Status: status, Message: "Not found", Data: err.Error()}
+}
+
 func handleLSStatUri(s LSSeams, params json.RawMessage) (any, *rpc.ErrorBody, bool) {
 	var req struct {
 		URI string `json:"uri"`
@@ -53,7 +67,7 @@ func handleLSStatUri(s LSSeams, params json.RawMessage) (any, *rpc.ErrorBody, bo
 	p := ParseURIPath(req.URI)
 	fi, err := s.FS.Stat(p)
 	if err != nil {
-		return nil, &rpc.ErrorBody{Code: -32004, Message: "Not found", Data: err.Error()}, true
+		return nil, lsReadError(err), true
 	}
 	// The reference's own answer is
 	// {"fileType":"FILE_TYPE_FILE","modTime":"2026-10-26T13:47:00.907136440Z",
@@ -78,7 +92,7 @@ func handleLSReadDir(s LSSeams, params json.RawMessage) (any, *rpc.ErrorBody, bo
 	p := ParseURIPath(req.URI)
 	entries, err := s.FS.ReadDir(p)
 	if err != nil {
-		return nil, &rpc.ErrorBody{Code: -32004, Message: "Not found", Data: err.Error()}, true
+		return nil, lsReadError(err), true
 	}
 	resEntries := make([]map[string]any, 0, len(entries))
 	for _, e := range entries {
@@ -131,12 +145,12 @@ func handleLSReadFile(s LSSeams, params json.RawMessage) (any, *rpc.ErrorBody, b
 	p := ParseURIPath(req.URI)
 	f, err := s.FS.Open(p)
 	if err != nil {
-		return nil, &rpc.ErrorBody{Code: -32004, Message: "Not found", Data: err.Error()}, true
+		return nil, lsReadError(err), true
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, &rpc.ErrorBody{Code: -32004, Message: "Not found", Data: err.Error()}, true
+		return nil, lsReadError(err), true
 	}
 	size := fi.Size()
 	limit := lsReadChunkBytes

@@ -37,6 +37,10 @@ func RunWeb(j *cli.JetskiCLI, args cli.WebArgs) error {
 		return cli.ExitCodeError(1, "Error: --api-only and --ui-only cannot be used together")
 	}
 
+	if args.Live && args.UiOnly {
+		return cli.ExitCodeError(1, "Error: --live/--voice requires the local RPC backend; cannot combine with --ui-only")
+	}
+
 	addr := resolveWebAddr(args)
 
 	cwd := args.Workspace
@@ -62,7 +66,7 @@ func RunWeb(j *cli.JetskiCLI, args cli.WebArgs) error {
 	} else {
 		// The web command registers no cloud instance, so the remote
 		// control info answers with the local placeholder id.
-		disp, refProc, refBase, err = buildWebDispatcher(cwd, addr, sess, args.ReferenceBackend, args.Desktop)
+		disp, refProc, refBase, err = buildWebDispatcher(cwd, addr, sess, args.ReferenceBackend, args.Desktop, args.Live)
 		if err != nil {
 			return err
 		}
@@ -132,12 +136,13 @@ func RunWeb(j *cli.JetskiCLI, args cli.WebArgs) error {
 	seed := originpolicy.OriginPolicy{}
 	voiceSvc := buildHostVoiceService(cwd, token)
 	srv, err := remotetransport.NewTCPServer(context.Background(), disp, remotetransport.TCPConfig{
-		Addr:         addr,
-		Path:         "/rpc",
-		OriginPolicy: &seed,
-		WebUIHandler: webUI,
-		VoiceHandler: voiceSvc,
-		CSRFToken:    token,
+		Addr:               addr,
+		Path:               "/rpc",
+		OriginPolicy:       &seed,
+		WebUIHandler:       webUI,
+		DiagnosticsHandler: diagnosticsHandlerForDispatcher(disp),
+		VoiceHandler:       voiceSvc,
+		CSRFToken:          token,
 	})
 	if err != nil {
 		fmt.Fprintf(j.ErrOut, "pigasus web: failed to bind %s: %v\n", addr, err)
@@ -168,6 +173,9 @@ func RunWeb(j *cli.JetskiCLI, args cli.WebArgs) error {
 	}
 	fmt.Fprintf(j.Out, "pigasus web: server listening on %s%s\n", srv.Addr().String(), modeTag)
 	fmt.Fprintf(j.Out, "  - Workspace:   %s\n", cwd)
+	if args.Live {
+		fmt.Fprintln(j.Out, "  - Live voice:  experimental UI enabled; backend credentials and service access are still required")
+	}
 
 	if args.ApiOnly {
 		fmt.Fprintf(j.Out, "  - Connect-RPC: http://127.0.0.1:%s/exa.language_server_pb.LanguageServerService/\n", portStr)

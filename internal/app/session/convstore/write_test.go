@@ -1,6 +1,7 @@
 package convstore
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -346,5 +347,60 @@ func TestConversationsFTS_InteropWithAgyResume(t *testing.T) {
 	_ = db.QueryRow(`SELECT count(*) FROM conversations_fts WHERE conversation_id = ?`, convID).Scan(&count)
 	if count != 0 {
 		t.Errorf("conversations_fts count after remove = %d, want 0", count)
+	}
+}
+
+// TestConversationProjectUpdatePreservesMetadata checks both durable project fields and unrelated blob fields.
+func TestConversationProjectUpdatePreservesMetadata(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("ANTIGRAVITY_HOME", root)
+	const id = "project-metadata"
+	if err := SaveConversation(id, "/workspace/project", []Step{{Type: StepUserInput, Status: 3, Text: "Keep context"}}); err != nil {
+		t.Fatal(err)
+	}
+	path := ConversationPath(id)
+	db, err := sql.Open("sqlite3", "file:"+path+"?mode=rwc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var before []byte
+	if err := db.QueryRow(`SELECT data FROM trajectory_metadata_blob WHERE id='main'`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	withExtra := append(append([]byte(nil), before...), encodeProtoField(99, 2, []byte("preserve me"))...)
+	if _, err := db.Exec(`UPDATE trajectory_metadata_blob SET data=? WHERE id='main'`, withExtra); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetConversationProject(id, "workspace-project"); err != nil {
+		t.Fatal(err)
+	}
+	var after []byte
+	if err := db.QueryRow(`SELECT data FROM trajectory_metadata_blob WHERE id='main'`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if got := protoText(protoFields(after), 18); got != "workspace-project" {
+		t.Fatalf("project = %q", got)
+	}
+	if got := protoText(protoFields(after), 99); got != "preserve me" {
+		t.Fatal("unrelated metadata lost")
+	}
+	rows, err := ListSummaries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.ConversationID == id && row.ProjectID != "workspace-project" {
+			t.Fatalf("summary project = %q", row.ProjectID)
+		}
+	}
+	if err := SetConversationProject(id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT data FROM trajectory_metadata_blob WHERE id='main'`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if got := protoText(protoFields(after), 18); got != "workspace-project" {
+		t.Fatal("empty update erased explicit project")
 	}
 }

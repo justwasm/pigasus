@@ -341,6 +341,10 @@ func DesktopExperiments() []Experiment {
 			Source:    experimentSourceLanguageServer,
 		},
 		{
+			KeyString: "enable-git-vcs-ui",
+			Source:    experimentSourceLanguageServer,
+		},
+		{
 			KeyString: "enable-split-view",
 			Source:    experimentSourceLanguageServer,
 		},
@@ -404,19 +408,7 @@ func Answer(ctx context.Context, userAgent string) Flags {
 		experiments = append(experiments, DesktopExperiments()...)
 	}
 	remote := RemoteExperiments(liveExperiments(ctx, userAgent))
-	if len(remote) > 0 {
-		remoteKeys := make(map[string]bool, len(remote))
-		for _, r := range remote {
-			remoteKeys[r.KeyString] = true
-		}
-		filtered := make([]Experiment, 0, len(experiments))
-		for _, e := range experiments {
-			if !remoteKeys[e.KeyString] {
-				filtered = append(filtered, e)
-			}
-		}
-		experiments = append(filtered, remote...)
-	}
+	experiments = mergeExperiments(experiments, remote)
 	meshReady := webRTCMeshEnabled()
 	return Flags{
 		ExperimentConfig: ExperimentConfig{
@@ -424,4 +416,36 @@ func Answer(ctx context.Context, userAgent string) Flags {
 		},
 		WebRTCMeshReady: &meshReady,
 	}
+}
+
+// WithLiveVoice enables the local Live and audio transcription UI gates after remote defaults are merged.
+// This changes only presentation flags; upstream authentication is unchanged.
+func WithLiveVoice(flags Flags) Flags {
+	var experiments []Experiment
+	for _, key := range []string{"enable-voice-relay", "enable-voice-remote-control", "enable-audio-transcription"} {
+		experiments = append(experiments, Experiment{
+			KeyString: key,
+			Source:    experimentSourceLanguageServer,
+		})
+	}
+	flags.ExperimentConfig.Experiments = mergeExperiments(flags.ExperimentConfig.Experiments, experiments)
+	return flags
+}
+
+// mergeExperiments replaces matching keys while preserving unrelated flags and order.
+func mergeExperiments(base, overrides []Experiment) []Experiment {
+	if len(overrides) == 0 {
+		return base
+	}
+	keys := make(map[string]bool, len(overrides))
+	for _, experiment := range overrides {
+		keys[experiment.KeyString] = true
+	}
+	merged := make([]Experiment, 0, len(base)+len(overrides))
+	for _, experiment := range base {
+		if !keys[experiment.KeyString] {
+			merged = append(merged, experiment)
+		}
+	}
+	return append(merged, overrides...)
 }

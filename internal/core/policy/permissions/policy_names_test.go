@@ -34,11 +34,11 @@ func TestDecideNamesJudgesBothSpellings(t *testing.T) {
 // direction: a rule that permits the call under one spelling permits it.
 func TestDecideNamesHonoursAnAllowUnderEitherSpelling(t *testing.T) {
 	p := Policy{
-		Mode:   ModePlan,
+		Mode: ModePlan,
 		// Strict is deliberately NOT set: this test is about the two spellings
 		// of a tool name. With strict on, every undecided call becomes ask and
 		// the spelling under test stops being observable.
-		Allow:  []Rule{{Tool: "write_to_file", Pattern: "/tmp/"}},
+		Allow: []Rule{{Tool: "write_to_file", Pattern: "/tmp/"}},
 	}
 
 	// Plan mode refuses a file edit — unless a rule allows it.

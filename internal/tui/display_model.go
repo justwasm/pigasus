@@ -28,7 +28,8 @@ type DisplayModel struct {
 	exitConfirmAt time.Time
 	// transientNotice is a temporary notification (e.g. "Copied...",
 	// permission reloaded, etc.) that the status line temporarily yields to.
-	transientNotice string
+	transientNotice    string
+	transientNoticeGen uint64
 	// verbosity overrides the settings.json verbosity when non-empty.
 	verbosity string
 	// quotaFrame is the /usage quota spinner frame.

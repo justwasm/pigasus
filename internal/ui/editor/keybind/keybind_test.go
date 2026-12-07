@@ -330,6 +330,9 @@ func TestKeyString_SpecialAndSymbolKeys(t *testing.T) {
 		{tea.Key{Code: '=', Mod: tea.ModCtrl}, "ctrl+="},
 		{tea.Key{Code: '_', Mod: tea.ModCtrl}, "ctrl+_"},
 		{tea.Key{Code: ' ', Mod: tea.ModCtrl}, "ctrl+space"},
+		{tea.Key{Code: 'c', Mod: tea.ModSuper}, "super+c"},
+		{tea.Key{Code: 'c', Mod: tea.ModMeta}, "meta+c"},
+		{tea.Key{Code: 'c', Mod: tea.ModHyper}, "hyper+c"},
 		{tea.Key{Code: tea.KeySpace}, "space"},
 	}
 
@@ -337,6 +340,26 @@ func TestKeyString_SpecialAndSymbolKeys(t *testing.T) {
 		got := KeyString(c.key)
 		if got != c.want {
 			t.Errorf("KeyString(%+v) = %q, want %q", c.key, got, c.want)
+		}
+	}
+}
+
+// TestActionForKeyPreservesEnhancedModifiers prevents desktop chords from
+// becoming plain-key or Ctrl-only actions when a terminal forwards them.
+func TestActionForKeyPreservesEnhancedModifiers(t *testing.T) {
+	bindings := &Keybindings{actionKeys: map[string][]string{
+		"plain":      {"c"},
+		"cli.escape": {"ctrl+c"},
+	}}
+	if got := bindings.ActionForKey(tea.Key{Code: 'c', Mod: tea.ModCtrl}); got != "cli.escape" {
+		t.Fatalf("Ctrl+C action = %q, want cli.escape", got)
+	}
+	for _, mod := range []tea.KeyMod{tea.ModSuper, tea.ModMeta, tea.ModHyper} {
+		for _, extra := range []tea.KeyMod{0, tea.ModCtrl} {
+			key := tea.Key{Code: 'c', Mod: mod | extra}
+			if got := bindings.ActionForKey(key); got != "" {
+				t.Errorf("%s action = %q, want no unmodified binding", KeyString(key), got)
+			}
 		}
 	}
 }

@@ -307,7 +307,7 @@ func TestLogsViewArgumentRoutes(t *testing.T) {
 	}{
 		{"", landing},
 		{"prompt", debugpanel.ViewWire},
-		{"wire", debugpanel.ViewWire},
+		{"wire", debugpanel.ViewWireHistory},
 		{"payload", debugpanel.ViewWire},
 		{"traj", debugpanel.ViewTrajectory},
 		{"trajectory", debugpanel.ViewTrajectory},
@@ -385,22 +385,22 @@ func TestLogsWireArgumentRendersThroughTheViewport(t *testing.T) {
 	if !m.openSlashPanelArgs("debug", "wire") {
 		t.Fatal("/logs wire was refused")
 	}
-	if got := m.debugPanel().View(); got != debugpanel.ViewWire {
-		t.Fatalf("/logs wire opened the %v view, want Wire", got)
+	if got := m.debugPanel().View(); got != debugpanel.ViewWireHistory {
+		t.Fatalf("/logs wire opened the %v view, want Wire history", got)
 	}
 
 	view := ansi.Strip(m.View().Content)
 	// The view bar is the frame's first row; a frame clipped from the top
 	// would lose it and the tab names with it.
-	for _, want := range []string{"Logs", "Prompt", "Trajectory", "current host prompt projection", "systemInstruction", "tools"} {
+	for _, want := range []string{"Logs", "Prompt", "Trajectory", "Wire", "Wire history", "history unavailable", "No retained model calls"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("rendered /logs wire is missing %q:\n%s", want, view)
 		}
 	}
-	// The log file's own badge belongs to the other view; finding it here
-	// would mean the frame drew two views at once.
-	if strings.Contains(view, "Pigasus Session Logs") {
-		t.Errorf("rendered /logs wire also drew the Logs view:\n%s", view)
+	// The prompt projection heading belongs to the Prompt view; finding it
+	// here would mean the frame drew two views at once.
+	if strings.Contains(view, "current host prompt projection") {
+		t.Errorf("rendered /logs wire also drew the Prompt projection:\n%s", view)
 	}
 }
 

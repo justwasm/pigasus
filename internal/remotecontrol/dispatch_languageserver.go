@@ -35,6 +35,9 @@ import (
 // routeLanguageServerMethods handles LanguageServerService methods
 // from the Web UI. Returns ok=true if method was handled.
 func (d *Dispatcher) routeLanguageServerMethods(ctx context.Context, method string, params json.RawMessage) (any, *rpc.ErrorBody, bool) {
+	if r, e, ok := d.routeRemoteAgentMethods(ctx, method, params); ok {
+		return r, e, true
+	}
 	// The Web UI's conversation loop has its own table (dispatch_ls.go).
 	if r, e, ok := d.routeLanguageServerCascadeMethods(ctx, method, params); ok {
 		return r, e, true
@@ -101,7 +104,11 @@ func (d *Dispatcher) routeLanguageServerMethods(ctx context.Context, method stri
 		// and a `webrtcMeshReady` boolean; the dashboard's host page
 		// reads the answer with JSON.parse and decides from it
 		// whether the WebRTC mesh is on. See the mendel package.
-		return mendel.Answer(ctx, d.cfg.MendelUserAgent), nil, true
+		answer := mendel.WithGitReview(mendel.Answer(ctx, d.cfg.MendelUserAgent))
+		if d.cfg.LiveVoice {
+			answer = mendel.WithLiveVoice(answer)
+		}
+		return answer, nil, true
 	case "SetMendelFlagOverrides", "setMendelFlagOverrides":
 		return map[string]any{}, nil, true
 	case "GetDefaultProjectDir", "getDefaultProjectDir":

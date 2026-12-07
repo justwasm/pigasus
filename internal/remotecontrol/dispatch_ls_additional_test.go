@@ -18,15 +18,17 @@ func TestLSAdditionalMethodsCoverage(t *testing.T) {
 	ctx := context.Background()
 
 	testCases := []struct {
-		name     string
-		checkKey string
+		name          string
+		checkKey      string
+		invalidParams bool
+		unsupported   bool
 	}{
 		// VCS
-		{name: "GitStage"},
-		{name: "GitCommit", checkKey: "commitId"},
-		{name: "GitPush", checkKey: "pushMode"},
-		{name: "GetCommitDetails", checkKey: "changedFiles"},
-		{name: "GenerateCommitMessage", checkKey: "commitMessage"},
+		{name: "GitStage", invalidParams: true},
+		{name: "GitCommit", invalidParams: true},
+		{name: "GitPush", invalidParams: true},
+		{name: "GetCommitDetails", invalidParams: true},
+		{name: "GenerateCommitMessage", unsupported: true},
 		{name: "GetWorkspaceChangelists", checkKey: "workspaces"},
 
 		// Code Search & Context
@@ -92,6 +94,18 @@ func TestLSAdditionalMethodsCoverage(t *testing.T) {
 			ans, rpcErr, ok := d.routeLanguageServerMethods(ctx, tc.name, nil)
 			if !ok {
 				t.Fatalf("method %s was not handled", tc.name)
+			}
+			if tc.unsupported {
+				if rpcErr == nil || rpcErr.Status != 12 {
+					t.Fatalf("method %s must report unsupported: %v", tc.name, rpcErr)
+				}
+				return
+			}
+			if tc.invalidParams {
+				if rpcErr == nil || rpcErr.Code != -32602 {
+					t.Fatalf("method %s must reject missing VCS parameters: %v", tc.name, rpcErr)
+				}
+				return
 			}
 			if rpcErr != nil {
 				t.Fatalf("method %s returned error: %v", tc.name, rpcErr)
@@ -173,9 +187,13 @@ func TestTCPServer_EndToEndWiringForAdditionalMethods(t *testing.T) {
 				t.Fatalf("POST: %v", err)
 			}
 			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
+			wantStatus := http.StatusOK
+			if m == "GitStage" || m == "GitCommit" {
+				wantStatus = http.StatusBadRequest
+			}
+			if resp.StatusCode != wantStatus {
 				body, _ := io.ReadAll(resp.Body)
-				t.Fatalf("status = %d, body = %s", resp.StatusCode, string(body))
+				t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, wantStatus, string(body))
 			}
 		})
 
@@ -192,12 +210,16 @@ func TestTCPServer_EndToEndWiringForAdditionalMethods(t *testing.T) {
 				t.Fatalf("POST: %v", err)
 			}
 			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
+			wantStatus := http.StatusOK
+			if m == "GitStage" || m == "GitCommit" {
+				wantStatus = http.StatusBadRequest
+			}
+			if resp.StatusCode != wantStatus {
 				body, _ := io.ReadAll(resp.Body)
-				t.Fatalf("status = %d, body = %s", resp.StatusCode, string(body))
+				t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, wantStatus, string(body))
 			}
 			body, _ := io.ReadAll(resp.Body)
-			if len(body) > 0 {
+			if resp.StatusCode == http.StatusOK && len(body) > 0 {
 				if _, err := codec.DecodeResponse(m, body); err != nil {
 					t.Fatalf("failed to decode binary proto response for %s: %v", m, err)
 				}

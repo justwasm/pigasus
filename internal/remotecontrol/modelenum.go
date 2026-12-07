@@ -8,7 +8,7 @@
 //
 // The table below is the enum the IDE's own Web UI ships. It was
 // extracted from the FileDescriptorProto the frontend bundle embeds
-// (out/ide-language-server/extract_ls_descriptor.py) — the bytes the
+// (scripts/re/extract_ls_frontend.py) — the bytes the
 // shipped UI parses, so it is first-hand evidence.
 //
 // Two kinds of entries:

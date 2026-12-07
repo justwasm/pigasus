@@ -7,12 +7,14 @@
 // the clone's copy of the page next to the reference's answers would
 // mix two products.
 //
-// Two paths stay with the clone:
+// These paths stay with the clone:
 //
 //   - `/__agy/*` — the endpoints the bundle itself calls: the sign-in
 //     status, the debug log, the account switcher's API. They belong
 //     to the process the browser talks to, not to the reference.
-//   - everything else — the reference's assets.
+//   - `/debug` and `/debug/*` — the clone's diagnostic workbench.
+//
+// Everything else uses the reference's assets.
 package rchost
 
 import (
@@ -43,7 +45,7 @@ func (h *referenceAssetsHandler) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "no handler", http.StatusInternalServerError)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, cloneEndpointPrefix) {
+	if strings.HasPrefix(r.URL.Path, cloneEndpointPrefix) || r.URL.Path == "/debug" || strings.HasPrefix(r.URL.Path, "/debug/") {
 		if h.clone != nil {
 			h.clone.ServeHTTP(w, r)
 			return

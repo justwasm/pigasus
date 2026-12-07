@@ -21,6 +21,21 @@ func TestHistoryLimitIsTheMeasuredRejection(t *testing.T) {
 	}
 }
 
+// TestHistoryLimitRecognisesContextLengthExceeded pins the second measured
+// token: the OpenAI Responses/Completions code for the same condition, seen on
+// the same endpoint failing whole web turns (2026-12-06 session log).
+func TestHistoryLimitRecognisesContextLengthExceeded(t *testing.T) {
+	// The exact envelope the gateway turns into an HTTPError, from the log.
+	body := `{"type":"response.failed","response":{"status":"failed","error":{"type":"invalid_request_error","param":"input","code":"context_length_exceeded","message":"Your input exceeds the context window of this model."}}}`
+	err := &HTTPError{StatusCode: http.StatusBadRequest, Body: []byte(body)}
+	if !err.IsHistoryLimit() {
+		t.Fatal("context_length_exceeded was not recognised")
+	}
+	if !IsHistoryLimitErr(fmt.Errorf("remotecontrol: turn failed\ngateway: upstream 400: %w", err)) {
+		t.Fatal("a wrapped context_length_exceeded was not recognised")
+	}
+}
+
 // TestHistoryLimitNeedsA4xx pins the status gate: a 5xx that happened to carry
 // the token is a transient failure, and compacting on it would replace history
 // for nothing.

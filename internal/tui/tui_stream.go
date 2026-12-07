@@ -107,6 +107,7 @@ func (m *RootModel) turnEngine() agentturn.Engine {
 // workspace moves.
 func (m *RootModel) localTurnEnv(ctx context.Context, model string) (agentturn.Env, func()) {
 	be := m.turn.backend
+	backendFor := m.turn.backendFor
 	extras, closeSub := m.subAgentExtras(ctx, be, model)
 	// Read the live sections here, on the caller's goroutine: the engine
 	// consumes the closure on the turn's goroutine, and the registries below
@@ -122,13 +123,9 @@ func (m *RootModel) localTurnEnv(ctx context.Context, model string) (agentturn.E
 		execModel = em
 	}
 	return agentturn.Env{
-		Backend: be,
-		BackendFor: func(name string) backend.Client {
-			if m.turn.backendFor != nil {
-				return m.turn.backendFor(name)
-			}
-			return nil
-		},
+		ConversationID:          m.session.conversationID,
+		Backend:                 be,
+		BackendFor:              backendFor,
 		Model:                   model,
 		SystemPrompt:            m.systemPrompt(),
 		Tools:                   m.tools.decls,
@@ -186,9 +183,9 @@ func (m *RootModel) checkpointSnapshot() checkpoint.Snapshot {
 // collector is the one place that knows how a frame becomes a row. One
 // collector serves both, so the two paths cannot render differently.
 type turnCollector struct {
-	// prog is the running program the rows are posted to. It is nil
-	// when there is no program — the collector still counts the turn.
-	prog *tea.Program
+	// send is the host's message sink: prog.Send when the model owns its
+	// program, and the embedding host's own sink otherwise.
+	send func(tea.Msg)
 
 	// reply is the answer as it arrived, and reasoning the thinking.
 	reply     strings.Builder
@@ -234,6 +231,14 @@ func (c *turnCollector) thinkingDuration() time.Duration {
 	return d
 }
 
+// emit posts a row to the host, if one is attached.
+func (c *turnCollector) emit(msg tea.Msg) {
+	if c == nil || c.send == nil {
+		return
+	}
+	c.send(msg)
+}
+
 // text renders a text delta.
 func (c *turnCollector) text(s string) {
 	if s == "" {
@@ -241,9 +246,7 @@ func (c *turnCollector) text(s string) {
 	}
 	c.freezeThinking()
 	c.reply.WriteString(s)
-	if c.prog != nil {
-		c.prog.Send(backendChunkMsg(s))
-	}
+	c.emit(backendChunkMsg(s))
 }
 
 // thought renders a reasoning delta.
@@ -260,13 +263,9 @@ func (c *turnCollector) thoughtDelta(s string) {
 	}
 	if !c.thoughtSent {
 		c.thoughtSent = true
-		if c.prog != nil {
-			c.prog.Send(toolsteps.ThoughtStartMsg{})
-		}
+		c.emit(toolsteps.ThoughtStartMsg{})
 	}
-	if c.prog != nil {
-		c.prog.Send(toolsteps.ThoughtChunkMsg{Delta: s})
-	}
+	c.emit(toolsteps.ThoughtChunkMsg{Delta: s})
 }
 
 // tool renders a tool call's start, or its outcome.
@@ -282,16 +281,12 @@ func (c *turnCollector) tool(t *agentlink.Tool) {
 	args := json.RawMessage(t.Args)
 	switch t.Phase {
 	case agentlink.ToolStart:
-		if c.prog != nil {
-			c.prog.Send(toolsteps.ToolRunningMsg{Step: toolsteps.NewRunningStep(t.Name, args)})
-		}
+		c.emit(toolsteps.ToolRunningMsg{Step: toolsteps.NewRunningStep(t.Name, args)})
 	case agentlink.ToolEnd:
 		step := toolsteps.NewToolStep(t.Name, args, t.Result, t.Err).
 			WithTiming(t.StartedAt, t.FinishedAt, t.BatchSize, t.BatchIndex)
 		c.steps = append(c.steps, step)
-		if c.prog != nil {
-			c.prog.Send(toolsteps.ToolStepMsg{Step: step})
-		}
+		c.emit(toolsteps.ToolStepMsg{Step: step})
 	}
 }
 
@@ -306,9 +301,7 @@ func (c *turnCollector) compact(cm *agentlink.Compact) {
 	switch cm.Phase {
 	case agentlink.CompactStart:
 		c.compactStart = time.Now()
-		if c.prog != nil {
-			c.prog.Send(compactStartMsg{Reason: cm.Reason, StartedAt: c.compactStart})
-		}
+		c.emit(compactStartMsg{Reason: cm.Reason, StartedAt: c.compactStart})
 	case agentlink.CompactEnd:
 		ended := time.Now()
 		if !c.compactStart.IsZero() && cm.ElapsedMS > 0 {
@@ -336,22 +329,20 @@ func (c *turnCollector) compact(cm *agentlink.Compact) {
 				Summary:         cm.Summary,
 			})
 		}
-		if c.prog != nil {
-			c.prog.Send(compactEndMsg{
-				Reason:               cm.Reason,
-				EndedAt:              ended,
-				Summary:              cm.Summary,
-				Resume:               cm.Resume,
-				Steps:                cm.StepsSummarized,
-				KeepRecent:           cm.KeepRecent,
-				Strategy:             cm.Strategy,
-				SummaryModel:         cm.SummaryModel,
-				Sync:                 cm.Sync,
-				TokensBefore:         cm.TokensBefore,
-				EstimatedTokensAfter: cm.TokensAfter,
-				Aborted:              cm.Aborted,
-			})
-		}
+		c.emit(compactEndMsg{
+			Reason:               cm.Reason,
+			EndedAt:              ended,
+			Summary:              cm.Summary,
+			Resume:               cm.Resume,
+			Steps:                cm.StepsSummarized,
+			KeepRecent:           cm.KeepRecent,
+			Strategy:             cm.Strategy,
+			SummaryModel:         cm.SummaryModel,
+			Sync:                 cm.Sync,
+			TokensBefore:         cm.TokensBefore,
+			EstimatedTokensAfter: cm.TokensAfter,
+			Aborted:              cm.Aborted,
+		})
 	}
 }
 
@@ -362,39 +353,29 @@ func (c *turnCollector) notice(n *agentlink.Notice) {
 	}
 	switch n.Kind {
 	case agentlink.NoticeAutoCont:
-		if c.prog != nil {
-			c.prog.Send(autoContBannerMsg{depth: n.Depth, maxDepth: n.MaxDepth})
-		}
+		c.emit(autoContBannerMsg{depth: n.Depth, maxDepth: n.MaxDepth})
 	case agentlink.NoticeEligibility:
-		if c.prog != nil {
-			c.prog.Send(eligibilityNoticeMsg{Reason: n.Text, VerificationURL: n.URL})
-		}
+		c.emit(eligibilityNoticeMsg{Reason: n.Text, VerificationURL: n.URL})
 	case agentlink.NoticeError:
 		if c.err == nil && n.Text != "" {
 			c.err = errors.New(n.Text)
 		}
 	case agentlink.NoticeSteerApplied:
-		if c.prog != nil {
-			c.prog.Send(steerAppliedMsg{instruction: n.Text})
-		}
+		c.emit(steerAppliedMsg{instruction: n.Text})
 	case agentlink.NoticeModelRetry:
-		if c.prog != nil {
-			c.prog.Send(modelRetryStatusMsg{
-				attempt:       n.Attempt,
-				maxAttempts:   n.MaxAttempts,
-				retryAtUnixMS: n.RetryAtUnixMS,
-				reason:        clilog.Sanitize(n.Text),
-			})
-		}
+		c.emit(modelRetryStatusMsg{
+			attempt:       n.Attempt,
+			maxAttempts:   n.MaxAttempts,
+			retryAtUnixMS: n.RetryAtUnixMS,
+			reason:        clilog.Sanitize(n.Text),
+		})
 	case agentlink.NoticeFailover:
-		if c.prog != nil {
-			c.prog.Send(failoverNoticeMsg{
-				fromTarget: n.FromTarget,
-				toTarget:   n.ToTarget,
-				model:      n.Model,
-				text:       n.Text,
-			})
-		}
+		c.emit(failoverNoticeMsg{
+			fromTarget: n.FromTarget,
+			toTarget:   n.ToTarget,
+			model:      n.Model,
+			text:       n.Text,
+		})
 	}
 }
 
@@ -459,10 +440,10 @@ func (c *turnCollector) result(f agentlink.Frame) {
 // host translation seam: it converts the engine's frames into tea messages,
 // owns the turn's Tier-4 cancellation runtime and reports usage.
 func (m *RootModel) newTurnBridge() *EngineBridge {
-	return NewEngineBridge(BridgeOptions{
+	bridge := NewEngineBridge(BridgeOptions{
 		Engine:    m.turnEngine(),
 		Program:   m.turn.prog,
-		PromptMgr: DefaultPermissionPrompts,
+		PromptMgr: m.permissionPrompts(),
 		OnUsage:   m.recordTurnUsage,
 		OnFrame: func(f agentlink.Frame) {
 			if m.overlays.wireHUD != nil {
@@ -487,6 +468,10 @@ func (m *RootModel) newTurnBridge() *EngineBridge {
 		HookPost:     m.hookPostInvocation,
 		SessionEpoch: func() uint64 { return m.session.epoch() },
 	})
+	if m.turn.CanSend() {
+		bridge.SetSend(m.turn.send)
+	}
+	return bridge
 }
 
 // turnModel is the model the session's turns run under.// turnModel is the model the session's turns run under.

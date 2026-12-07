@@ -11,12 +11,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/justwasm/pigasus/internal/core/netproxy"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/justwasm/pigasus/internal/core/netproxy"
 
 	"github.com/justwasm/pigasus/internal/core/store"
 	"github.com/justwasm/pigasus/internal/features/auth"

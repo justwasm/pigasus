@@ -18,7 +18,7 @@
 //	the dispatcher's JSON  →  proto-JSON  →  binary protobuf
 //
 // Evidence:
-//   - out/ide-language-server/extract_ls_protoset.py 【一手】
+//   - scripts/re/extract_ls_frontend.py 【一手】
 //   - the CLI web bundle's "[XChannelTransport] Unary mode: binary
 //     (proto)" log line, observed live in the cloud remote-control page
 package lsproto
@@ -92,8 +92,7 @@ func (c *Codec) HasMethod(name string) bool {
 	return ok
 }
 
-// MethodCount returns the number of methods the service declares. The
-// reference's service has 356.
+// MethodCount returns the number of methods the service declares.
 func (c *Codec) MethodCount() int {
 	if c == nil {
 		return 0

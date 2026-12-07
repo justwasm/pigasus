@@ -120,7 +120,7 @@ func buildHostConfig(fs *flag.FlagSet, sess *remotecontrol.SessionState, sockPat
 		Conversations:           buildHostConversationStore(projStore),
 		AuthState:               authStateForCaller(),
 		DaemonMeta:              daemonMetaForCaller(transport, addr, "in-process"),
-		MessageBackend:          buildHostMessageBackend(cwd, flagStringValue(fs, "model"), broker),
+		MessageBackend:          buildHostMessageBackend(cwd, flagStringValue(fs, "model"), broker, hostObservers{}),
 		Browser:                 broker,
 		PermissionsStore:        buildHostPermissionStore(),
 		PluginsStore:            buildHostPluginStore(),

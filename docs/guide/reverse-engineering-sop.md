@@ -12,7 +12,7 @@
 | 目标组件 | 官方在线更新/抓取端点 | 默认提取目标目录 | 承载的关键一手契约 |
 |---|---|---|---|
 | **`agy` (CLI)** | `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{os}_{arch}.json`<br>（下载 GCS `cli_{os}_{arch}.tar.gz` 并比对 SHA-512） | `out/extracted-<version>/` | pclntab 符号、Prompt 模板、内置 Skill、Web 控制台前端资源、Cortex / RemoteAgent Protobuf 描述符 |
-| **`language_server` (IDE)** | Hub 释放列表：`https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/releases`<br>IDE 安装源：`https://antigravity-ide-auto-updater-974169037036.us-central1.run.app/api/update/{platformKey}/stable/latest` | `out/ide-language-server-<version>/`<br>(软链接 `out/ide-language-server`) | pclntab 符号、IDE 内嵌资源、LanguageServerService Protobuf 完整描述符集 (`.protoset`)、Actuator/SSH Bridge 核心 JS 逻辑 |
+| **`language_server` (App/Hub)** | App 自带 `app-update.yml` 声明的 Hub 更新源：`https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-{arm64\|x64}-mac.yml`；请求头 `x-app-version: 0.0.0` 获取完整 URL、大小与 SHA-512。独立 IDE 更新源不是 App 的分发源。 | `out/ide-language-server-<version>/`<br>(活动软链接 `out/ide-language-server`) | pclntab 符号、App 内嵌资源、LanguageServerService Protobuf 描述符集 (`.protoset`)、Electron 运行时 JS、App 身份及更新配置 |
 | **`localharness` (SDK)** | PyPI 官方发布 JSON API：`https://pypi.org/pypi/google-antigravity/json`<br>（直接获取多平台 wheel 下载 URL 并比对 SHA-256） | `out/localharness-<version>/`<br>(软链接 `out/localharness`) | 本地测试/执行 Harness 符号、GenAI 与 Localharness 交互 Protobuf 协议 (`*.proto`) |
 
 ---
@@ -54,7 +54,7 @@
 
 ## 4. 跨平台抓取与独立工具 (`scripts/re/fetch_binaries.py`)
 
-[scripts/re/fetch_binaries.py](file:///Users/gear/GitHub/openagy/scripts/re/fetch_binaries.py) 是专用于网络抓取 upstream 二进制的分发工具，完全支持跨平台下载：
+macOS App 下载和提取使用架构专属 Hub manifest；当前 Windows App 下载未实现，Linux 使用独立 Hub language_server 分发路径：
 
 ```bash
 # 抓取 Linux x86_64 版的 agy CLI
@@ -67,7 +67,7 @@ python3 scripts/re/fetch_binaries.py --target localharness --os linux --arch arm
 python3 scripts/re/fetch_binaries.py --target all --version 1.5.13
 ```
 
-所有抓取产物自动校验官方公布的校验和（SHA-512 / SHA-256），并缓存于 `.cache/upstream/` 中，下次运行秒级命中。
+所有抓取产物按对应官方元数据校验（CLI SHA-512、App SHA-512/大小、PyPI SHA-256），缓存于 `.cache/upstream/`。macOS App 使用架构专属 Hub manifest；指定版本不匹配时失败，不能将独立 IDE 包冒标为 Hub App 版本。
 
 ---
 
@@ -81,8 +81,14 @@ make check-reproducibility
 
 该测试将：
 1. **`agy` 校验**：在独立沙箱临时目录中重新解构 `agy`，比对文件与 `out/extracted-1.5.22` 的 SHA-256，断言 0 差异；
-2. **`language_server` 校验**：在临时沙箱中重新解包，验证 `seeds`、`embed-fs`、`protos`、`ide-js` 与 `out/ide-language-server-2.36.0` 完全一致；
+2. **`language_server` 校验**：读取活动软链接 `out/ide-language-server`（当前 `2.38.0`），核验安装 App 版本一致后独立重新提取，比较 `seeds`、`embed-fs`、`protos`、`ide-js`、`app-metadata`。空目录或只有被忽略元数据的目录不能通过。描述符提取器位于 `scripts/re/extract_ls_protoset.py`，不再依赖会被淘汰的 `out/` 脚本；必需描述符缺失或提取失败直接报错，不更新活动链接。
 3. **`localharness` 校验**：进行两次独立解包并比对 Run A 与 Run B，同时与 `out/localharness-0.1.24` 黄金基线逐字节比对，断言 8 个 `.proto` 文件与函数符号表完全重现。
+
+### App 描述符的两种用途
+
+- `protos/language_server.protoset`：`extract_ls_protoset.py` 恢复的原始 Go binary 描述符，保留内部 `.proto2.*` options，仅作协议证据。
+- `protos/frontend.protoset`：`extract_ls_frontend.py` 从 binary 内嵌 web bundle 恢复并重建依赖；运行时 `lsproto/descriptor/language_server.protoset` 使用这一份，不能直接复制 raw set。
+- App 2.38.0 frontend 缺失 4 个被引用类型；提取器明确记录这一已知集合并拒绝新增未知缺口，不以空输出或 clone frontend 兜底。
 
 ---
 

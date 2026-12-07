@@ -79,23 +79,32 @@ func (d *Dispatcher) streamJetboxSubscribeToState(ctx context.Context, payload s
 // the `updates` map — the conversation id → the summary — and the
 // `deletes` list, which the clone never fills.
 func (d *Dispatcher) streamJetboxSubscribeToSummaries(ctx context.Context, payload string, emit func(json.RawMessage) error) (bool, error) {
-	updates := lsSummaryUpdates()
-	if err := emitLSJSON(emit, "JetboxSubscribeToSummaries", map[string]any{"updates": updates, "deletes": []any{}}); err != nil {
-		return true, err
-	}
-	stamp := lsSummariesStamp()
+	var previous string
+	previousIDs := map[string]bool{}
 	for {
-		if !lsSleep(ctx, lsStreamPoll) {
-			return true, nil
+		updates := d.subagentSummaryUpdates()
+		deletes := []string{}
+		for id := range previousIDs {
+			if _, ok := updates[id]; !ok {
+				deletes = append(deletes, id)
+			}
 		}
-		next := lsSummariesStamp()
-		if next == stamp {
-			continue
-		}
-		stamp = next
-		updates = lsSummaryUpdates()
-		if err := emitLSJSON(emit, "JetboxSubscribeToSummaries", map[string]any{"updates": updates, "deletes": []any{}}); err != nil {
+		frame, err := marshalAnswer("JetboxSubscribeToSummaries", map[string]any{"updates": updates, "deletes": deletes})
+		if err != nil {
 			return true, err
+		}
+		if string(frame) != previous {
+			if err := emit(frame); err != nil {
+				return true, err
+			}
+			previous = string(frame)
+			previousIDs = map[string]bool{}
+			for id := range updates {
+				previousIDs[id] = true
+			}
+		}
+		if !lsSleep(ctx, 200*time.Millisecond) {
+			return true, nil
 		}
 	}
 }
@@ -189,21 +198,6 @@ func (d *Dispatcher) streamGetSidecarLogs(ctx context.Context, emit func(json.Ra
 	return true, lsHoldStream(ctx)
 }
 
-// streamWatchVersionControlState serves WatchVersionControlState.
-// The reference emits the active VCS status and holds open.
-func (d *Dispatcher) streamWatchVersionControlState(ctx context.Context, emit func(json.RawMessage) error) (bool, error) {
-	state := map[string]any{
-		"state": map[string]any{
-			"vcsType":        "VCS_TYPE_GIT",
-			"activeCommitId": "0000000000000000000000000000000000000000",
-		},
-	}
-	if err := emitLSJSON(emit, "WatchVersionControlState", state); err != nil {
-		return true, err
-	}
-	return true, lsHoldStream(ctx)
-}
-
 // streamJetboxSubscribeToGcertState serves JetboxSubscribeToGcertState.
 // The reference emits valid gcert status and holds open.
 func (d *Dispatcher) streamJetboxSubscribeToGcertState(ctx context.Context, emit func(json.RawMessage) error) (bool, error) {
@@ -257,12 +251,13 @@ func lsSleep(ctx context.Context, d time.Duration) bool {
 }
 
 // lsSummariesStamp is a cheap change detector for the conversation
-// index: the modification time and the size of the store's database
-// and of its conversation directory.
+// index: the modification time and the size of the store's database,
+// conversation directory and atomically replaced annotation files' directory.
 func lsSummariesStamp() string {
 	dir := convstore.StoreDir()
 	return lsPathStamp(filepath.Join(dir, "conversation_summaries.db")) +
-		"|" + lsPathStamp(filepath.Join(dir, "conversations"))
+		"|" + lsPathStamp(filepath.Join(dir, "conversations")) +
+		"|" + lsPathStamp(filepath.Join(dir, "annotations"))
 }
 
 // lsProjectsStamp is the change detector for the project store.

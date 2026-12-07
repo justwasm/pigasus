@@ -59,7 +59,7 @@ func lsSummaryUpdates() map[string]json.RawMessage {
 		if len(raw) == 0 {
 			continue
 		}
-		out[row.ConversationID] = raw
+		out[row.ConversationID] = lsSummaryWithAnnotations(row.ConversationID, raw)
 	}
 	return out
 }
@@ -157,7 +157,7 @@ func lsSummaryFromColumns(row convstore.Summary) json.RawMessage {
 // `deletes` list is empty because the clone never removes a summary.
 func (d *Dispatcher) handleJetboxSubscribeToSummaries() (any, *rpc.ErrorBody, bool) {
 	return map[string]any{
-		"updates": lsSummaryUpdates(),
+		"updates": d.subagentSummaryUpdates(),
 		"deletes": []any{},
 	}, nil, true
 }

@@ -130,6 +130,17 @@ func TestFrontend_PatchesApplied(t *testing.T) {
 	_, htmlReport := patches.Apply(patches.HTML, rawHTML, opts)
 	_, jsReport := patches.Apply(patches.MainJS, rawMainJS, opts)
 
+	for _, report := range []patches.Report{htmlReport, jsReport} {
+		for _, result := range report {
+			if result.Status == patches.StatusMissing {
+				t.Logf("unmatched patch: %s (required=%t)", result.ID, result.Required)
+				if result.Required {
+					t.Errorf("required patch %s no longer matches the embedded bundle", result.ID)
+				}
+			}
+		}
+	}
+
 	var appliedHTML, appliedJS []string
 	for _, r := range htmlReport {
 		if r.Status == patches.StatusApplied {
@@ -164,7 +175,7 @@ func TestFrontend_1515RemoteControlFeaturesPresent(t *testing.T) {
 	}
 	body := rr.Body.String()
 	for _, marker := range []string{
-		"Waiting on ${",
+		`"Waiting on "+h`, // 1.5.25 uses concatenation instead of a template literal.
 		"Clone from This Computer",
 		"This Computer",
 		"Load older messages",

@@ -63,6 +63,16 @@ func TestReviewerModelIsNotWired(t *testing.T) {
 			case ".git", "node_modules", "vendor", "out", "bin":
 				return filepath.SkipDir
 			}
+			// A nested checkout carrying its own go.mod is not part of this
+			// module: verification worktrees and unpacked reference copies land
+			// inside the tree, and reading their sources as production callers
+			// makes this guard depend on whatever happens to be sitting next to
+			// it. `go build ./...` does not compile them either.
+			if path != root {
+				if _, statErr := os.Stat(filepath.Join(path, "go.mod")); statErr == nil {
+					return filepath.SkipDir
+				}
+			}
 			return nil
 		}
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

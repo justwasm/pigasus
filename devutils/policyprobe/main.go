@@ -10,9 +10,9 @@ import (
 	"os"
 
 	"github.com/justwasm/pigasus/internal/app/session/setup"
-	"github.com/justwasm/pigasus/internal/core/settings"
 	corehooks "github.com/justwasm/pigasus/internal/core/policy/hooks"
 	"github.com/justwasm/pigasus/internal/core/policy/permissions"
+	"github.com/justwasm/pigasus/internal/core/settings"
 )
 
 var _ = corehooks.DecisionAllow

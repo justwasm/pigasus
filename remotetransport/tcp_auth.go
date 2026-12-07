@@ -80,11 +80,19 @@ func (s *TCPServer) handleTokenCheck(r *http.Request) AuthDecision {
 	if !s.cfg.RequireTokenOnLoopback && rctoken.IsLoopbackPeer(r) {
 		return AuthDecision{Allowed: true, Reason: "loopback peer"}
 	}
+	return s.checkPresentedToken(r)
+}
+
+// checkPresentedToken verifies the configured secret without peer exemptions.
+func (s *TCPServer) checkPresentedToken(r *http.Request) AuthDecision {
+	if s.cfg.CSRFToken == "" {
+		return AuthDecision{Allowed: false, Reason: "no secret configured"}
+	}
 	presented := s.presentedToken(r)
 	if presented == "" {
 		return AuthDecision{Allowed: false, Reason: "no secret presented"}
 	}
-	if !rctoken.Verify(expected, presented) {
+	if !rctoken.Verify(s.cfg.CSRFToken, presented) {
 		return AuthDecision{Allowed: false, Reason: "secret mismatch"}
 	}
 	return AuthDecision{Allowed: true, Reason: "secret accepted"}

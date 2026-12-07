@@ -44,7 +44,7 @@ func (m *RootModel) handleRemoteInteraction(ctx context.Context, req agentturn.R
 // answerRemotePermission raises the permission modal.
 func (m *RootModel) answerRemotePermission(ctx context.Context, req agentturn.RemoteInteraction) (agentturn.RemoteInteractionAnswer, error) {
 	command := strings.TrimSpace(strings.TrimSpace(req.Action) + " " + strings.TrimSpace(req.Target))
-	prompt := DefaultPermissionPrompts.Raise(permissionprompt.Request{
+	prompt := m.raisePermissionPrompt(permissionprompt.Request{
 		Tool:        req.ToolName,
 		Kind:        permissionprompt.KindDefault,
 		Command:     command,
@@ -63,10 +63,10 @@ func (m *RootModel) answerRemotePermission(ctx context.Context, req agentturn.Re
 // per-question flow instead of falling back to the single-select
 // subagent-question picker.
 func (m *RootModel) answerRemoteQuestions(ctx context.Context, req agentturn.RemoteInteraction) (agentturn.RemoteInteractionAnswer, error) {
-	if m == nil || m.turn.prog == nil {
+	if m == nil || !m.turn.CanSend() {
 		return agentturn.RemoteInteractionAnswer{Cancelled: true}, nil
 	}
-	return m.answerRemoteQuestionsVia(ctx, req, m.turn.prog.Send)
+	return m.answerRemoteQuestionsVia(ctx, req, m.turn.Send)
 }
 
 // answerRemoteQuestionsVia is the seam tests use: send posts a message to
@@ -141,10 +141,10 @@ func remoteQuestionAnswer(q agentturn.RemoteQuestion, resp askquestion.Response)
 // repaint asks Bubble Tea to render immediately. A WAITING prompt is raised
 // from the turn's goroutine, which the program does not otherwise see.
 func (m *RootModel) repaint() {
-	if m == nil || m.turn.prog == nil {
+	if m == nil || !m.turn.CanSend() {
 		return
 	}
-	m.turn.prog.Send(remoteInteractionRaisedMsg{})
+	m.turn.Send(remoteInteractionRaisedMsg{})
 }
 
 // remoteInteractionRaisedMsg is a repaint cue.

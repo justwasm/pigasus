@@ -62,6 +62,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/justwasm/pigasus/internal/core/wirehistory"
+
 	"github.com/justwasm/pigasus/internal/features/auth"
 	"github.com/justwasm/pigasus/internal/remotecontrol/cascades"
 	"github.com/justwasm/pigasus/internal/remotecontrol/convconfig"
@@ -83,7 +85,8 @@ import (
 // and returns a JSON-RPC response frame (or nil for
 // notifications).
 type Dispatcher struct {
-	cfg Config
+	cfg         Config
+	wireHistory *wirehistory.Store
 	// accepted counts the cumulative number of connections since
 	// NewDispatcher. The accept loop on each transport calls
 	// MarkAccepted once per accepted connection; the value is
@@ -220,10 +223,13 @@ func NewDispatcher(cfg Config) (*Dispatcher, error) {
 	if cfg.Session == nil {
 		return nil, errors.New("remotecontrol: Config.Session is required")
 	}
+	if cfg.Subagents == nil {
+		cfg.Subagents, _ = cfg.MessageBackend.(SubagentRuntime)
+	}
 	if err := applyDispatcherDefaults(&cfg); err != nil {
 		return nil, err
 	}
-	return &Dispatcher{cfg: cfg, cascades: cfg.Cascades, trajectories: newLSTrajectoryStore(), state: newStateStore()}, nil
+	return &Dispatcher{cfg: cfg, wireHistory: wirehistory.New(), cascades: cfg.Cascades, trajectories: newLSTrajectoryStore(), state: newStateStore()}, nil
 }
 
 // applyDispatcherDefaults walks every Config field with a

@@ -503,3 +503,72 @@ var (
 	_ LiveSession  = (*fakeSession)(nil)
 	_ capture      = (*fakeCapture)(nil)
 )
+
+// stalledLiveSession holds Start until the test releases it, even after cancellation.
+type stalledLiveSession struct {
+	fakeSession
+	entered chan struct{}
+	release chan struct{}
+}
+
+// Start simulates a connector that completes after StopLive has already returned.
+func (s *stalledLiveSession) Start(ctx context.Context, cfg voicebackend.LiveSessionConfig) error {
+	close(s.entered)
+	<-s.release
+	return s.fakeSession.Start(ctx, cfg)
+}
+
+func TestScenarioLiveStopRejectsLateConnection(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		restart bool
+	}{{name: "stop"}, {name: "restart", restart: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := newScenario(t)
+			late := &stalledLiveSession{entered: make(chan struct{}), release: make(chan struct{})}
+			next := &fakeSession{}
+			calls := 0
+			sc.bridge.config.NewLiveSession = func(voicebackend.LiveBackend, voicebackend.NativeLiveHandler) LiveSession {
+				calls++
+				if calls == 1 {
+					return late
+				}
+				return next
+			}
+			done := make(chan error, 1)
+			go func() { done <- sc.bridge.StartLive(context.Background()) }()
+			select {
+			case <-late.entered:
+			case <-time.After(time.Second):
+				t.Fatal("connector did not start")
+			}
+			if err := sc.bridge.StopLive(); err != nil {
+				t.Fatal(err)
+			}
+			if tc.restart {
+				if err := sc.bridge.StartLive(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(late.release)
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("late start error = %v, want cancellation", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("late connector did not finish")
+			}
+			if !late.hungUp || late.active {
+				t.Fatalf("late session hungUp=%v active=%v", late.hungUp, late.active)
+			}
+			if tc.restart {
+				if sc.bridge.Live() != next || sc.session.router != LiveVoiceRouter(next) || next.hungUp {
+					t.Fatal("late connection replaced or stopped successor")
+				}
+			} else if sc.bridge.Live() != nil || sc.session.router != nil {
+				t.Fatal("late connection was adopted after stop")
+			}
+		})
+	}
+}

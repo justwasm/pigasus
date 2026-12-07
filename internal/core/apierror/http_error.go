@@ -467,13 +467,23 @@ func LooksHTML(body []byte) bool {
 // historyLimitTokens are the upstream codes that mean "this request carries
 // too much conversation history".
 //
-// Exactly one token is measured, and it is the only one listed: xingchi's
-// Responses endpoint answers `400 session_turn_limit_exceeded` once `input[]`
-// carries 100 assistant messages (99 -> 200, 100 and 101 -> 400; commit
-// b18004e8). Other providers' spellings are not guessed here — a wrong match
-// would trigger a summarisation on an unrelated failure.
+// Two tokens are measured, and only measured ones are listed:
+//
+//   - `session_turn_limit_exceeded` — xingchi's Responses endpoint once
+//     `input[]` carries 100 assistant messages (99 -> 200, 100 and 101 -> 400;
+//     commit b18004e8).
+//   - `context_length_exceeded` — the OpenAI Responses/Completions code for the
+//     same condition, observed on the same endpoint failing whole turns
+//     (2026-12-06 web session log, `POST /v1/responses` -> 400 with
+//     `"code":"context_length_exceeded"`). gateway/sse_error.go already maps
+//     that code to 400, so recognising it here is reading an enumerated code,
+//     not guessing a spelling.
+//
+// Other providers' spellings are still not guessed: a wrong match would
+// trigger a summarisation on an unrelated failure.
 var historyLimitTokens = []string{
 	"session_turn_limit_exceeded",
+	"context_length_exceeded",
 }
 
 // IsHistoryLimit reports whether this error is the provider refusing the

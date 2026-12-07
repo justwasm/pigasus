@@ -86,7 +86,7 @@ func (m *RootModel) codesearchOpenEditor(path string, line int) tea.Cmd {
 	full := m.codesearchPath(path)
 	c := exec.Command(name, append(args, editorLineArgs(name, full, line)...)...)
 	c.Dir = m.session.cwd
-	return tea.ExecProcess(c, func(err error) tea.Msg {
+	return m.execProcess(c, func(err error) tea.Msg {
 		return editorFinishedMsg{err: err}
 	})
 }

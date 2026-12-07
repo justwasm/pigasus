@@ -80,16 +80,32 @@ func logSink() string {
 // losing log lines is strictly better than corrupting the TUI, and an
 // unwritable log must not turn a working agy into a smeared screen.
 func openLog() (func(string, ...any), func()) {
+	return openLogWithOptions(true)
+}
+
+// openEmbeddedLog opens the proxy log for an in-process TUI host, never
+// writing to stderr so log lines cannot smear the active terminal screen.
+func openEmbeddedLog() (func(string, ...any), func()) {
+	return openLogWithOptions(false)
+}
+
+func openLogWithOptions(allowStderr bool) (func(string, ...any), func()) {
 	if kind, ok := logSinkKind(os.Getenv(EnvLog)); ok {
 		switch kind {
 		case "stderr":
-			return log.New(os.Stderr, "agyproxy: ", 0).Printf, func() {}
+			if allowStderr {
+				return log.New(os.Stderr, "agyproxy: ", 0).Printf, func() {}
+			}
+			// Fall through to the file sink when stderr would corrupt a TUI.
 		default:
 			return func(string, ...any) {}, func() {}
 		}
 	}
 
 	path := logPath()
+	if path == "" && !allowStderr {
+		path = configdir.Path("wrapper.log")
+	}
 	if path == "" {
 		return func(string, ...any) {}, func() {}
 	}

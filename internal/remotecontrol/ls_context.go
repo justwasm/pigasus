@@ -23,15 +23,15 @@
 //
 // The conversation store is the source of truth: the same file the
 // Web UI's sidebar reads, and the same file the turn is appended to.
-// The caps are the clone's own — convstore.DefaultHistoryTurns and
-// convstore.DefaultHistoryChars, the ones the --continue path uses.
-//
-// The tool calls are not replayed. The clone's stored step shape does
-// not carry the reference's tool-result format, and half a transcript
-// is worse than the prose.
+// Replay includes tool calls paired with their recorded results. Existing
+// checkpoints supply the summary boundary; the actor's checkpoint policy
+// handles capacity instead of this layer silently trimming the transcript.
 package remotecontrol
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/justwasm/pigasus/internal/app/session/convstore"
 	"github.com/justwasm/pigasus/internal/remotecontrol/cascades"
 )
@@ -40,27 +40,47 @@ import (
 // the order the model should see them.
 //
 // A conversation that does not exist — the first turn of a new one —
-// has no history. A store that cannot be read is not an error either:
-// the turn runs without the earlier turns rather than not at all.
-func lsConversationHistory(id string) []cascades.HistoryTurn {
+// has no history. Read failures must surface instead of silently running
+// a continuing conversation with an empty context.
+func lsConversationHistory(id string) ([]cascades.HistoryTurn, error) {
 	if id == "" {
-		return nil
+		return nil, nil
 	}
 	path := convstore.FindConversation(id)
 	if path == "" {
-		return nil
+		return nil, nil
 	}
 	conv, err := convstore.LoadConversation(path)
-	if err != nil || conv == nil {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("load conversation history: %w", err)
 	}
-	turns := conv.LastChatTurnsBudget(convstore.DefaultHistoryTurns, convstore.DefaultHistoryChars)
+	if conv == nil {
+		return nil, nil
+	}
+	turns := conv.ContextTurns()
 	if len(turns) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make([]cascades.HistoryTurn, 0, len(turns))
 	for _, turn := range turns {
-		out = append(out, cascades.HistoryTurn{Role: turn.Role, Text: turn.Text})
+		out = append(out, cascades.HistoryTurn{Role: turn.Role, Text: turn.Text, ToolID: turn.ToolID, ToolName: turn.ToolName, ToolArgs: turn.ToolArgs})
 	}
-	return out
+	return out, nil
+}
+
+// lsImportHistory persists the request's bootstrap snapshot once, so later
+// turns (including those after a restart) do not need the same client copy.
+func lsImportHistory(c *cascades.Cascade, turns []cascades.HistoryTurn) error {
+	stored := make([]convstore.Step, 0, len(turns))
+	for i, turn := range turns {
+		kind := int64(convstore.StepUserInput)
+		if strings.EqualFold(turn.Role, "assistant") {
+			kind = convstore.StepModelResponse
+		}
+		stored = append(stored, convstore.Step{Idx: int64(i), Type: kind, Status: lsStepStatusDone, Text: turn.Text})
+	}
+	if err := convstore.AppendConversationSteps(c.ID, c.Workspace, stored); err != nil {
+		return fmt.Errorf("store imported conversation history: %w", err)
+	}
+	return nil
 }

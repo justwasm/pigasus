@@ -137,7 +137,20 @@ const (
 	FrameCwd
 	// FrameExitCode carries the shell's exit code.
 	FrameExitCode
+	// FrameProgramStatus carries an OSC 7501 program status report.
+	FrameProgramStatus
 )
+
+// ProgramStatus is the decoded state and optional details from OSC 7501.
+type ProgramStatus struct {
+	State    string
+	Kind     string
+	App      string
+	ID       string
+	Title    string
+	Message  string
+	Progress string
+}
 
 // Frame is one message of the terminal output stream.
 //
@@ -156,6 +169,8 @@ type Frame struct {
 	Cwd string
 	// ExitCode is the payload of a FrameExitCode frame.
 	ExitCode int
+	// ProgramStatus is the payload of a FrameProgramStatus frame.
+	ProgramStatus *ProgramStatus
 	// Offset is the cumulative byte offset after this frame's output.
 	Offset int64
 	// IsScrollback marks a frame as replay rather than live output.

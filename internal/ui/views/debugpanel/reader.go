@@ -699,6 +699,10 @@ func (p *Panel) read(id string, fallback []string) tea.Cmd {
 	// A Context row's body is the provenance of its number, which the panel
 	// builds from the state it already holds: the same reason the Requests
 	// rows open without a seam.
+	if strings.HasPrefix(id, "w-") {
+		p.reader = newReader(id, WireHistoryBody(id, p.historyState))
+		return nil
+	}
 	if strings.HasPrefix(id, "ctx/") {
 		p.reader = newReader(id, ContextBody(id, p.ctxState))
 		return nil

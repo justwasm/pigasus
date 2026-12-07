@@ -68,12 +68,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/justwasm/pigasus/geminicode"
 	"io"
 	"net/http"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/justwasm/pigasus/geminicode"
 
 	"github.com/justwasm/pigasus/endpoints"
 )

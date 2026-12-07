@@ -12,7 +12,7 @@
 //
 // The shapes below are the IDE's own protos, recovered from the
 // FileDescriptorProto set embedded in the frontend bundle
-// (out/ide-language-server/extract_ls_descriptor.py):
+// (scripts/re/extract_ls_frontend.py):
 //
 //   - exa.jetski_cortex_pb.AgentStateUpdate
 //   - exa.jetski_cortex_pb.TrajectoryUpdate / StepsUpdate / Slice
@@ -116,6 +116,7 @@ type lsTrajectory struct {
 	// initStateID is the trajectory's initialisation state id — the
 	// reference's own uuid, which the trajectory's metadata carries.
 	initStateID string
+	metadata    map[string]any
 
 	// The delivery queue (see ls_queue.go). A conversation runs one
 	// turn at a time: `running` is true while a turn is in flight,
@@ -134,6 +135,7 @@ type lsTrajectory struct {
 
 // lsSnapshot is an immutable view of a trajectory at one version.
 type lsSnapshot struct {
+	Metadata       map[string]any
 	ConversationID string
 	TrajectoryID   string
 	Steps          []map[string]any
@@ -361,6 +363,17 @@ func (t *lsTrajectory) TrajectoryID() string {
 	return t.trajectoryID
 }
 
+// SetMetadata replaces the trajectory's conversation metadata.
+func (t *lsTrajectory) SetMetadata(metadata map[string]any) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.metadata = metadata
+	t.mutateLocked()
+	t.mu.Unlock()
+}
+
 // Snapshot returns the trajectory's current state. The returned step
 // slice is a fresh copy of the slice header's backing array, so a
 // later Append cannot mutate a snapshot the caller is holding.
@@ -382,9 +395,10 @@ func (t *lsTrajectory) Snapshot() lsSnapshot {
 		CreatedAt:      t.createdAt,
 		UpdatedAt:      t.updatedAt,
 		InitStateID:    t.initStateID,
+		Metadata:       t.metadata,
 	}
 	t.mu.Unlock()
-	snap.BackgroundTasks = shell.RunningTaskSnapshots(snap.ConversationID)
+	snap.BackgroundTasks = lsTaskRefsForSteps(shell.RunningTaskSnapshots(snap.ConversationID), snap.Steps)
 	return snap
 }
 
@@ -448,8 +462,10 @@ func lsAgentStateFrame(snap lsSnapshot) map[string]any {
 			"executorLoopStatus":         executor,
 			"fullyIdle":                  !snap.Running && len(snap.Pending) == 0,
 			"backgroundTasksUpdate":      lsBackgroundTasksUpdate(snap.BackgroundTasks),
+			"accumulatedSectionsUpdate":  lsTaskSections(snap),
 			"pendingAgentMessagesUpdate": lsPendingMessagesUpdate(snap.Pending),
 			"mainTrajectoryUpdate": map[string]any{
+				"metadata": snap.Metadata,
 				"stepsUpdate": map[string]any{
 					"indices":     indices,
 					"steps":       steps,

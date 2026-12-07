@@ -1,12 +1,15 @@
 package tui
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	subagentquestions "github.com/justwasm/pigasus/internal/app/subagent/questions"
+	"github.com/justwasm/pigasus/internal/core/interaction"
 	"github.com/justwasm/pigasus/internal/ui/views/askquestion"
 )
 
@@ -396,5 +399,102 @@ func TestSubagentQuestion_WriteInHardwareCursor(t *testing.T) {
 	v2 := m.View()
 	if v2.Cursor == nil || v2.Cursor.Position.X != startX+2 {
 		t.Fatalf("subagent write-in cursor after typing '30' = %+v, want X=%d", v2.Cursor, startX+2)
+	}
+}
+
+// TestAskQuestion_ExpiredCancelKeepsSuccessor pins cancellation to the request
+// that emitted it, even when another question opened before delivery.
+func TestAskQuestion_ExpiredCancelKeepsSuccessor(t *testing.T) {
+	m := newRootModelForSubagentQuestion(t)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	events := make(chan tea.Msg, 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := askThroughProgram(ctx, func(msg tea.Msg) { events <- msg }, []askquestion.Question{{Question: "Expired?", Options: []string{"A", "B"}}})
+		done <- err
+	}()
+	select {
+	case msg := <-events:
+		m.Update(msg)
+	case <-time.After(time.Second):
+		t.Fatal("first question did not open")
+	}
+	cancel()
+	var expired tea.Msg
+	select {
+	case expired = <-events:
+	case <-time.After(time.Second):
+		t.Fatal("cancellation did not reach sender")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancel error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not release caller")
+	}
+	m.Update(expired)
+	if view := m.View().Content; strings.Contains(view, "Expired?") {
+		t.Fatalf("matching cancellation left form visible:\n%s", view)
+	}
+	successor := make(chan []askquestion.Response, 1)
+	m.Update(askQuestionOpenMsg{questions: []askquestion.Question{{Question: "Successor?", Options: []string{"C", "D"}}}, replyCh: successor})
+	m.Update(expired)
+	if view := m.View().Content; !strings.Contains(view, "Successor?") || strings.Contains(view, "Expired?") {
+		t.Fatalf("delayed cancellation changed successor view:\n%s", view)
+	}
+	m.Update(testKeyPress("2", '2'))
+	select {
+	case responses := <-successor:
+		if len(responses) != 1 || responses[0].FormattedAnswer() != "D" {
+			t.Fatalf("successor response = %#v", responses)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("successor was dismissed by an expired cancellation")
+	}
+}
+
+// TestTurnInteractionHost_NoSenderRetainsHeadlessCancellation prevents a
+// program-less and sender-less host from hanging an interaction.
+func TestTurnInteractionHost_NoSenderRetainsHeadlessCancellation(t *testing.T) {
+	for _, model := range []*RootModel{nil, {}} {
+		answer, err := model.turnInteractionHost().Ask(context.Background(), interaction.Request{Kind: interaction.KindQuestion, Questions: []interaction.Question{{Prompt: "No host?"}}})
+		if err != nil || !answer.Cancelled {
+			t.Fatalf("headless answer = %#v, err = %v", answer, err)
+		}
+	}
+}
+
+// TestTurnInteractionHost_ResolvesSenderWhenAsked covers tools registered before
+// either a standalone program or embedding host attaches its message sink.
+func TestTurnInteractionHost_ResolvesSenderWhenAsked(t *testing.T) {
+	m := newRootModelForSubagentQuestion(t)
+	m.tasks.ctrl.SetOnChange(nil)
+	m.tasks.ctrl.Close()
+	t.Cleanup(func() {
+		m.tasks.ctrl.SetOnChange(nil)
+		m.tasks.ctrl.Close()
+	})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	host := m.turnInteractionHost()
+	m.turn.SetSend(func(msg tea.Msg) {
+		m.Update(msg)
+		if !strings.Contains(m.View().Content, "Attached later?") {
+			t.Fatal("late-attached sender did not render the question")
+		}
+		m.Update(testKeyPress("2", '2'))
+	})
+	request := interaction.Request{Kind: interaction.KindQuestion, Questions: []interaction.Question{{Prompt: "Attached later?", Options: []string{"A", "B"}}}}
+	answer, err := host.Ask(context.Background(), request)
+	if err != nil || answer.Cancelled || len(answer.Answers) != 1 || answer.Answers[0] != "B" {
+		t.Fatalf("late-attached answer = %#v, err = %v", answer, err)
+	}
+	m.turn.SetSend(nil)
+	answer, err = host.Ask(context.Background(), request)
+	if err != nil || !answer.Cancelled {
+		t.Fatalf("detached answer = %#v, err = %v", answer, err)
 	}
 }

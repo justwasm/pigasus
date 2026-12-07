@@ -36,6 +36,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"connectrpc.com/connect"
+
 	"github.com/justwasm/pigasus/remotetransport"
 )
 
@@ -231,11 +233,13 @@ func (d *Dispatcher) forgetCSRFToken() {
 }
 
 // rpcError turns the reference's error answer into the error the
-// transport expects. The transport sends an empty object for a method
-// the peer does not implement, so that spelling is preserved here: a
-// method the reference lacks must not break the Web UI.
+// transport expects. Structured Connect errors take precedence over the
+// legacy method-missing heuristic used for non-Connect responses.
 func (d *Dispatcher) rpcError(method string, status int, body string) error {
 	trimmed := strings.TrimSpace(body)
+	if err := decodeConnectError([]byte(trimmed)); err != nil {
+		return err
+	}
 	lower := strings.ToLower(trimmed)
 	if status == http.StatusNotFound || status == http.StatusNotImplemented ||
 		strings.Contains(lower, "unimplemented") || strings.Contains(lower, "not found") ||
@@ -246,6 +250,22 @@ func (d *Dispatcher) rpcError(method string, status int, body string) error {
 		return fmt.Errorf("refbackend: %s returned %d", method, status)
 	}
 	return fmt.Errorf("refbackend: %s returned %d: %s", method, status, trimmed)
+}
+
+// decodeConnectError recognizes a Connect wire error without guessing from its message.
+func decodeConnectError(raw []byte) error {
+	var wire struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &wire) != nil || wire.Code == "" {
+		return nil
+	}
+	var code connect.Code
+	if err := code.UnmarshalText([]byte(wire.Code)); err != nil {
+		return nil
+	}
+	return connect.NewError(code, errors.New(wire.Message))
 }
 
 // url builds the reference's URL for one method.

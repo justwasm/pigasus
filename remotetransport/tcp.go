@@ -147,6 +147,10 @@ type TCPConfig struct {
 	// and handles Connect-RPC / WebSocket fallback. When nil, any path
 	// other than Path returns 404.
 	WebUIHandler http.Handler
+	// DiagnosticsHandler serves the sensitive read-only diagnostics API under
+	// /__agy/api/diagnostics/v1/. It requires a configured, valid token and
+	// same-origin browser requests independently of the Web UI policy.
+	DiagnosticsHandler http.Handler
 	// CSRFToken is the secret a client must present to use the
 	// remote-control surface from outside the loopback interface.
 	//

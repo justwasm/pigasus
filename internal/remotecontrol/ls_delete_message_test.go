@@ -101,24 +101,23 @@ func TestTheQueuedCardDeleteTakesTheRightMessage(t *testing.T) {
 	<-first
 }
 
-// TestTheQueuedCardDeleteOfAMessageThatRanIsNotAnError pins that a
-// delete of a message that is not waiting anymore is answered, not
-// refused: the reference's own answer is empty, and the Web UI only
-// reports a failure when the RPC itself fails.
-func TestTheQueuedCardDeleteOfAMessageThatRanIsNotAnError(t *testing.T) {
+// TestTheQueuedCardDeleteRejectsDeliveredMessages pins the reference's refusal.
+func TestTheQueuedCardDeleteRejectsDeliveredMessages(t *testing.T) {
 	backend := newLSGateBackend()
 	d := newLSQueueDispatcher(t, backend)
 	lsStartConversation(t, d, "conv-card-gone")
-
-	payload, err := json.Marshal(map[string]any{
-		"messageId": "conv-card-gone-q9",
-		"recipient": "conv-card-gone",
-	})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
+	backend.release()
+	if err := lsSendMessage(t, d, "conv-card-gone", "delivered", int(lsDeliveryWhenIdle)); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := d.DispatchDirect(context.Background(), "DeleteAgentMessage", string(payload)); err != nil {
-		t.Fatalf("DeleteAgentMessage: %v", err)
+	_, err := d.DispatchDirect(context.Background(), "DeleteAgentMessage",
+		`{"messageId":"conv-card-gone-q1","recipient":"conv-card-gone"}`)
+	coded, ok := err.(interface {
+		GRPCStatus() int
+		ConnectMessage() string
+	})
+	if !ok || coded.GRPCStatus() != 2 || coded.ConnectMessage() != "failed to delete agent message: message has already been delivered and cannot be deleted" {
+		t.Fatalf("delete delivered message = %v, want Unknown/already delivered", err)
 	}
 }
 

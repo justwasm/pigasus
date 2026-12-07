@@ -31,29 +31,18 @@ package rcfrontend
 // and the quota panel's initialised/empty/refresh states). The other two
 // (blank lines on copy, LaTeX in subagent replies) were reworked inside
 // functions whose minified names changed wholesale, so the bundle digest is
-// what pins them: it says these bytes are the 1.5.18 build and not a
-// hand-patched 1.5.17, which is the claim that actually matters. The delta
+// what pins them. Provenance now lives in bundle_1_5_25_test.go; these tests
+// retain the 1.5.18 fixes across subsequent upstream refreshes. The delta
 // evidence for all four is written down in
 // docs/guide/reference-drift.md ("The 1.5.17 → 1.5.18 delta").
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
-
-// bundleDigest is the SHA-256 of internal/rcfrontend/assets/main.js.
-//
-// It is the reference's own 1.5.18 build, byte for byte:
-// out/extracted-1.5.18/web-assets/main.js has the same digest. A hand patch
-// into the old bundle — the tempting move for a one-line fix — would change
-// this and be caught, which is the point: a file that is neither release is
-// worse than either.
-const bundleDigest = "fb6f082db1a4cb612b7f6f50c971a6d8fde2f3257a82fefa25e966d4c043d6af"
 
 // servedMainJS fetches the bundle the browser actually receives, so a patch in
 // internal/rctunnel/patches that rewrote the file on the way out is covered
@@ -67,19 +56,6 @@ func servedMainJS(t *testing.T) string {
 		t.Fatalf("GET /main.js returned status %d, want 200", rr.Code)
 	}
 	return rr.Body.String()
-}
-
-// TestBundleIsThe1518Build pins the provenance of the tracked bundle: the
-// markers below are only meaningful if the bytes are the 1.5.18 build.
-func TestBundleIsThe1518Build(t *testing.T) {
-	raw, err := fs.ReadFile(FS(), "main.js")
-	if err != nil {
-		t.Fatalf("read embedded main.js: %v", err)
-	}
-	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != bundleDigest {
-		t.Fatalf("internal/rcfrontend/assets/main.js is not the agy 1.5.18 build:\n  got  sha256 %s\n  want sha256 %s\ncopy it verbatim from out/extracted-1.5.18/web-assets/main.js", got, bundleDigest)
-	}
 }
 
 // TestBundleKeepsShellVariablesOutOfMath pins the `$var` fix.
@@ -178,7 +154,8 @@ func TestBundleCopyKeepsBlankLines(t *testing.T) {
 // (`disableMath:!0`), so a subagent's `$…$` reached the browser as raw TeX.
 // 1.5.18 passes the caller's decision through instead (`disableMath:f`), and
 // the step renderer's call site computes that decision per step
-// (`disableMath:!Scd(a)`) rather than pinning it.
+// (`disableMath:!Scd(a)` in 1.5.18, renamed to `!xId(a)` in 1.5.25)
+// rather than pinning it.
 //
 // Both halves are asserted: the pass-through alone would still be a constant
 // `true` if the call site kept overriding it.
@@ -194,7 +171,7 @@ func TestBundleRendersMathInSubagentReplies(t *testing.T) {
 	if strings.Contains(body, withoutFix) {
 		t.Error("the served main.js still hard-disables math on a step's markdown: LaTeX in subagent replies would show as raw TeX")
 	}
-	if !strings.Contains(body, `disableMath:!Scd(a)`) {
+	if !strings.Contains(body, `disableMath:!xId(a)`) {
 		t.Error("the served main.js does not compute the step's disableMath per step: subagent replies would keep math disabled")
 	}
 }

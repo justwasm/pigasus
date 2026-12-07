@@ -41,14 +41,19 @@ type Backend interface {
 // neutral shape the backends replay.
 //
 // The shape is deliberately the clone's own: the backends do not
-// import the conversation store, and the store's ChatTurn is the same
-// two fields.
+// import the conversation store, and the store's ChatTurn carries the same
+// fields (including paired tool evidence).
 type HistoryTurn struct {
-	// Role is "user" or "assistant" (case-insensitive). Anything
+	// Role is "user", "assistant", or "tool" (case-insensitive). Anything
 	// else is replayed as a user turn.
 	Role string
 	// Text is the turn's plain text.
 	Text string
+	// ToolID, ToolName and ToolArgs describe a recorded invocation when
+	// Role is "tool". Text is the matching result, never a new tool request.
+	ToolID   string
+	ToolName string
+	ToolArgs string
 }
 
 // Prompt is one user message turned into a backend turn.

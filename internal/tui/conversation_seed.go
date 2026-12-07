@@ -142,6 +142,7 @@ func (m *RootModel) restoreActiveSchedules(sStore *session.Store, convID string)
 		if remaining > 0 {
 			// Schedule is still in the future: re-arm with remaining duration
 			_, _ = shell.StartScheduledTask(shell.ScheduledTaskOptions{
+				TaskRegistry:   m.tasks.reg,
 				Home:           "",
 				ConvID:         convID,
 				TaskID:         taskID,

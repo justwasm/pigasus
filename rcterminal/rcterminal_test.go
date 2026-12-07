@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -336,7 +337,7 @@ func TestWorkspaceURIPreservesClientSymlink(t *testing.T) {
 // sequence split across two chunks is still found.
 func TestOSCScannerFindsTitleAndCwd(t *testing.T) {
 	var scanner oscScanner
-	title, cwd := scanner.scan([]byte("before\x1b]0;my title\x07after"))
+	title, cwd, _, _ := scanner.scan([]byte("before\x1b]0;my title\x07after"))
 	if title != "my title" {
 		t.Fatalf("the title is %q", title)
 	}
@@ -345,19 +346,45 @@ func TestOSCScannerFindsTitleAndCwd(t *testing.T) {
 	}
 
 	var split oscScanner
-	title, _ = split.scan([]byte("hello\x1b]2;split ti"))
+	title, _, _, _ = split.scan([]byte("hello\x1b]2;split ti"))
 	if title != "" {
 		t.Fatalf("the title is %q before the sequence is complete", title)
 	}
-	title, _ = split.scan([]byte("tle\x07"))
+	title, _, _, _ = split.scan([]byte("tle\x07"))
 	if title != "split title" {
 		t.Fatalf("the title is %q, want the sequence found across the chunks", title)
 	}
 
 	var cwdScanner oscScanner
-	_, cwd = cwdScanner.scan([]byte("\x1b]7;file://host/tmp/workspace\x1b\\"))
+	_, cwd, _, _ = cwdScanner.scan([]byte("\x1b]7;file://host/tmp/workspace\x1b\\"))
 	if cwd != "/tmp/workspace" {
 		t.Fatalf("the cwd is %q, want /tmp/workspace", cwd)
+	}
+}
+
+func TestOSCScannerFindsCompletedTaskStatus(t *testing.T) {
+	for _, state := range []string{"done", "error"} {
+		var scanner oscScanner
+		_, _, statuses, _ := scanner.scan([]byte("\x1b]7501;state=" + state + ":app=wagyu\x07"))
+		if len(statuses) != 1 || statuses[0].State != state {
+			t.Errorf("state=%s parsed as %+v", state, statuses)
+		}
+	}
+
+	payload := "state=blocked:kind=permission:app=wagyu:msg=UGVybWlzc2lvbiByZXF1aXJlZA==:progress=25"
+	status, ok := parseProgramStatus(payload)
+	if !ok || status.State != "blocked" || status.Kind != "permission" || status.App != "wagyu" || status.Message != "Permission required" || status.Progress != "25" {
+		t.Fatalf("blocked OSC status = %+v, valid=%v", status, ok)
+	}
+
+	var split oscScanner
+	_, _, statuses, _ := split.scan([]byte("\x1b]7501;state=do"))
+	if len(statuses) != 0 {
+		t.Fatal("an incomplete status sequence was reported")
+	}
+	_, _, statuses, _ = split.scan([]byte("ne:app=wagyu\x07"))
+	if len(statuses) != 1 || statuses[0].State != "done" {
+		t.Fatalf("split completion status = %+v", statuses)
 	}
 }
 
@@ -786,4 +813,77 @@ func TestRealPTY_BidirectionalBackpressureNoDeadlock(t *testing.T) {
 			t.Fatalf("timed out waiting for REAL_DONE_ under bidirectional backpressure; got %d bytes", out.Len())
 		}
 	}
+}
+
+// TestOSCScannerSupportQueries checks every read boundary and rejects near matches.
+func TestOSCScannerSupportQueries(t *testing.T) {
+	for _, terminator := range []string{"\x07", "\x1b\\"} {
+		query := "\x1b]7501;?" + terminator
+		for split := 0; split <= len(query); split++ {
+			var scanner oscScanner
+			_, _, firstStatuses, first := scanner.scan([]byte(query[:split]))
+			_, _, lastStatuses, last := scanner.scan([]byte(query[split:]))
+			if first+last != 1 || len(firstStatuses)+len(lastStatuses) != 0 {
+				t.Fatalf("query=%q split=%d counts=%d+%d statuses=%v/%v", query, split, first, last, firstStatuses, lastStatuses)
+			}
+		}
+	}
+	var scanner oscScanner
+	title, _, statuses, queries := scanner.scan([]byte("\x1b]7501;?\x07\x1b]2;title\x07\x1b]7501;?foo=1\x07\x1b]7501;state=done\x07\x1b]7501;?\x1b\\"))
+	if title != "title" || queries != 2 || len(statuses) != 1 || statuses[0].State != "done" {
+		t.Fatalf("title=%q queries=%d statuses=%v", title, queries, statuses)
+	}
+}
+
+// TestOSC7501ReplyDoesNotBlockOutput checks queries use the existing write queue.
+func TestOSC7501ReplyDoesNotBlockOutput(t *testing.T) {
+	dev := newBlockingWriteDevice()
+	s := newSession("query-block", 0, "test")
+	s.ptmx = dev
+	defer s.close(true)
+	done := make(chan struct{})
+	go func() {
+		s.handleOutput([]byte("\x1b]7501;?\x07\x1b]7501;state=done\x07"))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("support query blocked the output reader")
+	}
+	select {
+	case <-dev.writeStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("support reply was not queued")
+	}
+	close(dev.unblockWrite)
+	deadline := time.Now().Add(2 * time.Second)
+	for dev.writtenString() != "\x1b]7501;?\x1b\\" {
+		if time.Now().After(deadline) {
+			t.Fatalf("reply = %q", dev.writtenString())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.acked) != 0 {
+		t.Fatalf("protocol replies changed user input offsets: %v", s.acked)
+	}
+}
+
+// TestOSC7501ReplyQueueFailureIsReported keeps failed detection replies observable.
+func TestOSC7501ReplyQueueFailureIsReported(t *testing.T) {
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	defer log.SetOutput(previous)
+	s := newSession("query-failure", 0, "test")
+	s.ptmx = newBlockingWriteDevice()
+	s.writeStarted = true
+	s.writeBuf = make([]byte, maxWriteQueueBytes)
+	s.handleOutput([]byte("\x1b]7501;?\x07"))
+	if !strings.Contains(output.String(), "OSC 7501 support reply: "+ErrWriteQueueFull.Error()) {
+		t.Fatalf("missing queue failure diagnostic: %q", output.String())
+	}
+	s.closeWriteQueue()
 }

@@ -33,11 +33,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/justwasm/pigasus/geminicode"
-	"github.com/justwasm/pigasus/internal/core/netproxy"
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/justwasm/pigasus/geminicode"
+	"github.com/justwasm/pigasus/internal/core/netproxy"
 
 	"github.com/justwasm/pigasus/endpoints"
 )

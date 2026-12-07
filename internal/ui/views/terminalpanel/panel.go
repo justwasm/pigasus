@@ -9,10 +9,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	tuiviewer "github.com/justwasm/pigasus/internal/ui/foundations/viewer"
+	"github.com/justwasm/pigasus/rcterminal"
 	"github.com/vito/midterm"
 )
 
@@ -22,6 +24,7 @@ type TabInfo struct {
 	Title  string
 	Active bool
 	Exited bool
+	Status *rcterminal.ProgramStatus
 }
 
 // Seams connects the terminal panel to the backend PTY or session host.
@@ -47,9 +50,12 @@ type Seams struct {
 	// Standalone indicates the panel owns the full terminal viewport (no outer status line).
 	Standalone bool
 
-	// OmniBar renders a borderless full-bleed terminal with a single top omni bar
-	// combining tabs, status, and menu trigger (maximizing usable screen area).
-	OmniBar bool
+	// HostChrome means the host draws the tab bar and status row above this
+	// panel and accounts for it in its own Height/Width. The panel then renders
+	// its body only: full bleed, no bar, no borders, and content starting at
+	// row 0. It exists so a host can put one chrome above heterogeneous tabs,
+	// only some of which are terminals.
+	HostChrome bool
 
 	// Title returns the title or ID of the active terminal session.
 	Title func() string
@@ -130,9 +136,12 @@ type Panel struct {
 	scrollbackMu sync.Mutex
 	scrollback   []string
 
-	scrollOffset       int
-	isScrollbackMode   bool
-	resumeOffset       int64
+	scrollOffset     int
+	isScrollbackMode bool
+	resumeOffset     int64
+	// utf8Carry holds an incomplete trailing UTF-8 sequence from the previous
+	// write. See stitchUTF8 for why it exists.
+	utf8Carry          []byte
 	exitCode           *int
 	exitErr            error
 	status             string
@@ -343,7 +352,9 @@ func formatLeaks(prev, f midterm.Format) bool {
 func (p *Panel) WriteOutput(data []byte) {
 	p.mu.Lock()
 	if p.term != nil && len(data) > 0 {
-		_, _ = p.term.Write(data)
+		_, _ = p.term.Write(p.stitchUTF8(data))
+		// The offset tracks the byte stream the host produced, not what was
+		// drawn, so bytes dropped as unrecoverable still advance it.
 		p.resumeOffset += int64(len(data))
 	}
 	var responses [][]byte
@@ -463,6 +474,54 @@ func (p *Panel) SetResumeOffset(offset int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.resumeOffset = offset
+}
+
+// stitchUTF8 keeps a partial multi-byte character out of the decoder.
+//
+// The UTF-8 decoder is stateful across writes, which is what makes a rune split
+// over two chunks render correctly. An interrupted foreground process (Ctrl+C
+// mid-write) leaves the opposite case: the sequence never completes, and the
+// decoder then consumes the first bytes of whatever the shell prints next —
+// measured as `\ufffdbs $ echo ok` for a prompt that should read `wbs $ echo ok`.
+//
+// So an incomplete tail is held here and released only when the following bytes
+// continue it. A tail that cannot be continued is dropped: those bytes are gone,
+// and drawing them as someone else's character is worse than losing them.
+func (p *Panel) stitchUTF8(data []byte) []byte {
+	combined := data
+	if len(p.utf8Carry) > 0 {
+		combined = make([]byte, 0, len(p.utf8Carry)+len(data))
+		combined = append(combined, p.utf8Carry...)
+		combined = append(combined, data...)
+		p.utf8Carry = nil
+	}
+	complete, partial := splitPartialRune(combined)
+	if len(partial) > 0 {
+		p.utf8Carry = append([]byte(nil), partial...)
+	}
+	return complete
+}
+
+// splitPartialRune divides data into the part that decodes now and a trailing
+// sequence that is still incomplete, dropping bytes that can never decode.
+func splitPartialRune(data []byte) (complete, partial []byte) {
+	kept := make([]byte, 0, len(data))
+	for i := 0; i < len(data); {
+		r, size := utf8.DecodeRune(data[i:])
+		if r == utf8.RuneError && size <= 1 {
+			if !utf8.FullRune(data[i:]) {
+				// A valid prefix awaiting more bytes: hold it, do not consume.
+				return kept, append([]byte(nil), data[i:]...)
+			}
+			// Undecodable on its own. Skipping it keeps the decoder out of a
+			// state where it would swallow the next character instead.
+			i++
+			continue
+		}
+		kept = append(kept, data[i:i+size]...)
+		i += size
+	}
+	return kept, nil
 }
 
 // SetExitStatus marks the terminal process as completed.
@@ -722,19 +781,22 @@ func ExtractSelectionText(lines []string, sr, sc, er, ec int, hasTabs bool) stri
 	return ExtractSelectionTextWithOptions(lines, sr, sc, er, ec, hasTabs, false)
 }
 
-// ExtractSelectionTextWithOptions extracts selected text from rendered panel lines,
-// supporting both boxed mode and borderless OmniBar mode.
-func ExtractSelectionTextWithOptions(lines []string, sr, sc, er, ec int, hasTabs, omniBar bool) string {
+// ExtractSelectionTextWithOptions extracts selected text from rendered panel
+// lines, in both boxed mode and borderless mode.
+//
+// borderless means the lines carry no bar and no borders — the host owns every
+// row above the body — so selection starts at row 0 and spans the full width.
+func ExtractSelectionTextWithOptions(lines []string, sr, sc, er, ec int, hasTabs, borderless bool) string {
 	if sr < 0 || sr >= len(lines) || er < 0 || er >= len(lines) {
 		return ""
 	}
 	firstBody := 1
-	if !omniBar && hasTabs {
-		firstBody = 2
-	}
 	lastBody := len(lines) - 2
-	if omniBar {
+	if borderless {
+		firstBody = 0
 		lastBody = len(lines) - 1
+	} else if hasTabs {
+		firstBody = 2
 	}
 	var out []string
 	for r := sr; r <= er; r++ {
@@ -745,7 +807,7 @@ func ExtractSelectionTextWithOptions(lines []string, sr, sc, er, ec int, hasTabs
 		rw := ansi.StringWidth(plain)
 		innerStart := 2
 		innerEnd := rw - 2
-		if omniBar {
+		if borderless {
 			innerStart = 0
 			innerEnd = rw
 		}

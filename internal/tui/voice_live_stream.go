@@ -211,8 +211,8 @@ func (m *RootModel) handleVoiceThinkerHandoff(invocationID string, task string) 
 					_ = sess.CompleteHandoff(invocationID, map[string]any{"error": err.Error()})
 				}
 			}
-			if !alreadySent && m.turn.prog != nil {
-				m.turn.prog.Send(voiceThinkerDoneMsg{
+			if !alreadySent && m.turn.CanSend() {
+				m.turn.Send(voiceThinkerDoneMsg{
 					invocationID: invocationID,
 					err:          err,
 				})
@@ -225,8 +225,8 @@ func (m *RootModel) handleVoiceThinkerHandoff(invocationID string, task string) 
 			}
 			_ = sess.SendThinkerAnswer(result)
 		}
-		if m.turn.prog != nil {
-			m.turn.prog.Send(voiceThinkerDoneMsg{
+		if m.turn.CanSend() {
+			m.turn.Send(voiceThinkerDoneMsg{
 				invocationID: invocationID,
 				answer:       result,
 			})

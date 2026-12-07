@@ -42,6 +42,8 @@ type lsQueuedMessage struct {
 	// ride with it: a message that waits in the queue waits with its
 	// pictures.
 	Images []cascades.Image
+	// History is a request-local bootstrap snapshot, never cascade-wide state.
+	History []cascades.HistoryTurn
 	// Strategy is the delivery strategy the request carried.
 	Strategy lsDeliveryStrategy
 	// Step is the serialised gemini_coder.Step the Web UI decodes off
@@ -98,11 +100,8 @@ func (t *lsTrajectory) Admit(msg lsQueuedMessage) bool {
 // interrupted it is why the turn ended, and the Web UI shows the turn
 // as interrupted rather than as an error.
 //
-// The delivery strategy does *not* use this: the reference queues every
-// message while its executor loop is running (§2.7 of the cycle-322
-// report). The only caller is the "Send all (N)" button — the
-// reference's own `SendAllQueuedMessages`, which the reference's
-// language server answers with "deprecated" and the clone implements.
+// Delivery strategies do not interrupt a running executor. This is used
+// by explicit cancellation, not by the deprecated queue-management RPCs.
 //
 // It reports whether a turn was actually interrupted: a message that
 // arrives when the conversation is already idle interrupts nothing.
@@ -170,26 +169,6 @@ func (t *lsTrajectory) Pending() []lsQueuedMessage {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.pendingLocked()
-}
-
-// DropPending removes the queued message at the given index.
-//
-// The index is the position in the queue — the same position the
-// pendingAgentMessages update's indices carry, so the card the Web UI
-// renders and the message the user deleted are the same one. It
-// reports whether a message was dropped.
-func (t *lsTrajectory) DropPending(index int) bool {
-	if t == nil {
-		return false
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if index < 0 || index >= len(t.queue) {
-		return false
-	}
-	t.queue = append(t.queue[:index], t.queue[index+1:]...)
-	t.mutateLocked()
-	return true
 }
 
 // DropPendingByID removes the queued message with the given id.

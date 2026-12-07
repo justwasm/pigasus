@@ -40,8 +40,9 @@
 // included. The reference never interrupts a running turn — it queues
 // the message and delivers it when the turn ends.
 //
-// UNSPECIFIED is treated like WHEN_IDLE: the reference's queue is the
-// default, and a message that does not say what it wants waits.
+// UNSPECIFIED follows NEXT_INVOCATION in the executor's predicate:
+// only WHEN_IDLE additionally waits when the executor is not running
+// but the agent is not fully idle.
 package remotecontrol
 
 import (
@@ -54,7 +55,7 @@ type lsDeliveryStrategy int
 
 const (
 	// lsDeliveryUnspecified is MESSAGE_DELIVERY_STRATEGY_UNSPECIFIED.
-	// The reference queues it like WHEN_IDLE.
+	// It waits only while the executor is running.
 	lsDeliveryUnspecified lsDeliveryStrategy = 0
 	// lsDeliveryNextInvocation is
 	// MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION: send the message at
@@ -88,9 +89,8 @@ func (s *lsDeliveryStrategy) UnmarshalJSON(b []byte) error {
 }
 
 // lsDeliveryStrategyFromName maps the enum's spellings onto its
-// values. An unknown name is UNSPECIFIED — the queue — because a
-// message that does not say what it wants waits rather than takes the
-// turn away from the work in flight.
+// values. An unknown name falls back to UNSPECIFIED; all strategies
+// wait while the executor is running.
 func lsDeliveryStrategyFromName(name string) lsDeliveryStrategy {
 	switch strings.ToUpper(strings.TrimSpace(name)) {
 	case "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION", "NEXT_INVOCATION":

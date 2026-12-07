@@ -62,10 +62,10 @@ type lsTrajectorySink struct {
 	// so an approval is denied rather than left on screen unanswered.
 	approvalHost *lsInteractionHost
 	turnCtx      context.Context
-	viewable            time.Time
-	thinkFrom           time.Time
-	thinkTo             time.Time
-	tools               int
+	viewable     time.Time
+	thinkFrom    time.Time
+	thinkTo      time.Time
+	tools        int
 	// stored holds the turn's steps in the shape the conversation
 	// store keeps them. The store's rows are the reference's own, so
 	// the turn is appended to them in the order the reference uses:

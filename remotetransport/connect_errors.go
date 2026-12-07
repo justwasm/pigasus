@@ -25,6 +25,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+
+	"connectrpc.com/connect"
 )
 
 // connectErrorCoder is an error that carries the code of the
@@ -89,39 +91,14 @@ const (
 // ok is false for a code the transport does not translate: those
 // failures keep the catch-all answer.
 func connectErrorFor(err error) (connectErrorCode, bool) {
+	var upstream *connect.Error
+	if errors.As(err, &upstream) {
+		return canonicalConnectError(upstream.Code())
+	}
 	var gsc grpcStatusCoder
 	if errors.As(err, &gsc) {
-		switch gsc.GRPCStatus() {
-		case grpcStatusUnknown:
-			return connectErrorCode{
-				name:   connectUnknown,
-				status: http.StatusInternalServerError,
-				grpc:   grpcStatusUnknown,
-			}, true
-		case grpcStatusInvalidArgument:
-			return connectErrorCode{
-				name:   connectInvalidArgument,
-				status: http.StatusBadRequest,
-				grpc:   grpcStatusInvalidArgument,
-			}, true
-		case grpcStatusNotFound:
-			return connectErrorCode{
-				name:   connectNotFound,
-				status: http.StatusNotFound,
-				grpc:   grpcStatusNotFound,
-			}, true
-		case grpcStatusUnimplemented:
-			return connectErrorCode{
-				name:   connectUnimplemented,
-				status: http.StatusNotImplemented,
-				grpc:   grpcStatusUnimplemented,
-			}, true
-		case grpcStatusInternal:
-			return connectErrorCode{
-				name:   connectInternal,
-				status: http.StatusInternalServerError,
-				grpc:   grpcStatusInternal,
-			}, true
+		if code, ok := canonicalConnectError(connect.Code(gsc.GRPCStatus())); ok {
+			return code, true
 		}
 	}
 	var coded connectErrorCoder
@@ -145,14 +122,44 @@ func connectErrorFor(err error) (connectErrorCode, bool) {
 	return connectErrorCode{}, false
 }
 
+// canonicalConnectError maps every non-OK protocol code without masking denials.
+func canonicalConnectError(code connect.Code) (connectErrorCode, bool) {
+	statuses := map[connect.Code]int{
+		connect.CodeCanceled:           499,
+		connect.CodeUnknown:            http.StatusInternalServerError,
+		connect.CodeInvalidArgument:    http.StatusBadRequest,
+		connect.CodeDeadlineExceeded:   http.StatusGatewayTimeout,
+		connect.CodeNotFound:           http.StatusNotFound,
+		connect.CodeAlreadyExists:      http.StatusConflict,
+		connect.CodePermissionDenied:   http.StatusForbidden,
+		connect.CodeResourceExhausted:  http.StatusTooManyRequests,
+		connect.CodeFailedPrecondition: http.StatusBadRequest,
+		connect.CodeAborted:            http.StatusConflict,
+		connect.CodeOutOfRange:         http.StatusBadRequest,
+		connect.CodeUnimplemented:      http.StatusNotImplemented,
+		connect.CodeInternal:           http.StatusInternalServerError,
+		connect.CodeUnavailable:        http.StatusServiceUnavailable,
+		connect.CodeDataLoss:           http.StatusInternalServerError,
+		connect.CodeUnauthenticated:    http.StatusUnauthorized,
+	}
+	status, ok := statuses[code]
+	if !ok {
+		return connectErrorCode{}, false
+	}
+	return connectErrorCode{name: code.String(), status: status, grpc: int(code)}, true
+}
+
 // connectErrorBody is the JSON body a Connect client reads for a
 // failed call.
 //
 // The shape is the reference's: the code's name and the message.
 func connectErrorBody(code connectErrorCode, err error) []byte {
 	message := err.Error()
+	var upstream *connect.Error
 	var coded connectErrorCoder
-	if errors.As(err, &coded) {
+	if errors.As(err, &upstream) {
+		message = upstream.Message()
+	} else if errors.As(err, &coded) {
 		message = coded.ConnectMessage()
 	}
 	return []byte(`{"code":"` + code.name + `","message":` + jsonQuote(message) + `}`)

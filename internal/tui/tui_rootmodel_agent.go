@@ -24,6 +24,7 @@ import (
 	"github.com/justwasm/pigasus/internal/app/session/setup"
 	browsersubagent "github.com/justwasm/pigasus/internal/app/subagent/browser"
 	builtinsubagent "github.com/justwasm/pigasus/internal/app/subagent/builtin"
+	subagent "github.com/justwasm/pigasus/internal/app/subagent/core"
 	subagentquestions "github.com/justwasm/pigasus/internal/app/subagent/questions"
 	"github.com/justwasm/pigasus/internal/app/subagenttools"
 	taskregistry "github.com/justwasm/pigasus/internal/app/task"
@@ -167,6 +168,7 @@ func (m *RootModel) rebuildToolSurface() {
 // drifted — the plugin-reload one had lost the voice notification seam.
 func (m *RootModel) newToolRunner() backend.ToolRunner {
 	if m.session.policy == nil {
+		surface.ConfigureTaskRegistry(m.tools.catalog, m.tasks.reg)
 		return &toolrunner.RegistryRunner{Reg: m.tools.catalog}
 	}
 	return m.permissionRunnerFor(m.tools.catalog)
@@ -176,13 +178,15 @@ func (m *RootModel) newToolRunner() backend.ToolRunner {
 // catalogue. applyAgentSwitch hands in the catalogue it just built; the
 // ordinary paths pass m.tools.catalog.
 func (m *RootModel) permissionRunnerFor(catalog *tools.Registry) *permissionRunner {
+	surface.ConfigureTaskRegistry(catalog, m.tasks.reg)
 	return &permissionRunner{
-		inner:    &toolrunner.RegistryRunner{Reg: catalog},
-		policy:   m.session.policy,
-		sandbox:  m.tools.sandbox,
-		hook:     m.hookToolGate,
-		post:     m.hookPostToolUse,
-		onPrompt: m.onPermissionPrompt(),
+		promptMgr: m.permissionPrompts(),
+		inner:     &toolrunner.RegistryRunner{Reg: catalog},
+		policy:    m.session.policy,
+		sandbox:   m.tools.sandbox,
+		hook:      m.hookToolGate,
+		post:      m.hookPostToolUse,
+		onPrompt:  m.onPermissionPrompt(),
 	}
 }
 
@@ -250,10 +254,10 @@ func (m *RootModel) registerUpdateStepsTool(catalog *tools.Registry, decls []bac
 // The tool calls this from the turn's goroutine. With no program (unit
 // tests, print mode) there is no UI to open, so it is a no-op.
 func (m *RootModel) requestAskQuestion(scope string) {
-	if m == nil || m.turn.prog == nil {
+	if m == nil || !m.turn.CanSend() {
 		return
 	}
-	m.turn.prog.Send(askQuestionPendingMsg{scope: scope})
+	m.turn.Send(askQuestionPendingMsg{scope: scope})
 }
 
 func (m *RootModel) applyAgentSwitch(name, body string) {
@@ -270,14 +274,7 @@ func (m *RootModel) applyAgentSwitch(name, body string) {
 		decls := toolrunner.AdvertisedToolDeclsWithSandbox(body, catalog, m.tools.sandbox.Enabled)
 		decls = m.registerTerminalTool(catalog, decls)
 		decls = m.registerUpdateStepsTool(catalog, decls)
-		m.enableTools(decls, &permissionRunner{
-			inner:    &toolrunner.RegistryRunner{Reg: catalog},
-			policy:   m.session.policy,
-			sandbox:  m.tools.sandbox,
-			hook:     m.hookToolGate,
-			post:     m.hookPostToolUse,
-			onPrompt: m.onPermissionPrompt(),
-		})
+		m.enableTools(decls, m.permissionRunnerFor(catalog))
 	}
 	m.conversation.response = nil
 	m.session.bumpEpoch()
@@ -304,6 +301,7 @@ var tuiSilenceLogger = log.New(io.Discard, "", 0)
 func (m *RootModel) subAgentExtras(_ context.Context, be backend.Client, modelLabel string) ([]actor.Tool, func()) {
 	imageProvider := surface.ImageProviderFromBackend(backendselect.ImageGeneratorFor(be))
 	if m.tools.catalog != nil {
+		surface.ConfigureTaskRegistry(m.tools.catalog, m.tasks.reg)
 		surface.ConfigureConversation(m.tools.catalog, m.session.conversationID)
 		surface.ConfigureImageGenerator(m.tools.catalog, imageProvider)
 	}
@@ -585,6 +583,7 @@ func newRootModelBase(b backend.Client, email, model, tier, cwd string, altScree
 		Mode:  initialMode,
 		CWD:   cwd,
 	})
+	taskReg := taskregistry.New()
 	m := &RootModel{
 		session: sessionState{
 			domain:                domainSess,
@@ -615,9 +614,9 @@ func newRootModelBase(b backend.Client, email, model, tier, cwd string, altScree
 			router:   defaultRouter,
 		},
 		tasks: TasksModel{
-			reg:             tools.SharedTaskRegistry(),
-			ctrl:            taskregistry.NewController(tools.SharedTaskRegistry()),
-			subagentManager: tools.SharedSubagentManager(),
+			reg:             taskReg,
+			ctrl:            taskregistry.NewController(taskReg),
+			subagentManager: subagent.NewManager(),
 			inbox:           agentturn.NewTaskInbox(),
 		},
 		viewport: uiState{

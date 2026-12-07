@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/justwasm/pigasus/internal/features/auth"
+	modelregistry "github.com/justwasm/pigasus/internal/features/models"
 	"github.com/justwasm/pigasus/internal/features/models/catalog"
 	"github.com/justwasm/pigasus/internal/remotecontrol/rpc"
 )
@@ -54,7 +55,6 @@ func (d *Dispatcher) handleGetUserStatus() (any, *rpc.ErrorBody, bool) {
 		email = user + "@pigasus.local"
 	}
 	models := d.userStatusModels()
-	clientModelConfigs, modelLabels := userStatusClientModelConfigs(models)
 	return map[string]any{
 		"userStatus": map[string]any{
 			"email": email,
@@ -70,10 +70,7 @@ func (d *Dispatcher) handleGetUserStatus() (any, *rpc.ErrorBody, bool) {
 			},
 			"disableTelemetry":                !d.isTelemetryEnabled(),
 			"userDataCollectionForceDisabled": auth.IsBusinessAccount(),
-			"cascadeModelConfigData": map[string]any{
-				"clientModelConfigs": clientModelConfigs,
-				"clientModelSorts":   userStatusClientModelSorts(modelLabels),
-			},
+			"cascadeModelConfigData":          userStatusModelConfigData(models),
 		},
 	}, nil, true
 }
@@ -97,6 +94,7 @@ func (d *Dispatcher) userStatusModels() []ModelInfo {
 			Label:           m.Label,
 			EffortSupported: catalog.EffortAdjustableFor(m.ID),
 			Default:         m.ID == catalog.DefaultModelID,
+			DefaultEffort:   catalog.ResolveDefaultEffort(catalog.BaseModelEfforts[modelregistry.BaseModelID(m.ID)]),
 		})
 	}
 	return models

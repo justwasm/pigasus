@@ -36,15 +36,16 @@ const frameBuffer = 64
 type Local struct {
 	env EnvFunc
 
-	mu            sync.Mutex
-	closed        bool
-	overrideModel string
-	activeActor   *actor.Actor
-	resetEpoch    uint64
-	sessionEpoch  uint64
-	fedMessages   int
-	permHandler   PermissionHandler
-	pendingSteer  []string
+	mu             sync.Mutex
+	closed         bool
+	overrideModel  string
+	activeActor    *actor.Actor
+	resetEpoch     uint64
+	sessionEpoch   uint64
+	conversationID string
+	fedMessages    int
+	permHandler    PermissionHandler
+	pendingSteer   []string
 
 	checkpoint        *checkpoint.Policy
 	checkpointModel   string
@@ -317,6 +318,7 @@ func (l *Local) run(ctx context.Context, env Env, model string, t Turn, emit fun
 		return
 	}
 
+	env = env.withWireCapture()
 	toolDecls, _ := json.Marshal(env.Tools)
 
 	l.mu.Lock()
@@ -333,6 +335,7 @@ func (l *Local) run(ctx context.Context, env Env, model string, t Turn, emit fun
 		// actor's history, and then the actor is rebuilt from the host.
 		checkpointed := len(act.Trajectory().Checkpoints()) > 0
 		stale := act.State().State == actor.StateClosed ||
+			env.ConversationID != l.conversationID ||
 			t.SessionEpoch != l.sessionEpoch ||
 			act.Trajectory().ResetEpoch() != l.resetEpoch ||
 			(!checkpointed && len(t.History) <= l.fedMessages)
@@ -387,6 +390,7 @@ func (l *Local) run(ctx context.Context, env Env, model string, t Turn, emit fun
 		l.activeActor = act
 		l.resetEpoch = act.Trajectory().ResetEpoch()
 		l.sessionEpoch = t.SessionEpoch
+		l.conversationID = env.ConversationID
 		l.fedMessages = len(t.History)
 	}
 	// The checkpoint policy is session-scoped: an asynchronous summary that

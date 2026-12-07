@@ -19,16 +19,13 @@ import (
 // drawn by the view, so the remote turn's goroutine does not have to send
 // the program a UI message first.
 func TestPermissionPromptLines(t *testing.T) {
-	DefaultPermissionPrompts.Reset()
-	defer DefaultPermissionPrompts.Reset()
-
-	prompt := DefaultPermissionPrompts.Raise(permissionprompt.Request{
+	m := &RootModel{}
+	prompt := m.raisePermissionPrompt(permissionprompt.Request{
 		Tool:    "run_command",
 		Command: "rm -rf dist",
 	})
 	defer prompt.Resolve(permissionprompt.Result{Decision: permissionprompt.DecisionDeny})
 
-	m := &RootModel{}
 	lines := m.permissionPromptLines(80)
 	if len(lines) == 0 {
 		t.Fatal("permissionPromptLines returned nothing for an open prompt")
@@ -43,9 +40,6 @@ func TestPermissionPromptLines(t *testing.T) {
 
 // TestHandleRemotePermission maps the modal's verdict onto the remote answer.
 func TestHandleRemotePermission(t *testing.T) {
-	DefaultPermissionPrompts.Reset()
-	defer DefaultPermissionPrompts.Reset()
-
 	m := &RootModel{}
 	done := make(chan agentturn.RemoteInteractionAnswer, 1)
 	go func() {
@@ -59,7 +53,7 @@ func TestHandleRemotePermission(t *testing.T) {
 		done <- ans
 	}()
 
-	prompt := waitForPermissionPrompt(t)
+	prompt := waitForPermissionPrompt(t, m.permissionPrompts())
 	prompt.Resolve(permissionprompt.Result{Decision: permissionprompt.DecisionApproveOnce})
 
 	select {
@@ -260,11 +254,11 @@ func startRemoteQuestion(t *testing.T, ctx context.Context, m *RootModel, req ag
 	return done
 }
 
-func waitForPermissionPrompt(t *testing.T) *Prompt {
+func waitForPermissionPrompt(t *testing.T, mgr *PermissionPromptState) *Prompt {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if p := DefaultPermissionPrompts.Active(); p != nil && p.IsOpen() {
+		if p := mgr.Active(); p != nil && p.IsOpen() {
 			return p
 		}
 		time.Sleep(10 * time.Millisecond)

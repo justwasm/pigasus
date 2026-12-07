@@ -34,13 +34,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/justwasm/pigasus/internal/core/netproxy"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/justwasm/pigasus/internal/core/netproxy"
 
 	"github.com/justwasm/pigasus/atomicfile"
 	"github.com/justwasm/pigasus/endpoints"

@@ -29,6 +29,9 @@ import (
 // it starts, and the transport, the prompt and the tools of a turn do
 // not change while it runs.
 type Env struct {
+	// ConversationID attributes actual provider requests to this conversation.
+	// An empty ID disables wire-history recording for the turn.
+	ConversationID string
 	// Backend is the transport the turn streams from.
 	Backend backend.Client
 	// BackendFor returns the transport for a model other than the turn's

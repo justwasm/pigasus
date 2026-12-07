@@ -528,85 +528,43 @@ func fdByName(md protoreflect.MessageDescriptor, name string) protoreflect.Field
 	return fd
 }
 
-// TestTheSendAllButtonReleasesTheQueue pins the RPC the Web UI's
-// "Send all (N)" button calls.
-//
-// 【一手】 the button is the reference's own SendAllQueuedMessages
-// method: the app's bundle calls it with the cascade id and the
-// cascade config.
-func TestTheSendAllButtonReleasesTheQueue(t *testing.T) {
-	backend := newLSGateBackend()
-	d := newLSQueueDispatcher(t, backend)
-	lsStartConversation(t, d, "conv-sendall")
-
-	first := make(chan error, 1)
-	go func() { first <- lsSendMessage(t, d, "conv-sendall", "first", int(lsDeliveryWhenIdle)) }()
-	lsWaitForPrompt(t, backend, "first")
-	if err := lsSendMessage(t, d, "conv-sendall", "waiting", int(lsDeliveryWhenIdle)); err != nil {
-		t.Fatalf("the queued message reported an error: %v", err)
+// TestDeprecatedQueueRPCsDoNotMutate pins the reference's retired methods.
+func TestDeprecatedQueueRPCsDoNotMutate(t *testing.T) {
+	for _, method := range []string{"SendAllQueuedMessages", "DeleteQueuedUserInputStep"} {
+		t.Run(method, func(t *testing.T) {
+			backend := newLSGateBackend()
+			d := newLSQueueDispatcher(t, backend)
+			lsStartConversation(t, d, "conv-deprecated")
+			first := make(chan error, 1)
+			go func() { first <- lsSendMessage(t, d, "conv-deprecated", "first", int(lsDeliveryWhenIdle)) }()
+			lsWaitForPrompt(t, backend, "first")
+			t.Cleanup(func() { backend.release(); <-first })
+			if err := lsSendMessage(t, d, "conv-deprecated", "waiting", int(lsDeliveryWhenIdle)); err != nil {
+				t.Fatal(err)
+			}
+			for _, payload := range []string{`{}`, `{"cascadeId":"conv-deprecated","stepIndex":0}`} {
+				_, err := d.DispatchDirect(context.Background(), method, payload)
+				coded, ok := err.(interface {
+					GRPCStatus() int
+					ConnectMessage() string
+				})
+				if !ok || coded.GRPCStatus() != 2 || coded.ConnectMessage() != "deprecated" {
+					t.Fatalf("%s = %v, want Unknown/deprecated", method, err)
+				}
+			}
+			traj := d.trajectories.Get("conv-deprecated")
+			pending := traj.Pending()
+			if len(pending) != 1 || pending[0].Text != "waiting" {
+				t.Fatalf("deprecated RPC changed pending messages: %v", pending)
+			}
+			if traj.Interrupted() || backend.cancelCount() != 0 {
+				t.Fatal("deprecated RPC interrupted the active invocation")
+			}
+			if got := backend.seen(); len(got) != 1 || got[0] != "first" {
+				t.Fatalf("deprecated RPC started a turn: %v", got)
+			}
+		})
 	}
-
-	payload, err := json.Marshal(map[string]any{"cascadeId": "conv-sendall"})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if _, err := d.DispatchDirect(context.Background(), "SendAllQueuedMessages", string(payload)); err != nil {
-		t.Fatalf("SendAllQueuedMessages: %v", err)
-	}
-
-	backend.release()
-	select {
-	case err := <-first:
-		if err != nil {
-			t.Fatalf("the interrupted turn reported %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the interrupted turn never ended")
-	}
-	lsWaitForPrompt(t, backend, "waiting")
-	if got := backend.seen(); len(got) != 2 || got[1] != "waiting" {
-		t.Errorf("the turns were %v, want [first waiting]", got)
-	}
-}
-
-// TestTheQueuedMessageCanBeDropped pins the RPC the Web UI's card
-// calls when the user throws a queued message away.
-func TestTheQueuedMessageCanBeDropped(t *testing.T) {
-	backend := newLSGateBackend()
-	d := newLSQueueDispatcher(t, backend)
-	lsStartConversation(t, d, "conv-delete")
-
-	first := make(chan error, 1)
-	go func() { first <- lsSendMessage(t, d, "conv-delete", "first", int(lsDeliveryWhenIdle)) }()
-	lsWaitForPrompt(t, backend, "first")
-	if err := lsSendMessage(t, d, "conv-delete", "second", int(lsDeliveryWhenIdle)); err != nil {
-		t.Fatalf("the queued message reported an error: %v", err)
-	}
-	if err := lsSendMessage(t, d, "conv-delete", "third", int(lsDeliveryWhenIdle)); err != nil {
-		t.Fatalf("the queued message reported an error: %v", err)
-	}
-
-	traj := d.trajectories.Get("conv-delete")
-	if pending := traj.Pending(); len(pending) != 2 {
-		t.Fatalf("pending messages = %d, want 2", len(pending))
-	}
-	payload, err := json.Marshal(map[string]any{"cascadeId": "conv-delete", "stepIndex": 0})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	if _, err := d.DispatchDirect(context.Background(), "DeleteQueuedUserInputStep", string(payload)); err != nil {
-		t.Fatalf("DeleteQueuedUserInputStep: %v", err)
-	}
-	pending := traj.Pending()
-	if len(pending) != 1 {
-		t.Fatalf("pending messages = %d, want 1", len(pending))
-	}
-	if pending[0].Text != "third" {
-		t.Errorf("the remaining message is %q, want %q", pending[0].Text, "third")
-	}
-
-	backend.release()
-	<-first
 }
 
 // TestTheQueuedMessageIsNotTheUsersOwnStep pins that the pending
@@ -640,5 +598,34 @@ func TestTheQueuedMessageIsNotTheUsersOwnStep(t *testing.T) {
 	}
 	if _, ok := userInput["isQueuedMessage"]; ok {
 		t.Errorf("the user's own step is flagged as a queued message: %v", userInput)
+	}
+}
+
+// TestDeliveryAdmissionDuringRunningAndIdle covers every strategy and numeric extensions.
+func TestDeliveryAdmissionDuringRunningAndIdle(t *testing.T) {
+	for _, strategy := range []lsDeliveryStrategy{lsDeliveryUnspecified, lsDeliveryNextInvocation, lsDeliveryWhenIdle, 99} {
+		t.Run(lsDeliveryStrategyName(strategy), func(t *testing.T) {
+			traj := newLSTrajectory("admission")
+			first := lsQueuedMessage{ID: "first", Text: "first", Strategy: strategy}
+			if !traj.Admit(first) {
+				t.Fatal("fully idle executor did not admit message")
+			}
+			waiting := lsQueuedMessage{ID: "waiting", Text: "waiting", Strategy: strategy}
+			if traj.Admit(waiting) {
+				t.Fatal("running executor admitted concurrent turn")
+			}
+			pending := traj.Pending()
+			if len(pending) != 1 || pending[0].ID != "waiting" || pending[0].Strategy != strategy {
+				t.Fatalf("pending = %+v", pending)
+			}
+			interrupted, next, ok := traj.FinishTurn()
+			if interrupted || !ok || next.ID != "waiting" {
+				t.Fatalf("handoff = %v %+v %v", interrupted, next, ok)
+			}
+			_, _, ok = traj.FinishTurn()
+			if ok || traj.Snapshot().Running || len(traj.Pending()) != 0 {
+				t.Fatal("drained executor did not become idle")
+			}
+		})
 	}
 }

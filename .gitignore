@@ -82,6 +82,9 @@ out/local-macos/gosrc/
 # /go-recovered/internal/tools/git.go
 /antigravity
 internal/tools/.finished
+# Antigravity voice recordings
+/.antigravity/voice_recordings/
+
 # Built binaries directory
 /bin/
 bin/

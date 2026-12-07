@@ -250,9 +250,9 @@ func TestTUITools_LiveStreamReplacesGlamourAtTurnEnd(t *testing.T) {
 	m.conversation.liveStart = len(m.conversation.response)
 	// Send three chunks; the body of m.conversation.response should contain the raw
 	// streamed text immediately, anchored by replyStart.
-	_, _ = m.Update(backendChunkMsg("Here is "))
-	_, _ = m.Update(backendChunkMsg("**bold** "))
-	_, _ = m.Update(backendChunkMsg("and a list."))
+	applyStreamChunk(m, backendChunkMsg("Here is "))
+	applyStreamChunk(m, backendChunkMsg("**bold** "))
+	applyStreamChunk(m, backendChunkMsg("and a list."))
 	startAfterChunks := len(m.conversation.response)
 	if startAfterChunks <= m.conversation.liveStart {
 		t.Fatalf("backendChunkMsg did not append to m.conversation.response: liveStart=%d len=%d",
@@ -319,9 +319,9 @@ func TestTUITools_LiveStreamCoalescesSessionMessages(t *testing.T) {
 	if len(m.SessionMessages()) != 1 || m.SessionMessages()[0].Role != "user" {
 		t.Fatalf("pre-chunk session = %+v, want 1 user msg", m.SessionMessages())
 	}
-	_, _ = m.Update(backendChunkMsg("Hello"))
-	_, _ = m.Update(backendChunkMsg(", "))
-	_, _ = m.Update(backendChunkMsg("world!"))
+	applyStreamChunk(m, backendChunkMsg("Hello"))
+	applyStreamChunk(m, backendChunkMsg(", "))
+	applyStreamChunk(m, backendChunkMsg("world!"))
 	if len(m.SessionMessages()) != 2 {
 		t.Fatalf("session grew to %d entries after 3 chunks, want 2: %+v",
 			len(m.SessionMessages()), m.SessionMessages())
@@ -372,9 +372,9 @@ func TestTUITools_LiveStreamCoalescesChunksIntoOneRow(t *testing.T) {
 	// one transcript row (cycle 230 discipline) — and cycle 272 means
 	// that one row is already the rendered form of the accumulated
 	// text, not the raw chunk concatenation.
-	_, _ = m.Update(backendChunkMsg("Here's "))
-	_, _ = m.Update(backendChunkMsg("**bold "))
-	_, _ = m.Update(backendChunkMsg("text**."))
+	applyStreamChunk(m, backendChunkMsg("Here's "))
+	applyStreamChunk(m, backendChunkMsg("**bold "))
+	applyStreamChunk(m, backendChunkMsg("text**."))
 	if m.conversation.replyStart < m.conversation.liveStart {
 		t.Fatalf("replyStart=%d not anchored (liveStart=%d)", m.conversation.replyStart, m.conversation.liveStart)
 	}
@@ -397,7 +397,7 @@ func TestTUITools_LiveStreamCoalescesChunksIntoOneRow(t *testing.T) {
 	// renders the accumulated buffer, so the segment before the
 	// newline lands on the row and the whole paragraph stays one
 	// rendered row (no raw trailing slot to preserve).
-	_, _ = m.Update(backendChunkMsg(" line2\n"))
+	applyStreamChunk(m, backendChunkMsg(" line2\n"))
 	live := diffaction.StripANSI(strings.Join(m.conversation.response[startedAt:], "\n"))
 	if !strings.Contains(live, "Here's bold text. line2") {
 		t.Fatalf("accumulated prose missing after \\n chunk:\n%s", live)
@@ -435,12 +435,12 @@ func TestTUITools_LiveStream_MultiParagraphIncremental(t *testing.T) {
 	m.conversation.response = append(m.conversation.response, "> stream paragraphs")
 	m.conversation.liveStart = len(m.conversation.response)
 
-	_, _ = m.Update(backendChunkMsg("First paragraph content.\n\n"))
+	applyStreamChunk(m, backendChunkMsg("First paragraph content.\n\n"))
 	if m.conversation.lastStreamSave.IsZero() {
 		t.Fatalf("expected lastStreamSave to be recorded on first chunk")
 	}
 
-	_, _ = m.Update(backendChunkMsg("Second paragraph begins..."))
+	applyStreamChunk(m, backendChunkMsg("Second paragraph begins..."))
 	visible := diffaction.StripANSI(strings.Join(m.conversation.response, "\n"))
 	if !strings.Contains(visible, "First paragraph content.") {
 		t.Fatalf("missing first paragraph in live view:\n%s", visible)
@@ -480,7 +480,7 @@ func TestTUITools_StreamedLinesRenderGlamour(t *testing.T) {
 	m.conversation.liveStart = len(m.conversation.response)
 	// Chunk 1 carries a trailing '\n' → it holds "**First bold**."
 	// and cycle 272 renders it immediately.
-	_, _ = m.Update(backendChunkMsg("**First bold**.\n"))
+	applyStreamChunk(m, backendChunkMsg("**First bold**.\n"))
 	// Cycle 285: the reference separates the prompt from the first
 	// assistant message with one blank row, so the run starts at
 	// liveStart+1.
@@ -507,7 +507,7 @@ func TestTUITools_StreamedLinesRenderGlamour(t *testing.T) {
 	// Chunk 2 extends the reply with a second paragraph containing a
 	// complete bold span. Cycle 272 renders the accumulated buffer:
 	// both the first paragraph and the new bold span are styled.
-	_, _ = m.Update(backendChunkMsg("**Second** "))
+	applyStreamChunk(m, backendChunkMsg("**Second** "))
 	if got := m.conversation.response[m.conversation.replyStart]; !strings.Contains(got, "\x1b[") {
 		t.Fatalf("row 0 lost glamour after chunk 2: %q", got)
 	}
@@ -517,7 +517,7 @@ func TestTUITools_StreamedLinesRenderGlamour(t *testing.T) {
 	}
 	// Chunk 3 extends the row; the now-unclosed `**` renders
 	// literally ("partial third" stays as typed).
-	_, _ = m.Update(backendChunkMsg("partial third"))
+	applyStreamChunk(m, backendChunkMsg("partial third"))
 	if got := m.conversation.response[m.conversation.replyStart]; !strings.Contains(got, "\x1b[") {
 		t.Fatalf("row 0 lost glamour after chunk 3: %q", got)
 	}
@@ -541,7 +541,7 @@ func TestTUITools_PartialLastLineRendersLiterally(t *testing.T) {
 	m := newRootModel(nil, "u@t", "m", "t", "/tmp", true)
 	m.conversation.response = append(m.conversation.response, "> ask mid-stream")
 	m.conversation.liveStart = len(m.conversation.response)
-	_, _ = m.Update(backendChunkMsg("**bold partial"))
+	applyStreamChunk(m, backendChunkMsg("**bold partial"))
 	// Cycle 285: the reference separates the prompt from the first
 	// assistant message with one blank row, so the run starts at
 	// liveStart+1.
@@ -559,7 +559,7 @@ func TestTUITools_PartialLastLineRendersLiterally(t *testing.T) {
 	// Closing the span promotes it to real bold with the markers
 	// gone — proving the partial is rendered through the same
 	// pipeline and re-rendered when the construct completes.
-	_, _ = m.Update(backendChunkMsg(" done**"))
+	applyStreamChunk(m, backendChunkMsg(" done**"))
 	if strings.Contains(strings.Join(m.conversation.response[m.conversation.replyStart:], "\n"), "**") {
 		t.Fatalf("closing chunk left raw ** markers:\n%s",
 			strings.Join(m.conversation.response[m.conversation.replyStart:], "\n"))
@@ -595,9 +595,9 @@ func TestTUITools_TurnDoneReplaceStillIdempotent(t *testing.T) {
 	// Three chunks forming one soft-wrapped paragraph ("**bold
 	// first**" + "*italic second*" + "trailing partial"). Cycle 272
 	// renders the accumulated buffer on every chunk.
-	_, _ = m.Update(backendChunkMsg("**bold first**\n"))
-	_, _ = m.Update(backendChunkMsg("*italic second*\n"))
-	_, _ = m.Update(backendChunkMsg("trailing partial"))
+	applyStreamChunk(m, backendChunkMsg("**bold first**\n"))
+	applyStreamChunk(m, backendChunkMsg("*italic second*\n"))
+	applyStreamChunk(m, backendChunkMsg("trailing partial"))
 	// After these chunks the live range is already the rendered
 	// form: styled (ANSI present), markers stripped, all text present.
 	live := strings.Join(m.conversation.response[m.conversation.liveStart:], "\n")
@@ -685,8 +685,8 @@ func TestTUITools_CrossLineBoldMidStream(t *testing.T) {
 	// styles them together — no blank-line boundary is required (this
 	// is strictly stronger than the cycle-242 boundary path it
 	// replaces).
-	_, _ = m.Update(backendChunkMsg("**bold opens\n"))
-	_, _ = m.Update(backendChunkMsg("more text**\n"))
+	applyStreamChunk(m, backendChunkMsg("**bold opens\n"))
+	applyStreamChunk(m, backendChunkMsg("more text**\n"))
 	live := strings.Join(m.conversation.response[m.conversation.liveStart:], "\n")
 	if !strings.Contains(live, "\x1b[") {
 		t.Fatalf("cross-line bold produced no ANSI escapes:\n%s", live)
@@ -700,8 +700,8 @@ func TestTUITools_CrossLineBoldMidStream(t *testing.T) {
 
 	// A following paragraph renders as its own block once the blank
 	// line arrives, and stays rendered as more text streams in.
-	_, _ = m.Update(backendChunkMsg("\n"))
-	_, _ = m.Update(backendChunkMsg("New paragraph."))
+	applyStreamChunk(m, backendChunkMsg("\n"))
+	applyStreamChunk(m, backendChunkMsg("New paragraph."))
 	live = diffaction.StripANSI(strings.Join(m.conversation.response[m.conversation.liveStart:], "\n"))
 	if !strings.Contains(live, "New paragraph.") {
 		t.Fatalf("next paragraph missing mid-stream:\n%s", live)
@@ -1803,5 +1803,12 @@ func TestPromptOptions_ParityWithAGY159(t *testing.T) {
 	sbPrompt := agyprompt.Build(sbOpts)
 	if !strings.Contains(sbPrompt, "<terminal_sandbox>") {
 		t.Errorf("sandboxed prompt should contain <terminal_sandbox>")
+	}
+}
+
+// applyStreamChunk paints a delta through the command deadline before byte assertions.
+func applyStreamChunk(m *RootModel, chunk backendChunkMsg) {
+	if _, cmd := m.Update(chunk); cmd != nil {
+		m.Update(cmd())
 	}
 }

@@ -42,6 +42,7 @@ import (
 	"github.com/justwasm/pigasus/internal/infra/daemon"
 	"github.com/justwasm/pigasus/internal/printmode"
 	"github.com/justwasm/pigasus/internal/rchost"
+	"github.com/justwasm/pigasus/internal/remotecontrol"
 	"github.com/justwasm/pigasus/internal/ui/tuilib"
 	featdiff "github.com/justwasm/pigasus/internal/ui/views/diff/feat"
 	"github.com/justwasm/pigasus/internal/ui/views/modelpicker"
@@ -61,6 +62,12 @@ func Run(args []string) int {
 	// plugin cleanup, signal handlers — because the vendor binary owns those,
 	// and because the command line must reach it untouched: `pigasus agy --help`
 	// prints the vendor's help, not the clone's.
+	// When launched inside a `pigasus terminal` shell, CLOUD_CODE_URL may have
+	// been auto-injected for the vendor `agy` binary. Clear it for `pigasus`
+	// itself (and nested `pigasus agy` / `pigasus proxy`) unless the user
+	// explicitly overrode CLOUD_CODE_URL to a different URL.
+	clearAutoInjectedTerminalProxyEnv()
+
 	actualArgs := args
 	if len(actualArgs) == 0 {
 		actualArgs = os.Args
@@ -122,6 +129,18 @@ func Run(args []string) int {
 		return p.ExitCode()
 	}
 	return 0
+}
+
+func clearAutoInjectedTerminalProxyEnv() {
+	termProxy := strings.TrimSpace(os.Getenv(agyproxy.EnvTerminalProxy))
+	if termProxy == "" {
+		return
+	}
+	cc := strings.TrimSpace(os.Getenv("CLOUD_CODE_URL"))
+	if cc != "" && strings.EqualFold(strings.TrimRight(cc, "/"), strings.TrimRight(termProxy, "/")) {
+		_ = os.Unsetenv("CLOUD_CODE_URL")
+		_ = os.Unsetenv(agyproxy.EnvTerminalProxy)
+	}
 }
 
 // SetupCLIParser builds the full CLI parser with all subcommands registered,
@@ -213,6 +232,11 @@ func registerParserBridges() {
 	rchost.BackendPickerErr = func(modelName string) (backend.Client, error) {
 		return backendselect.PickOrErr(nil, modelName, io.Discard, gateway.GatewayTimeoutUnlimited, modelpicker.ResolveCatalogueID)
 	}
+	// The diagnostics Requests view reports whether the process recorder is
+	// armed instead of showing an empty list either way. backendselect owns
+	// the switch, so the predicate is injected here next to the pickers that
+	// build the clients the recorder wraps.
+	remotecontrol.RequestsRecorderArmed = backendselect.RecordingEnabled
 	printmode.BackendPicker = func(fs *flag.FlagSet, modelName string, w io.Writer) backend.Client {
 		return backendselect.PickWithLog(fs, modelName, w, gateway.GatewayTimeoutUnlimited, modelpicker.ResolveCatalogueID)
 	}

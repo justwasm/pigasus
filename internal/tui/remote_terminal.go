@@ -491,8 +491,8 @@ func (m *RootModel) startTerminalStream(terminalID string) tea.Cmd {
 	if svc == nil {
 		return nil
 	}
-	prog := m.turn.prog
-	if prog == nil {
+	send := m.turn.send
+	if send == nil {
 		return nil
 	}
 	sess := m.remote.terminals[terminalID]
@@ -514,34 +514,34 @@ func (m *RootModel) startTerminalStream(terminalID string) tea.Cmd {
 		events, err := svc.StreamTerminal(ctx, terminalID, resumeOffset)
 		if err != nil {
 			cancel()
-			prog.Send(terminalStreamEndedMsg{TerminalID: terminalID})
+			send(terminalStreamEndedMsg{TerminalID: terminalID})
 			return nil
 		}
 		go func() {
 			defer cancel()
 			for event := range events {
 				if event.Title != "" || event.Cwd != "" {
-					prog.Send(terminalMetaMsg{
+					send(terminalMetaMsg{
 						TerminalID: terminalID,
 						Title:      event.Title,
 						Cwd:        event.Cwd,
 					})
 				}
 				if len(event.Output) > 0 {
-					prog.Send(terminalChunkMsg{
+					send(terminalChunkMsg{
 						TerminalID: terminalID,
 						Text:       string(event.Output),
 					})
 				}
 				if event.ExitCode != nil {
-					prog.Send(terminalExitMsg{
+					send(terminalExitMsg{
 						TerminalID: terminalID,
 						Code:       int(*event.ExitCode),
 					})
 					return
 				}
 			}
-			prog.Send(terminalStreamEndedMsg{TerminalID: terminalID})
+			send(terminalStreamEndedMsg{TerminalID: terminalID})
 		}()
 		return nil
 	}
@@ -554,7 +554,7 @@ func (m *RootModel) startRemoteTerminal(command string) tea.Cmd {
 	if svc == nil {
 		return nil
 	}
-	prog := m.turn.prog
+	send := m.turn.send
 	cwd := m.session.cwd
 	return func() tea.Msg {
 		ctx := context.Background()
@@ -572,16 +572,16 @@ func (m *RootModel) startRemoteTerminal(command string) tea.Cmd {
 		}
 		go func() {
 			for event := range events {
-				if len(event.Output) > 0 && prog != nil {
-					prog.Send(terminalChunkMsg{
+				if len(event.Output) > 0 && send != nil {
+					send(terminalChunkMsg{
 						TerminalID: info.TerminalID,
 						Text:       string(event.Output),
 						RunOnly:    true,
 					})
 				}
 				if event.ExitCode != nil {
-					if prog != nil {
-						prog.Send(terminalExitMsg{
+					if send != nil {
+						send(terminalExitMsg{
 							TerminalID: info.TerminalID,
 							Code:       int(*event.ExitCode),
 							RunOnly:    true,
@@ -590,8 +590,8 @@ func (m *RootModel) startRemoteTerminal(command string) tea.Cmd {
 					return
 				}
 			}
-			if prog != nil {
-				prog.Send(terminalExitMsg{TerminalID: info.TerminalID, RunOnly: true})
+			if send != nil {
+				send(terminalExitMsg{TerminalID: info.TerminalID, RunOnly: true})
 			}
 		}()
 		return terminalStartedMsg{

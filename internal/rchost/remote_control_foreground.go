@@ -125,7 +125,7 @@ func buildForegroundDispatcher(cwd, model, addr string, sess *remotecontrol.Sess
 		Conversations:           buildHostConversationStore(projectStore),
 		AuthState:               authStateForCaller(),
 		DaemonMeta:              daemonMetaForCaller("tcp+ws", addr, "persistent"),
-		MessageBackend:          buildHostMessageBackend(cwd, model, broker),
+		MessageBackend:          buildHostMessageBackend(cwd, model, broker, hostObservers{}),
 		Browser:                 broker,
 		ResourceStore:           buildHostResourceStore(projectStore),
 		ConversationConfigStore: buildHostConversationConfigStore(),

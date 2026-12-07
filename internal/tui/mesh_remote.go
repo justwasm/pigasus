@@ -142,15 +142,24 @@ func (m *RootModel) closeMeshRemote() {
 	if m == nil || m.remote.mesh == nil {
 		return
 	}
-	if m.remote.mesh.engine != nil {
-		_ = m.remote.mesh.engine.Close()
-	}
-	if closer, ok := m.remote.mesh.termSvc.(interface{ Close() error }); ok {
-		_ = closer.Close()
-	}
-	if m.remote.mesh.conn != nil {
-		_ = m.remote.mesh.conn.Close()
-	}
+	mesh := m.remote.mesh
 	m.remote.mesh = nil
 	m.remote.termService = nil
+	mesh.close()
+}
+
+// close releases the detached mesh resources without reading its former host.
+func (r *meshRemote) close() {
+	if r == nil {
+		return
+	}
+	if r.engine != nil {
+		_ = r.engine.Close()
+	}
+	if closer, ok := r.termSvc.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
+	if r.conn != nil {
+		_ = r.conn.Close()
+	}
 }

@@ -72,6 +72,14 @@ func (d *Dispatcher) lsResumeCascade(id string, model string) (*cascades.Cascade
 	if fresh, err := convstore.NewUUIDv4(); err == nil {
 		d.trajectories.Restart(id, lsTrajectoryID(fresh))
 	}
+	if rows, err := convstore.ListSummaries(); err == nil {
+		for _, row := range rows {
+			if row.ConversationID == id && strings.TrimSpace(row.ProjectID) != "" {
+				d.trajectories.Get(id).SetMetadata(map[string]any{"projectId": row.ProjectID})
+				break
+			}
+		}
+	}
 	return c, true
 }
 
@@ -95,30 +103,29 @@ type lsCascadeConfig struct {
 	// HistoryTurns is the conversation as a client knows it. The host reads
 	// its own store, but that store is only as good as its reach: a
 	// conversation started on another machine, or one whose file the host
-	// cannot see, would run without its earlier turns. A client that sends
-	// them wins, because it is the one that ran the conversation.
+	// cannot see, would run without its earlier turns. This snapshot is only
+	// used to bootstrap a missing local history, never to replace stored turns.
 	HistoryTurns []struct {
 		Role string `json:"role"`
 		Text string `json:"text"`
 	} `json:"historyTurns"`
 }
 
-// lsHistoryFromRequest converts a request's history turns to the type the
-// prompt builder reads. An empty answer means "the client sent none" and the
-// host falls back to its own store.
+// lsHistoryFromRequest converts the client's prose-only bootstrap snapshot.
+// Unknown roles remain user text, not incomplete native tool exchanges.
 func lsHistoryFromRequest(cfg lsCascadeConfig) []cascades.HistoryTurn {
 	if len(cfg.HistoryTurns) == 0 {
 		return nil
 	}
 	out := make([]cascades.HistoryTurn, 0, len(cfg.HistoryTurns))
 	for _, t := range cfg.HistoryTurns {
-		role := strings.TrimSpace(t.Role)
 		text := strings.TrimSpace(t.Text)
 		if text == "" {
 			continue
 		}
-		if role == "" {
-			role = "user"
+		role := "user"
+		if strings.EqualFold(strings.TrimSpace(t.Role), "assistant") {
+			role = "assistant"
 		}
 		out = append(out, cascades.HistoryTurn{Role: role, Text: text})
 	}

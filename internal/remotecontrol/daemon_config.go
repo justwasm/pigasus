@@ -43,6 +43,8 @@ const DefaultPermissions os.FileMode = 0o600
 // dashboard opens on a given dispatcher shares this registry
 // (matches the brief's "the dispatcher is the cascade home").
 type Config struct {
+	// Subagents exposes real child sessions to the web conversation view.
+	Subagents SubagentRuntime
 	// SocketPath is the absolute Unix socket path. Empty means
 	// "$TMPDIR/openagy-remote-control-<pid>.sock" or, when
 	// $TMPDIR is unset, os.TempDir().
@@ -531,4 +533,7 @@ type Config struct {
 	//
 	// Cycle web-desktop-mode adds this.
 	MendelUserAgent string
+
+	// LiveVoice enables the local Live UI flags, not upstream service access.
+	LiveVoice bool
 }

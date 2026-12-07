@@ -36,6 +36,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/justwasm/pigasus/internal/core/wirehistory"
 	"github.com/justwasm/pigasus/internal/core/wirelog"
 	"github.com/justwasm/pigasus/internal/ui/foundations/viewer"
 	"github.com/justwasm/pigasus/internal/ui/tuilib"
@@ -51,8 +52,12 @@ type Seams struct {
 	// Logs returns the session log's facts.
 	Logs func() State
 
-	// Wire returns the Wire view's facts.
+	// Wire returns the legacy Prompt view's facts.
 	Wire func() WireState
+
+	// WireHistory returns retained calls, the cumulative tool-enabled call count
+	// (not user turns), and whether this conversation has recorded history.
+	WireHistory func() ([]wirehistory.Call, int, bool)
 
 	// Trajectory returns the Trajectory view's facts.
 	Trajectory func() TrajectoryState
@@ -103,19 +108,21 @@ type Panel struct {
 	// their window in their own list, next to the cursor that drives it.
 	scroll int
 
-	summary    foldList
-	wire       foldList
-	trajectory foldList
-	requests   foldList
-	context    foldList
+	summary     foldList
+	wire        foldList
+	trajectory  foldList
+	requests    foldList
+	context     foldList
+	wireHistory foldList
 
 	// wireState and trajState are the facts the foldable views were last
 	// built from, so a heading and its list are one frame of the same
 	// conversation rather than two reads.
-	wireState WireState
-	trajState TrajectoryState
-	reqState  RequestState
-	ctxState  ContextState
+	wireState    WireState
+	trajState    TrajectoryState
+	reqState     RequestState
+	ctxState     ContextState
+	historyState WireHistoryState
 
 	// sortByBytes orders the Wire view by size instead of request order.
 	sortByBytes bool
@@ -138,6 +145,7 @@ type Panel struct {
 	trajHeadingRows    int
 	reqHeadingRows     int
 	ctxHeadingRows     int
+	historyHeadingRows int
 
 	// reader is the row whose full body is open, or nil when the list is
 	// what is on screen. readPending names the row the panel asked the
@@ -318,6 +326,9 @@ func (p *Panel) RowCount() int {
 	case ViewContext:
 		p.syncContext()
 		return p.context.rowCount()
+	case ViewWireHistory:
+		p.syncWireHistory()
+		return p.wireHistory.rowCount()
 	default:
 		st := p.logsState()
 		return len(Document(st))
@@ -506,6 +517,8 @@ func (p *Panel) Lines() []string {
 			out = p.requestsFrame()
 		case ViewContext:
 			out = p.contextFrame()
+		case ViewWireHistory:
+			out = p.wireHistoryFrame()
 		default:
 			out = p.summaryFrame()
 		}
@@ -661,17 +674,21 @@ func (p *Panel) wireFrame() []string {
 	p.syncWire()
 	heading := WireHeaderLines(p.wireState)
 	p.wireHeadingRows = len(heading)
-	lay := p.layoutFor(p.height(), len(heading))
+	return p.foldFrame(&p.wire, heading, WireLegend())
+}
 
+// foldFrame draws any foldable view using one body, counter and footer geometry.
+func (p *Panel) foldFrame(list *foldList, heading []string, legend string) []string {
+	lay := p.layoutFor(p.height(), len(heading))
 	out := p.barLines()
 	out = append(out, heading...)
 	out = append(out, "")
-	body := p.wire.windowLines(lay.visible)
+	body := list.windowLines(lay.visible)
 	out = append(out, body...)
 	out = append(out, padRows(lay.visible-len(body))...)
-	start, end, total := p.wire.position(lay.visible)
-	counter := counterRow(start, end, total) + cursorSuffix(p.wire.cursor, p.wire.rowCount())
-	out = append(out, p.footerLines(counter, WireLegend())...)
+	start, end, total := list.position(lay.visible)
+	counter := counterRow(start, end, total) + cursorSuffix(list.cursor, list.rowCount())
+	out = append(out, p.footerLines(counter, legend)...)
 	return out
 }
 
@@ -690,18 +707,7 @@ func (p *Panel) trajectoryFrame() []string {
 	p.syncTrajectory()
 	heading := TrajectoryHeaderLines(p.trajState)
 	p.trajHeadingRows = len(heading)
-	lay := p.layoutFor(p.height(), len(heading))
-
-	out := p.barLines()
-	out = append(out, heading...)
-	out = append(out, "")
-	body := p.trajectory.windowLines(lay.visible)
-	out = append(out, body...)
-	out = append(out, padRows(lay.visible-len(body))...)
-	start, end, total := p.trajectory.position(lay.visible)
-	counter := counterRow(start, end, total) + cursorSuffix(p.trajectory.cursor, p.trajectory.rowCount())
-	out = append(out, p.footerLines(counter, TrajLegend())...)
-	return out
+	return p.foldFrame(&p.trajectory, heading, TrajLegend())
 }
 
 // syncRequests reads the ring and rebuilds the Requests rows when they moved.
@@ -746,18 +752,7 @@ func (p *Panel) requestsFrame() []string {
 	p.syncRequests()
 	heading := fitRequestHeading(RequestHeaderLines(p.reqState), p.height())
 	p.reqHeadingRows = len(heading)
-	lay := p.layoutFor(p.height(), len(heading))
-
-	out := p.barLines()
-	out = append(out, heading...)
-	out = append(out, "")
-	body := p.requests.windowLines(lay.visible)
-	out = append(out, body...)
-	out = append(out, padRows(lay.visible-len(body))...)
-	start, end, total := p.requests.position(lay.visible)
-	counter := counterRow(start, end, total) + cursorSuffix(p.requests.cursor, p.requests.rowCount())
-	out = append(out, p.footerLines(counter, RequestLegend())...)
-	return out
+	return p.foldFrame(&p.requests, heading, RequestLegend())
 }
 
 // syncContext rebuilds the Context rows.
@@ -791,18 +786,7 @@ func (p *Panel) contextFrame() []string {
 	p.syncContext()
 	heading := ContextHeaderLines(p.ctxState)
 	p.ctxHeadingRows = len(heading)
-	lay := p.layoutFor(p.height(), len(heading))
-
-	out := p.barLines()
-	out = append(out, heading...)
-	out = append(out, "")
-	body := p.context.windowLines(lay.visible)
-	out = append(out, body...)
-	out = append(out, padRows(lay.visible-len(body))...)
-	start, end, total := p.context.position(lay.visible)
-	counter := counterRow(start, end, total) + cursorSuffix(p.context.cursor, p.context.rowCount())
-	out = append(out, p.footerLines(counter, ContextLegend())...)
-	return out
+	return p.foldFrame(&p.context, heading, ContextLegend())
 }
 
 // syncSummary rebuilds the Summary rows from context and requests facts.
@@ -818,18 +802,7 @@ func (p *Panel) summaryFrame() []string {
 	p.syncSummary()
 	heading := SummaryHeaderLines(p.ctxState, p.reqState)
 	p.summaryHeadingRows = len(heading)
-	lay := p.layoutFor(p.height(), len(heading))
-
-	out := p.barLines()
-	out = append(out, heading...)
-	out = append(out, "")
-	body := p.summary.windowLines(lay.visible)
-	out = append(out, body...)
-	out = append(out, padRows(lay.visible-len(body))...)
-	start, end, total := p.summary.position(lay.visible)
-	counter := counterRow(start, end, total) + cursorSuffix(p.summary.cursor, p.summary.rowCount())
-	out = append(out, p.footerLines(counter, SummaryLegend())...)
-	return out
+	return p.foldFrame(&p.summary, heading, SummaryLegend())
 }
 
 // syncWire rebuilds the Wire rows and keeps the default fold state.
@@ -966,6 +939,8 @@ func (p *Panel) HandleKey(key tea.Key) (bool, tea.Cmd) {
 		return p.foldKey(&p.requests, key, ViewRequests)
 	case ViewContext:
 		return p.foldKey(&p.context, key, ViewContext)
+	case ViewWireHistory:
+		return p.foldKey(&p.wireHistory, key, ViewWireHistory)
 	default:
 		return p.logKey(key)
 	}
@@ -1010,6 +985,9 @@ func (p *Panel) chromeKey(key tea.Key) bool {
 			return true
 		case "6":
 			p.SetView(ViewContext)
+			return true
+		case "7":
+			p.SetView(ViewWireHistory)
 			return true
 		}
 	}
@@ -1315,6 +1293,9 @@ func (p *Panel) Click(row, col int) (bool, tea.Cmd) {
 	case ViewContext:
 		p.clickPlace(&p.context, row, p.bodyStart(p.ctxHeadingRows))
 		return true, nil
+	case ViewWireHistory:
+		p.clickPlace(&p.wireHistory, row, p.bodyStart(p.historyHeadingRows))
+		return true, nil
 	}
 	return false, nil
 }
@@ -1359,6 +1340,8 @@ func (p *Panel) Act() (bool, tea.Cmd) {
 		return true, p.activate(&p.requests, ViewRequests)
 	case ViewContext:
 		return true, p.activate(&p.context, ViewContext)
+	case ViewWireHistory:
+		return true, p.activate(&p.wireHistory, ViewWireHistory)
 	}
 	return false, nil
 }
@@ -1480,6 +1463,9 @@ func (p *Panel) Scroll(delta int) bool {
 		return true
 	case ViewContext:
 		p.context.scrollWindow(delta, p.bodyRows(p.ctxHeadingRows))
+		return true
+	case ViewWireHistory:
+		p.wireHistory.scrollWindow(delta, p.bodyRows(p.historyHeadingRows))
 		return true
 	default:
 		max := p.maxLogScroll()

@@ -91,7 +91,7 @@ func TestSurfaceStartsOnTheSummaryView(t *testing.T) {
 // frame from the top, so a frame one row too tall loses its own view bar.
 func TestSurfaceFrameFitsTheHeight(t *testing.T) {
 	for _, height := range []int{12, 20, 24, 40} {
-		for _, v := range []View{ViewLogs, ViewWire, ViewTrajectory} {
+		for _, v := range []View{ViewLogs, ViewWire, ViewTrajectory, ViewWireHistory} {
 			p := New(Seams{
 				Logs:       func() State { return State{Path: "/tmp/x.log", Lines: []string{"a", "b"}} },
 				Wire:       func() WireState { return wireFixture() },
@@ -335,7 +335,7 @@ func TestSurfaceCopyStripsEscapes(t *testing.T) {
 
 // TestSurfaceEscCloses — Esc asks the host to close, in every view.
 func TestSurfaceEscCloses(t *testing.T) {
-	for _, v := range []View{ViewLogs, ViewWire, ViewTrajectory} {
+	for _, v := range []View{ViewLogs, ViewWire, ViewTrajectory, ViewWireHistory} {
 		closed := false
 		p := New(Seams{
 			Logs:       func() State { return State{} },
@@ -371,7 +371,7 @@ func TestSurfaceEmptySeamsDegrade(t *testing.T) {
 // TestViewByName — the words `/logs` accepts after the command.
 func TestViewByName(t *testing.T) {
 	yes := map[string]View{
-		"wire": ViewWire, "payload": ViewWire,
+		"wire": ViewWireHistory, "payload": ViewWire, "prompt": ViewWire,
 		"traj": ViewTrajectory, "trajectory": ViewTrajectory, "steps": ViewTrajectory,
 		"logs": ViewLogs, "log": ViewLogs,
 		"requests": ViewRequests, "request": ViewRequests, "req": ViewRequests,

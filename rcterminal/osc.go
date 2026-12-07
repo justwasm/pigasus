@@ -1,22 +1,14 @@
 // osc.go: the OSC sequences a shell reports.
 //
-// A shell tells its terminal about its title and its working
-// directory with OSC sequences:
-//
-//	ESC ] 0 ; <title> BEL        — the window title
-//	ESC ] 2 ; <title> BEL        — the window title (the other name)
-//	ESC ] 7 ; file://host/path ESC\  — the working directory
-//
-// The reference reports both as their own stream frames (the
-// StreamTerminalOutputResponse oneof has `title` and `cwd`
-// members), so the scanner looks for them in the pty's byte
-// stream. The bytes themselves are still forwarded: the terminal
-// in the browser interprets the sequences itself, and dropping them
-// would lose the shell's own rendering.
+// A shell tells its terminal about its title and working directory with OSC
+// 0/2 and OSC 7. Agent status is reported with OSC 7501. The scanner extracts
+// this metadata from the pty byte stream while the bytes continue to the
+// terminal emulator unchanged.
 package rcterminal
 
 import (
 	"bytes"
+	"encoding/base64"
 	"net/url"
 	"strings"
 )
@@ -28,21 +20,21 @@ type oscScanner struct {
 	pending []byte
 }
 
-// scan reports the title and the working directory a chunk carries.
-func (s *oscScanner) scan(chunk []byte) (title, cwd string) {
+// scan reports terminal metadata, OSC 7501 statuses and support query counts.
+func (s *oscScanner) scan(chunk []byte) (title, cwd string, statuses []ProgramStatus, queries int) {
 	buf := append(s.pending, chunk...)
 	s.pending = nil
 	for {
 		start := bytes.Index(buf, []byte("\x1b]"))
 		if start < 0 {
 			s.keepTail(buf)
-			return title, cwd
+			return title, cwd, statuses, queries
 		}
 		body, rest, ok := cutOSC(buf[start+2:])
 		if !ok {
 			// The sequence is not complete yet.
 			s.pending = append([]byte(nil), buf[start:]...)
-			return title, cwd
+			return title, cwd, statuses, queries
 		}
 		buf = rest
 		switch {
@@ -52,8 +44,56 @@ func (s *oscScanner) scan(chunk []byte) (title, cwd string) {
 			title = body[2:]
 		case strings.HasPrefix(body, "7;"):
 			cwd = pathFromFileURL(body[2:])
+		case body == "7501;?":
+			queries++
+		case strings.HasPrefix(body, "7501;"):
+			if status, ok := parseProgramStatus(body[len("7501;"):]); ok {
+				statuses = append(statuses, status)
+			}
 		}
 	}
+}
+
+// parseProgramStatus decodes the key/value fields in an OSC 7501 report.
+func parseProgramStatus(payload string) (ProgramStatus, bool) {
+	var status ProgramStatus
+	for _, field := range strings.Split(payload, ":") {
+		key, value, ok := strings.Cut(field, "=")
+		if !ok {
+			return ProgramStatus{}, false
+		}
+		switch key {
+		case "state":
+			status.State = value
+		case "kind":
+			status.Kind = value
+		case "app":
+			status.App = value
+		case "id":
+			status.ID = value
+		case "title":
+			status.Title = decodeProgramStatusText(value)
+		case "msg":
+			status.Message = decodeProgramStatusText(value)
+		case "progress":
+			status.Progress = value
+		}
+	}
+	switch status.State {
+	case "idle", "working", "done", "blocked", "error", "clear":
+		return status, true
+	default:
+		return ProgramStatus{}, false
+	}
+}
+
+// decodeProgramStatusText decodes the base64 text fields used by OSC 7501.
+func decodeProgramStatusText(value string) string {
+	decoded, err := base64.StdEncoding.DecodeString(value)
+	if err != nil {
+		return value
+	}
+	return string(decoded)
 }
 
 // keepTail remembers the bytes that may begin a sequence.

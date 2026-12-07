@@ -197,6 +197,37 @@ func New(cfg Config) (*Server, error) {
 	return srv, nil
 }
 
+// NewEmbeddedSession builds a native session without creating an HTTP server or
+// opening a listener. It uses the same prompt, tools, policy, sandbox and
+// subagents as a server session. The caller must close its engines and then call
+// Session.Close when the session ends.
+func NewEmbeddedSession(cfg Config) (*Session, error) {
+	return NewEmbeddedSessionFactory(cfg)()
+}
+
+// NewEmbeddedSessionFactory shares process-scoped preparation across sessions.
+// In particular, opening another tab must not replace the live MCP pool. All
+// sessions from a factory use the same workspace and configuration.
+func NewEmbeddedSessionFactory(cfg Config) func() (*Session, error) {
+	srv := &Server{cfg: cfg}
+	return func() (*Session, error) {
+		srv.prepare()
+		sess, err := srv.session()
+		if err != nil {
+			return nil, err
+		}
+		closeResources := sess.Close
+		var closeOnce sync.Once
+		sess.Close = func() {
+			closeOnce.Do(func() {
+				stopSessionWork(sess.ConversationID, sess)
+				closeResources()
+			})
+		}
+		return sess, nil
+	}
+}
+
 // Token is the bearer token the server demands.
 func (s *Server) Token() string { return s.link.Token() }
 
@@ -304,7 +335,7 @@ func (s *Server) getOrCreateSession(id, ws, model string) (*serverSession, error
 	if err != nil {
 		return nil, err
 	}
-	engine := agentturn.NewLocal(sess.env)
+	engine := sess.NewEngine()
 	ss := &serverSession{
 		id:        sess.ConversationID,
 		workspace: sess.Workspace,
@@ -530,6 +561,13 @@ type Session struct {
 	Close func()
 }
 
+// NewEngine returns a local turn engine backed by this session. Keep the engine
+// across turns to preserve its in-memory actor, and close it before Session.Close.
+// The host supplies transcript history; this seam does not persist trajectories.
+func (s *Session) NewEngine() agentturn.Engine {
+	return agentturn.NewLocal(s.env)
+}
+
 func (s *Session) signalNotifyWake() {
 	if s == nil || s.notifyWake == nil {
 		return
@@ -727,9 +765,10 @@ func (s *Server) sessionForID(id, ws, model string) (*Session, error) {
 	policy := setup.PolicyFrom(s.cfg.PermissionMode, s.cfg.SkipPermissions)
 	sandbox := setup.SandboxFrom(s.cfg.SkipPermissions, workspace, conversationID)
 	runner := &toolrunner.PermissionRunner{
-		Inner:   &toolrunner.RegistryRunner{Reg: catalog},
-		Policy:  &policy,
-		Sandbox: sandbox,
+		Inner:      &toolrunner.RegistryRunner{Reg: catalog},
+		Policy:     &policy,
+		Sandbox:    sandbox,
+		PromptUser: promptSessionPermission,
 	}
 
 	decls := toolrunner.AdvertisedToolDecls(s.cfg.AgentBody, catalog)
@@ -786,6 +825,23 @@ func (s *Server) sessionForID(id, ws, model string) (*Session, error) {
 	}
 
 	return sess, nil
+}
+
+// promptSessionPermission resolves ASK decisions through the current turn's
+// interaction host. Missing hosts and dismissed prompts cannot approve a call.
+func promptSessionPermission(ctx context.Context, call backend.ToolCall) (bool, error) {
+	host := interaction.HostFrom(ctx)
+	if host == nil {
+		return false, nil
+	}
+	answer, err := host.Ask(ctx, interaction.Request{
+		Kind:     interaction.KindPermission,
+		ToolName: call.Name,
+		Action:   call.Name,
+		Target:   toolrunner.ToolTarget(call),
+		ArgsJSON: string(call.Arguments),
+	})
+	return err == nil && answer.Allowed && !answer.Cancelled, err
 }
 
 // prompt builds the system prompt the session's turns carry.

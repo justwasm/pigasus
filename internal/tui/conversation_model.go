@@ -91,6 +91,8 @@ type ConversationModel struct {
 	liveTextLines int
 	// liveReplyBuf is the uncommitted tail of the streamed reply.
 	liveReplyBuf string
+	// replyPaint batches markdown work independently of incoming token cadence.
+	replyPaint replyPaintState
 	// steerReplyPrefix accumulates reply text streamed before the most
 	// recent applied steer.
 	steerReplyPrefix string

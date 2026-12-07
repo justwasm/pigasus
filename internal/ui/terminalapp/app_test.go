@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/justwasm/pigasus/internal/infra/terminalmgr"
+	"github.com/justwasm/pigasus/rcterminal"
 )
 
 type fakeSession struct {
@@ -155,6 +156,63 @@ func TestParseArgs(t *testing.T) {
 	}
 }
 
+func TestModel_MouseSelectionUsesBodyRows(t *testing.T) {
+	fb := newFakeBackend()
+	m := NewModel(fb, Options{Cwd: "/tmp"})
+	if _, err := m.CreateInitialSession(); err != nil {
+		t.Fatalf("CreateInitialSession: %v", err)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
+	p := m.activePanel()
+	p.WriteOutput([]byte("BODY_ZERO\r\nBODY_ONE\r\nBODY_TWO"))
+
+	// Screen row 2 is body row 1 because the chrome owns screen row 0.
+	m.Update(tea.MouseClickMsg(tea.Mouse{X: 1, Y: 2, Button: tea.MouseLeft}))
+	m.Update(tea.MouseMotionMsg(tea.Mouse{X: 4, Y: 2, Button: tea.MouseNone}))
+
+	rows := strings.Split(m.View().Content, "\n")
+	if !strings.Contains(rows[2], "\x1b[7mODY_") {
+		t.Fatalf("mouse selection should highlight the clicked text on screen row 2, got row: %q", rows[2])
+	}
+	if strings.Contains(rows[1], "\x1b[7mODY_") {
+		t.Fatalf("mouse selection highlighted text on the previous screen row: %q", rows[1])
+	}
+}
+
+func TestModel_MouseForwardingUsesBodyRows(t *testing.T) {
+	fb := newFakeBackend()
+	m := NewModel(fb, Options{Cwd: "/tmp"})
+	info, err := m.CreateInitialSession()
+	if err != nil {
+		t.Fatalf("CreateInitialSession: %v", err)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
+	m.activePanel().WriteOutput([]byte("\x1b[?1000h\x1b[?1006h"))
+	m.Update(tea.MouseClickMsg(tea.Mouse{X: 5, Y: 3, Button: tea.MouseLeft}))
+	if got := string(fb.writtenBytes(info.TerminalID)); got != "\x1b[<0;6;3M" {
+		t.Fatalf("forwarded mouse coordinate = %q, want %q", got, "\\x1b[<0;6;3M")
+	}
+}
+
+func TestModel_ReceivesProgramStatusForTerminalTab(t *testing.T) {
+	fb := newFakeBackend()
+	m := NewModel(fb, Options{Cwd: "/tmp"})
+	info, err := m.CreateInitialSession()
+	if err != nil {
+		t.Fatalf("CreateInitialSession: %v", err)
+	}
+	status := rcterminal.ProgramStatus{State: "blocked", Kind: "permission", Message: "Permission required"}
+	m.Update(termProgramStatusMsg{TerminalID: info.TerminalID, Status: status})
+	got := m.tabs()[0].Status
+	if got == nil || *got != status {
+		t.Fatalf("tab status = %+v, want %+v", got, status)
+	}
+	m.Update(termProgramStatusMsg{TerminalID: info.TerminalID, Status: rcterminal.ProgramStatus{State: "clear"}})
+	if got := m.tabs()[0].Status; got != nil {
+		t.Fatalf("cleared tab status = %+v, want nil", got)
+	}
+}
+
 func TestModel_EscPassesThroughToSubprocessAndDoesNotQuit(t *testing.T) {
 	fb := newFakeBackend()
 	m := NewModel(fb, Options{Cwd: "/tmp"})
@@ -230,12 +288,12 @@ func TestModel_EscPassesThroughToSubprocessAndDoesNotQuit(t *testing.T) {
 	}
 
 	// Esc still closes Menu without forwarding 0x1B to subprocess
-	m.Update(tea.KeyPressMsg(tea.Key{Code: 'm', Mod: tea.ModAlt, Text: "m"}))
-	if !m.activePanel().MenuOpen() {
-		t.Fatal("expected Alt+M to open menu")
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyF10}))
+	if !m.MenuOpen() || !strings.Contains(ansi.Strip(m.View().Content), "Terminal Menu") {
+		t.Fatal("expected F10 to open and render menu")
 	}
 	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
-	if m.activePanel().MenuOpen() {
+	if m.MenuOpen() || strings.Contains(ansi.Strip(m.View().Content), "Terminal Menu") {
 		t.Fatal("expected Esc to close menu")
 	}
 	if got := fb.writtenBytes(info.TerminalID); len(got) != 0 {
@@ -588,5 +646,22 @@ func TestLocalBackend_FullInputBufferDoesNotDeadlockUpdateLoop(t *testing.T) {
 	}
 	if !sawDone {
 		t.Fatal("did not observe APP_REAL_ from real PTY")
+	}
+}
+
+func TestParseWorkbenchArgs(t *testing.T) {
+	opts, help, err := ParseArgs([]string{"--workbench", "--no-proxy", "--model", "configured/model", "-C", "/workspace"})
+	if err != nil || help || !opts.Workbench || !opts.NoProxy || opts.Model != "configured/model" || opts.Cwd != "/workspace" {
+		t.Fatalf("workbench options=%+v help=%v err=%v", opts, help, err)
+	}
+	for _, args := range [][]string{
+		{"--model", "model"}, {"--workbench", "--model"}, {"--workbench", "--model="},
+		{"--workbench", "-c", "echo hi"}, {"--workbench", "--", "echo", "hi"},
+		{"--workbench", "--socket", "/socket"}, {"--workbench", "--remain-on-exit"},
+		{"--workbench", "--title", "shell"}, {"mcp", "--workbench"},
+	} {
+		if _, _, err := ParseArgs(args); err == nil {
+			t.Errorf("expected invalid workbench options: %q", args)
+		}
 	}
 }

@@ -156,3 +156,26 @@ func TestHostListModelsDefaultsToHydrogenHigh(t *testing.T) {
 		t.Errorf("default model = %q, want gemini-4-hydrogen-high", defModel)
 	}
 }
+
+// TestHostListModelsCarriesEffortFamilies keeps configured defaults and family
+// identity separate from upstream ids, including models with parenthesized names.
+func TestHostListModelsCarriesEffortFamilies(t *testing.T) {
+	configtest.WriteProviders(t, `{"providers":{"fixture":{"type":"openai","models":[{"id":"custom","name":"Custom (Astra)","model":"shared-upstream","reasoning_efforts":["low","medium","max"],"reasoning_effort":"max"}]}}}`)
+	rows, err := hostListModels("", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	for _, row := range rows {
+		if row.EffortGroup != "custom" {
+			continue
+		}
+		count++
+		if row.EffortGroupLabel != "Custom (Astra)" || row.DefaultEffort != "max" || row.ModelID != "shared-upstream" {
+			t.Errorf("tier lost family metadata: %+v", row)
+		}
+	}
+	if count != 3 {
+		t.Fatalf("configured family contains %d tiers, want 3", count)
+	}
+}

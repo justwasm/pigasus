@@ -143,6 +143,15 @@ func KeyString(key tea.Key) string {
 	if key.Mod.Contains(tea.ModAlt) {
 		parts = append(parts, "alt")
 	}
+	if key.Mod.Contains(tea.ModMeta) {
+		parts = append(parts, "meta")
+	}
+	if key.Mod.Contains(tea.ModSuper) {
+		parts = append(parts, "super")
+	}
+	if key.Mod.Contains(tea.ModHyper) {
+		parts = append(parts, "hyper")
+	}
 	if key.Mod.Contains(tea.ModShift) {
 		parts = append(parts, "shift")
 	}

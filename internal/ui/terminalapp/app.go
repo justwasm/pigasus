@@ -32,6 +32,15 @@ type Options struct {
 	SocketPath   string
 	RemainOnExit bool
 	MCPMode      bool
+	Workbench    bool
+	Model        string
+	NoProxy      bool
+	ExtraEnv     []string
+	Proxy        *ProxyController
+	// NewHostedTab opens a tab whose content is a model (an agent session)
+	// rather than a PTY. Nil means this terminal has no agent tabs, and Alt+A
+	// does nothing.
+	NewHostedTab func() (HostedTab, error)
 }
 
 // SessionInfo describes a created terminal session.
@@ -44,11 +53,12 @@ type SessionInfo struct {
 
 // StreamEvent carries output, metadata, or exit events from a terminal backend.
 type StreamEvent struct {
-	Output   []byte
-	ExitCode *int
-	Offset   int64
-	Title    string
-	Cwd      string
+	Output        []byte
+	ExitCode      *int
+	Offset        int64
+	Title         string
+	Cwd           string
+	ProgramStatus *rcterminal.ProgramStatus
 }
 
 // Backend abstracts PTY lifecycle and I/O for standalone terminal sessions.
@@ -63,6 +73,7 @@ type Backend interface {
 // LocalBackend implements Backend using rcterminal.Registry.
 type LocalBackend struct {
 	reg      *rcterminal.Registry
+	mu       sync.Mutex
 	extraEnv []string
 }
 
@@ -77,16 +88,22 @@ func NewLocalBackend(workspace string) *LocalBackend {
 
 // SetExtraEnv configures additional KEY=VALUE environment variables passed to spawned shells.
 func (b *LocalBackend) SetExtraEnv(env []string) {
-	if b != nil {
-		b.extraEnv = append([]string(nil), env...)
+	if b == nil {
+		return
 	}
+	b.mu.Lock()
+	b.extraEnv = append([]string(nil), env...)
+	b.mu.Unlock()
 }
 
 // Create spawns a local login shell in cwd.
 func (b *LocalBackend) Create(cwd string) (SessionInfo, error) {
+	b.mu.Lock()
+	env := append([]string(nil), b.extraEnv...)
+	b.mu.Unlock()
 	req := rcterminal.CreateRequest{
 		Workspace: cwd,
-		Env:       b.extraEnv,
+		Env:       env,
 	}
 	if req.Workspace == "" {
 		req.Workspace = b.reg.Workspace()
@@ -131,6 +148,8 @@ func (b *LocalBackend) Stream(ctx context.Context, id string, offset int64) (<-c
 				ev = StreamEvent{Title: f.Title}
 			case rcterminal.FrameCwd:
 				ev = StreamEvent{Cwd: f.Cwd}
+			case rcterminal.FrameProgramStatus:
+				ev = StreamEvent{ProgramStatus: f.ProgramStatus}
 			case rcterminal.FrameExitCode:
 				code := f.ExitCode
 				ev = StreamEvent{ExitCode: &code}
@@ -174,6 +193,24 @@ func ParseArgs(args []string) (Options, bool, error) {
 			afterDash = true
 		case a == "-h" || a == "--help":
 			return opts, true, nil
+		case a == "--workbench":
+			opts.Workbench = true
+		case a == "--no-proxy":
+			opts.NoProxy = true
+		case a == "--model":
+			if i+1 >= len(args) {
+				return opts, false, fmt.Errorf("flag %s requires a model", a)
+			}
+			i++
+			opts.Model = strings.TrimSpace(args[i])
+			if opts.Model == "" {
+				return opts, false, errors.New("--model requires a non-empty model")
+			}
+		case strings.HasPrefix(a, "--model="):
+			opts.Model = strings.TrimSpace(strings.TrimPrefix(a, "--model="))
+			if opts.Model == "" {
+				return opts, false, errors.New("--model requires a non-empty model")
+			}
 		case a == "--remain-on-exit":
 			opts.RemainOnExit = true
 		case a == "--socket":
@@ -226,6 +263,12 @@ func ParseArgs(args []string) (Options, bool, error) {
 	if opts.Command == "" && len(positional) > 0 {
 		opts.Command = strings.Join(positional, " ")
 	}
+	if opts.Workbench && (opts.MCPMode || opts.Command != "" || opts.SocketPath != "" || opts.RemainOnExit || opts.Title != "") {
+		return opts, false, errors.New("--workbench cannot be combined with shell command, title, socket, remain-on-exit or mcp options")
+	}
+	if opts.Model != "" && !opts.Workbench {
+		return opts, false, errors.New("--model requires --workbench")
+	}
 	return opts, false, nil
 }
 
@@ -241,6 +284,10 @@ func Run(w io.Writer, args []string) error {
 		}
 		_, _ = io.WriteString(w, SubcommandSpec().HelpFn("pigasus"))
 		return nil
+	}
+
+	if opts.Workbench {
+		return errors.New("native workbench requires the pigasus entry host")
 	}
 
 	if opts.MCPMode {
@@ -276,7 +323,8 @@ func Run(w io.Writer, args []string) error {
 	}
 
 	backend := NewLocalBackend(cwd)
-	backend.SetExtraEnv([]string{terminalmgr.EnvSocket + "=" + sockPath})
+	opts.ExtraEnv = []string{terminalmgr.EnvSocket + "=" + sockPath}
+	ConfigureProxy(&opts, backend)
 	m := NewModel(backend, opts)
 	if _, err := m.CreateInitialSession(); err != nil {
 		return err
@@ -295,17 +343,18 @@ func Run(w io.Writer, args []string) error {
 }
 
 type termSession struct {
-	id          string
-	name        string
-	title       string
-	customTitle bool
-	cwd         string
-	pid         int
-	panel       *terminalpanel.Panel
-	cancel      context.CancelFunc
-	streaming   bool
-	exited      bool
-	exitCode    int
+	id            string
+	name          string
+	title         string
+	customTitle   bool
+	cwd           string
+	pid           int
+	panel         *terminalpanel.Panel
+	cancel        context.CancelFunc
+	streaming     bool
+	exited        bool
+	exitCode      int
+	programStatus *rcterminal.ProgramStatus
 }
 
 type termOutputMsg struct {
@@ -317,6 +366,11 @@ type termMetaMsg struct {
 	TerminalID string
 	Title      string
 	Cwd        string
+}
+
+type termProgramStatusMsg struct {
+	TerminalID string
+	Status     rcterminal.ProgramStatus
 }
 
 type termExitMsg struct {
@@ -351,7 +405,33 @@ type Model struct {
 	order    []string
 	activeID string
 
-	sel tuiviewport.TextSelection
+	sel    tuiviewport.TextSelection
+	chrome chromeHits
+	proxy  *ProxyController
+
+	menuOpen      bool
+	menuCursor    int
+	menuRenaming  bool
+	menuRenameBuf string
+	menuBox       menuBoxRect
+	menuHits      []menuHitRect
+
+	// hosted holds tabs whose content is a model rather than a PTY. They are
+	// kept apart from sessions so every PTY-only path keeps working unchanged.
+	hosted []*hostedState
+	// hostedErr is the last failure to open an agent tab, shown in the chrome.
+	hostedErr string
+	opts      Options
+	// tabOrder is every tab in creation order, PTY sessions and hosted tabs
+	// interleaved. The chrome and Alt+1..9 read this one list, so a new tab
+	// always appears after the last one rather than grouped by kind.
+	tabOrder []string
+	// initDone reports that Init ran, so a tab added later must run its own
+	// Init command instead of queueing it.
+	initDone bool
+	// pendingInit holds hosted models' Init commands collected before the
+	// program started.
+	pendingInit []tea.Cmd
 
 	mu      sync.Mutex
 	ctrlMu  sync.Mutex
@@ -365,8 +445,10 @@ func NewModel(backend Backend, opts Options) *Model {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	return &Model{
+	m := &Model{
 		backend:      backend,
+		opts:         opts,
+		proxy:        opts.Proxy,
 		cwd:          cwd,
 		pendingCmd:   strings.TrimSpace(opts.Command),
 		initialTitle: strings.TrimSpace(opts.Title),
@@ -375,6 +457,15 @@ func NewModel(backend Backend, opts Options) *Model {
 		height:       24,
 		sessions:     make(map[string]*termSession),
 	}
+	m.syncBackendEnv()
+	return m
+}
+
+func (m *Model) syncBackendEnv() {
+	if m == nil {
+		return
+	}
+	syncEnvToBackend(m.backend, m.opts.ExtraEnv, m.proxy)
 }
 
 // SetProgram attaches the running Bubbletea program for async stream delivery.
@@ -409,17 +500,25 @@ func (m *Model) CreateInitialSession() (SessionInfo, error) {
 
 // Init starts streaming output for any pre-created session (or creates one if none exists).
 func (m *Model) Init() tea.Cmd {
-	if m.activeID == "" && len(m.order) == 0 {
+	m.initDone = true
+	// A hosted model owns its own tick chain (spinner, cursor blink). Its Init
+	// is collected here, because a tab may be added before the program runs.
+	pending := m.pendingInit
+	m.pendingInit = nil
+	if m.activeID == "" && len(m.order) == 0 && len(m.hosted) == 0 {
 		info, err := m.createSession(m.initialTitle)
 		if err != nil {
 			return tea.Quit
 		}
-		return m.startStream(info.TerminalID)
+		return tea.Batch(append(pending, m.startStream(info.TerminalID))...)
+	}
+	if m.hostedTabIndex(m.activeID) >= 0 {
+		return tea.Batch(pending...)
 	}
 	if m.activeID != "" {
-		return m.startStream(m.activeID)
+		return tea.Batch(append(pending, m.startStream(m.activeID))...)
 	}
-	return nil
+	return tea.Batch(pending...)
 }
 
 func (m *Model) innerDimensions() (rows, cols int) {
@@ -468,25 +567,34 @@ func (m *Model) activePanel() *terminalpanel.Panel {
 }
 
 func (m *Model) tabs() []terminalpanel.TabInfo {
-	if len(m.order) == 0 {
+	ids := m.allTabIDs()
+	if len(ids) == 0 {
 		return nil
 	}
-	out := make([]terminalpanel.TabInfo, 0, len(m.order))
-	for _, id := range m.order {
-		sess := m.sessions[id]
-		if sess == nil {
+	out := make([]terminalpanel.TabInfo, 0, len(ids))
+	for _, id := range ids {
+		if sess := m.sessions[id]; sess != nil {
+			title := sess.title
+			if title == "" {
+				title = id
+			}
+			out = append(out, terminalpanel.TabInfo{
+				ID:     id,
+				Title:  title,
+				Active: id == m.activeID,
+				Exited: sess.exited,
+				Status: sess.programStatus,
+			})
 			continue
 		}
-		title := sess.title
-		if title == "" {
-			title = id
+		if i := m.hostedTabIndex(id); i >= 0 {
+			out = append(out, terminalpanel.TabInfo{
+				ID:     id,
+				Title:  m.hosted[i].Title,
+				Active: id == m.activeID,
+				Status: m.hosted[i].tabProgramStatus(),
+			})
 		}
-		out = append(out, terminalpanel.TabInfo{
-			ID:     id,
-			Title:  title,
-			Active: id == m.activeID,
-			Exited: sess.exited,
-		})
 	}
 	return out
 }
@@ -496,7 +604,7 @@ func (m *Model) newPanelForSession(sessionID string) *terminalpanel.Panel {
 	return terminalpanel.New(rows, cols, terminalpanel.Seams{
 		PassThroughEsc: true,
 		Standalone:     true,
-		OmniBar:        true,
+		HostChrome:     true,
 		WriteInput: func(data []byte) error {
 			if m.backend == nil || sessionID == "" {
 				return nil
@@ -545,18 +653,9 @@ func (m *Model) newPanelForSession(sessionID string) *terminalpanel.Panel {
 			return m.closeSession(id)
 		},
 		Rename: func(id, title string) {
-			if id == "" {
-				id = m.activeID
-			}
-			if sess := m.sessions[id]; sess != nil {
-				sess.title = title
-				sess.customTitle = true
-				if sess.panel != nil {
-					sess.panel.SetTitle(title)
-				}
-			}
+			m.renameTab(id, title)
 		},
-		Height: func() int { return m.height },
+		Height: func() int { return max(0, m.height-1) },
 		Width:  func() int { return m.width },
 	})
 }
@@ -618,6 +717,9 @@ func (m *Model) createSessionWithOptions(name, customTitle, customCwd string, fo
 	}
 	m.sessions[info.TerminalID] = sess
 	m.order = append(m.order, info.TerminalID)
+	// The chrome draws one list, so a new tab always lands at the end of it —
+	// the browser behaviour — instead of being grouped by kind.
+	m.tabOrder = append(m.tabOrder, info.TerminalID)
 	if focus || m.activeID == "" {
 		m.activeID = info.TerminalID
 		m.sel.ResetSelection()
@@ -627,7 +729,16 @@ func (m *Model) createSessionWithOptions(name, customTitle, customCwd string, fo
 }
 
 func (m *Model) switchSession(id string) tea.Cmd {
-	if id == "" || m.sessions[id] == nil {
+	if id == "" {
+		return nil
+	}
+	if m.hostedTabIndex(id) >= 0 {
+		m.activeID = id
+		m.sel.ResetSelection()
+		return m.layoutActiveHosted()
+	}
+	sess := m.sessions[id]
+	if sess == nil {
 		return nil
 	}
 	m.activeID = id
@@ -637,12 +748,13 @@ func (m *Model) switchSession(id string) tea.Cmd {
 }
 
 func (m *Model) cycleSession(delta int) tea.Cmd {
-	n := len(m.order)
+	ids := m.allTabIDs()
+	n := len(ids)
 	if n <= 1 {
 		return nil
 	}
 	idx := 0
-	for i, id := range m.order {
+	for i, id := range ids {
 		if id == m.activeID {
 			idx = i
 			break
@@ -652,12 +764,15 @@ func (m *Model) cycleSession(delta int) tea.Cmd {
 	if next < 0 {
 		next += n
 	}
-	return m.switchSession(m.order[next])
+	return m.switchSession(ids[next])
 }
 
 func (m *Model) closeSession(id string) tea.Cmd {
 	if id == "" {
 		return nil
+	}
+	if m.hostedTabIndex(id) >= 0 {
+		return m.closeHostedTab(id)
 	}
 	if sess := m.sessions[id]; sess != nil {
 		if sess.cancel != nil {
@@ -677,21 +792,30 @@ func (m *Model) closeSession(id string) tea.Cmd {
 		}
 	}
 	m.order = filtered
+	pos := tabPosition(m.tabOrder, id)
+	m.tabOrder = removeID(m.tabOrder, id)
 	m.sel.ResetSelection()
 
-	if len(m.order) == 0 {
-		m.activeID = ""
+	// The app has tabs of two kinds; closing one only exits when none is left.
+	// Counting PTY sessions here would quit while an agent tab is still open.
+	if !m.focusTabAfterClose(pos) {
 		m.quitting = true
 		return tea.Quit
 	}
-	if m.activeID == id || m.sessions[m.activeID] == nil {
-		m.activeID = m.order[0]
+	return m.relayoutActiveTab()
+}
+
+// relayoutActiveTab sizes and resumes whatever tab is now active. It is the one
+// place that knows a tab's content can be a PTY or a hosted model.
+func (m *Model) relayoutActiveTab() tea.Cmd {
+	if m.activeHosted() != nil {
+		return m.layoutActiveHosted()
 	}
 	m.resizeAllPanels()
 	return m.startStream(m.activeID)
 }
 
-// CloseAll cancels all active streams and closes all PTY sessions.
+// CloseAll releases every hosted tab and closes all PTY sessions and streams.
 func (m *Model) CloseAll() {
 	if m == nil {
 		return
@@ -706,9 +830,88 @@ func (m *Model) CloseAll() {
 			_ = m.backend.Close(id)
 		}
 	}
+	for _, h := range m.hosted {
+		if h.Close != nil {
+			h.Close()
+		}
+	}
+	m.hosted = nil
+	m.tabOrder = nil
+	m.pendingInit = nil
 	m.sessions = make(map[string]*termSession)
 	m.order = nil
 	m.activeID = ""
+	if m.proxy != nil {
+		m.proxy.Close()
+	}
+}
+
+func (m *Model) renameTab(id, title string) {
+	if id == "" {
+		id = m.activeID
+	}
+	if sess := m.sessions[id]; sess != nil {
+		sess.title = title
+		sess.customTitle = true
+		if sess.panel != nil {
+			sess.panel.SetTitle(title)
+		}
+		return
+	}
+	if i := m.hostedTabIndex(id); i >= 0 {
+		m.hosted[i].Title = title
+	}
+}
+
+func (m *Model) activeTabTitle() string {
+	if sess := m.activeSession(); sess != nil {
+		if sess.title != "" {
+			return sess.title
+		}
+		return sess.id
+	}
+	if h := m.activeHosted(); h != nil {
+		if h.Title != "" {
+			return h.Title
+		}
+		return h.ID
+	}
+	return ""
+}
+
+func (m *Model) activeTabStatus() string {
+	if sess := m.activeSession(); sess != nil && sess.panel != nil {
+		return sess.panel.Status()
+	}
+	if h := m.activeHosted(); h != nil {
+		return h.Status
+	}
+	return ""
+}
+
+func (m *Model) activeTabCwd() string {
+	if sess := m.activeSession(); sess != nil && sess.cwd != "" {
+		return sess.cwd
+	}
+	return m.cwd
+}
+
+func (m *Model) openHostedTab() tea.Cmd {
+	if m.opts.NewHostedTab == nil {
+		return nil
+	}
+	tab, err := m.opts.NewHostedTab()
+	if err != nil {
+		m.hostedErr = err.Error()
+		return nil
+	}
+	m.hostedErr = ""
+	cmd, err := m.AddHostedTab(tab)
+	if err != nil {
+		m.hostedErr = err.Error()
+		return nil
+	}
+	return cmd
 }
 
 func (m *Model) startStream(id string) tea.Cmd {
@@ -750,6 +953,9 @@ func (m *Model) startStream(id string) tea.Cmd {
 						Data:       ev.Output,
 					})
 				}
+				if ev.ProgramStatus != nil {
+					m.emit(termProgramStatusMsg{TerminalID: id, Status: *ev.ProgramStatus})
+				}
 				if ev.ExitCode != nil {
 					m.emit(termExitMsg{
 						TerminalID: id,
@@ -772,12 +978,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		m.sized = true
 		m.resizeAllPanels()
+		cmd := m.layoutActiveHosted()
 		if m.pendingCmd != "" && m.activeID != "" && m.backend != nil {
 			cmdStr := m.pendingCmd
 			m.pendingCmd = ""
 			_ = m.backend.Write(m.activeID, []byte(cmdStr+"\r"))
 		}
-		return m, nil
+		return m, cmd
+
+	case tea.KeyReleaseMsg:
+		// Preserve the event type: lifting a key must not execute a shortcut
+		// a second time, or turn a tab-switch key-up into another press.
+		return m, m.updateHostedActive(msg)
 
 	case tea.KeyMsg:
 		key := msg.Key()
@@ -787,10 +999,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(key)
 
 	case tea.PasteMsg:
+		if m.menuOpen {
+			if m.menuRenaming {
+				clean := strings.NewReplacer("\r", "", "\n", "").Replace(msg.Content)
+				m.menuRenameBuf += clean
+			}
+			return m, nil
+		}
 		if p := m.activePanel(); p != nil {
 			p.HandlePaste(msg.Content)
+			return m, nil
 		}
-		return m, nil
+		return m, m.updateHostedActive(msg)
 
 	case tea.MouseClickMsg:
 		return m.handleMouseClick(msg.Mouse())
@@ -802,8 +1022,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleMouseRelease(msg.Mouse())
 
 	case tea.MouseMsg:
+		if m.menuOpen && m.handleMenuWheel(msg.Mouse()) {
+			return m, nil
+		}
 		if p := m.activePanel(); p != nil {
-			p.HandleWheel(msg.Mouse())
+			p.HandleWheel(m.bodyMouse(msg.Mouse()))
+			return m, nil
+		}
+		if m.activeHosted() != nil {
+			rel := msg.Mouse()
+			rel.Y -= chromeReservedRows
+			return m, m.updateHostedActive(tea.MouseWheelMsg(rel))
 		}
 		return m, nil
 
@@ -830,6 +1059,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case termProgramStatusMsg:
+		if sess := m.sessions[msg.TerminalID]; sess != nil {
+			current := sess.programStatus
+			if msg.Status.State == "clear" {
+				if current != nil && (msg.Status.ID == "" || current.ID == msg.Status.ID || strings.HasPrefix(current.ID, msg.Status.ID+"/")) {
+					sess.programStatus = nil
+				}
+			} else {
+				status := msg.Status
+				sess.programStatus = &status
+			}
+		}
+		return m, nil
+
 	case termExitMsg:
 		if sess := m.sessions[msg.TerminalID]; sess != nil {
 			sess.streaming = false
@@ -852,6 +1095,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case HostedMsg:
+		return m, m.updateHosted(msg.ID, msg.Msg)
+
+	case hostedTabExitMsg:
+		// The hosted session ended (Ctrl+C twice, /exit). Close its tab, which
+		// closes the application only when it was the last one.
+		return m, m.closeSession(msg.ID)
+
 	case termControlMsg:
 		var cmd tea.Cmd
 		if msg.fn != nil {
@@ -862,10 +1113,30 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, cmd
 	}
+	// Anything else belongs to the active tab's content. A hosted model runs
+	// its own tick chain (spinner frames, cursor blink, task refreshes) through
+	// messages this model has no case for; without this they were dropped and
+	// an agent tab looked frozen.
+	if m.activeHosted() != nil {
+		return m, m.updateHostedActive(msg)
+	}
 	return m, nil
 }
 
 func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
+	if m.menuOpen {
+		if !m.menuRenaming {
+			if cmd, handled := m.handleShortcuts(key); handled {
+				return m, cmd
+			}
+		}
+		return m, m.handleMenuKey(key)
+	}
+	if isMenuToggleKey(key) {
+		m.SetMenuOpen(true)
+		return m, nil
+	}
+
 	p := m.activePanel()
 	if p != nil && p.InCopyMode() {
 		_, cmd := p.HandleKey(key)
@@ -876,9 +1147,14 @@ func (m *Model) handleKey(key tea.Key) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 
-	if p != nil {
+	if p := m.activePanel(); p != nil {
 		_, cmd := p.HandleKey(key)
 		return m, cmd
+	}
+	if m.activeHosted() != nil {
+		// The hosted model receives the same concrete message a real program
+		// would deliver, so its own key handling runs unchanged.
+		return m, m.updateHostedActive(tea.KeyPressMsg(key))
 	}
 	return m, nil
 }
@@ -888,9 +1164,7 @@ func (m *Model) handleShortcuts(key tea.Key) (tea.Cmd, bool) {
 		return nil, false
 	}
 	closeMenu := func() {
-		if p := m.activePanel(); p != nil {
-			p.SetMenuOpen(false)
-		}
+		m.SetMenuOpen(false)
 	}
 	switch {
 	case key.Code == 'n' || key.Code == 'N':
@@ -900,6 +1174,12 @@ func (m *Model) handleShortcuts(key tea.Key) (tea.Cmd, bool) {
 			return nil, true
 		}
 		return m.startStream(info.TerminalID), true
+	case key.Code == 'a' || key.Code == 'A':
+		if m.opts.NewHostedTab == nil {
+			return nil, true
+		}
+		closeMenu()
+		return m.openHostedTab(), true
 	case key.Code == 'w' || key.Code == 'W':
 		closeMenu()
 		if m.activeID != "" {
@@ -920,18 +1200,33 @@ func (m *Model) handleShortcuts(key tea.Key) (tea.Cmd, bool) {
 		return m.cycleSession(1), true
 	case key.Code >= '1' && key.Code <= '9':
 		idx := int(key.Code - '1')
-		if idx >= 0 && idx < len(m.order) {
+		if ids := m.allTabIDs(); idx >= 0 && idx < len(ids) {
 			closeMenu()
-			return m.switchSession(m.order[idx]), true
+			return m.switchSession(ids[idx]), true
 		}
 	}
 	return nil, false
 }
 
 func (m *Model) handleMouseClick(ev tea.Mouse) (tea.Model, tea.Cmd) {
+	if cmd, handled := m.chromeClick(ev); handled {
+		m.sel.ResetSelection()
+		return m, cmd
+	}
+	if m.menuOpen {
+		m.sel.ResetSelection()
+		return m, m.handleMenuMouseClick(ev)
+	}
+	if m.activeHosted() != nil {
+		// The hosted model draws the row the click landed on, so it decides
+		// what the click means. The chrome row was already consumed above.
+		rel := ev
+		rel.Y -= chromeReservedRows
+		return m, m.updateHostedActive(tea.MouseClickMsg(rel))
+	}
 	p := m.activePanel()
 	if p != nil {
-		if handled, cmd := p.HandleMouse(ev, false, false); handled {
+		if handled, cmd := p.HandleMouse(m.bodyMouse(ev), false, false); handled {
 			m.sel.ResetSelection()
 			return m, cmd
 		}
@@ -939,39 +1234,51 @@ func (m *Model) handleMouseClick(ev tea.Mouse) (tea.Model, tea.Cmd) {
 	if ev.Button != tea.MouseLeft {
 		return m, nil
 	}
+	row := m.bodyRow(ev.Y)
 	m.sel.SelDragging = true
-	m.sel.SelStartRow = ev.Y
+	m.sel.SelStartRow = row
 	m.sel.SelStartCol = ev.X
-	m.sel.SelEndRow = ev.Y
+	m.sel.SelEndRow = row
 	m.sel.SelEndCol = ev.X
 	return m, nil
 }
 
 func (m *Model) handleMouseMotion(ev tea.Mouse) (tea.Model, tea.Cmd) {
+	if m.menuOpen && !m.sel.SelDragging {
+		m.handleMenuMouseMotion(ev)
+		return m, nil
+	}
+	if m.activeHosted() != nil && !m.sel.SelDragging {
+		rel := ev
+		rel.Y -= chromeReservedRows
+		return m, m.updateHostedActive(tea.MouseMotionMsg(rel))
+	}
 	if !m.sel.SelDragging {
 		if p := m.activePanel(); p != nil {
-			if handled, cmd := p.HandleMouse(ev, false, true); handled {
+			if handled, cmd := p.HandleMouse(m.bodyMouse(ev), false, true); handled {
 				return m, cmd
 			}
 		}
 		return m, nil
 	}
-	row := ev.Y
-	if row < 0 {
-		row = 0
-	}
-	if m.height > 0 && row >= m.height {
-		row = m.height - 1
-	}
+	row := m.bodyRow(ev.Y)
 	m.sel.SelEndRow = row
 	m.sel.SelEndCol = ev.X
 	return m, nil
 }
 
 func (m *Model) handleMouseRelease(ev tea.Mouse) (tea.Model, tea.Cmd) {
+	if m.menuOpen && !m.sel.SelDragging {
+		return m, nil
+	}
+	if m.activeHosted() != nil && !m.sel.SelDragging {
+		rel := ev
+		rel.Y -= chromeReservedRows
+		return m, m.updateHostedActive(tea.MouseReleaseMsg(rel))
+	}
 	if !m.sel.SelDragging {
 		if p := m.activePanel(); p != nil {
-			if handled, cmd := p.HandleMouse(ev, true, false); handled {
+			if handled, cmd := p.HandleMouse(m.bodyMouse(ev), true, false); handled {
 				return m, cmd
 			}
 		}
@@ -982,13 +1289,7 @@ func (m *Model) handleMouseRelease(ev tea.Mouse) (tea.Model, tea.Cmd) {
 		m.sel.ResetSelection()
 		return m, nil
 	}
-	row := ev.Y
-	if row < 0 {
-		row = 0
-	}
-	if m.height > 0 && row >= m.height {
-		row = m.height - 1
-	}
+	row := m.bodyRow(ev.Y)
 	m.sel.SelEndRow = row
 	m.sel.SelEndCol = ev.X
 
@@ -1013,8 +1314,13 @@ func (m *Model) View() tea.View {
 	if m.quitting {
 		return tea.NewView("")
 	}
+	// Every tab's content starts below the one chrome row this model owns, so
+	// a terminal tab, an agent tab and an empty tab share the same frame.
+	rows := []string{m.chromeLine()}
+	var hostedCursor *tea.Cursor
+	var hostedKeyboard tea.KeyboardEnhancements
+	var body []string
 	p := m.activePanel()
-	var content string
 	if p != nil {
 		lines := p.Lines()
 		if sr, sc, er, ec, ok := tuiviewport.SelectionRange(
@@ -1024,12 +1330,36 @@ func (m *Model) View() tea.View {
 		); ok {
 			lines = tuiviewport.SelectionPass(lines, sr, sc, er, ec, true)
 		}
-		content = strings.Join(lines, "\n")
+		body = lines
+	} else if hBody, cursor, keyboard := m.renderHosted(); hBody != nil {
+		body = hBody
+		hostedCursor = cursor
+		hostedKeyboard = keyboard
+	} else {
+		// No active tab: the frame still keeps the chrome plus the rows below
+		// it, so the layout does not jump when the last tab closes.
+		body = make([]string, max(0, m.height-chromeReservedRows))
 	}
+	if m.menuOpen {
+		body = m.overlayMenu(body)
+		hostedCursor = nil
+	} else {
+		m.menuBox = menuBoxRect{}
+		m.menuHits = nil
+	}
+	rows = append(rows, body...)
+	content := strings.Join(rows, "\n")
 	v := tea.NewView(content)
+	if h := m.activeHosted(); h != nil {
+		v.ProgramStatus = h.programStatus()
+		v.KeyboardEnhancements = hostedKeyboard
+	}
+	if hostedCursor != nil {
+		v.Cursor = hostedCursor
+	}
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	if p != nil && p.MouseAllMotion() {
+	if m.menuOpen || (p != nil && p.MouseAllMotion()) {
 		v.MouseMode = tea.MouseModeAllMotion
 	}
 	return v

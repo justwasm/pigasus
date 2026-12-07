@@ -209,6 +209,9 @@ func TestTheViewArgumentWorksUnderBothNames(t *testing.T) {
 			t.Fatalf("%s did not open a panel", line)
 		}
 		want := debugpanel.ViewWire
+		if strings.Contains(line, "wire") {
+			want = debugpanel.ViewWireHistory
+		}
 		if strings.Contains(line, "ctx") || strings.Contains(line, "context") {
 			want = debugpanel.ViewContext
 		}

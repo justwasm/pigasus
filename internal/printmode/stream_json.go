@@ -14,8 +14,8 @@ import (
 
 	"github.com/justwasm/pigasus/actor"
 	"github.com/justwasm/pigasus/internal/app/agentturn"
-	"github.com/justwasm/pigasus/internal/app/subagenttools"
 	"github.com/justwasm/pigasus/internal/app/artifacts"
+	"github.com/justwasm/pigasus/internal/app/subagenttools"
 	"github.com/justwasm/pigasus/internal/app/tools"
 	"github.com/justwasm/pigasus/internal/core/slashparse"
 	"github.com/justwasm/pigasus/internal/features/agents"

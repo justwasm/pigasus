@@ -566,11 +566,12 @@ func vacuumInto(path string) error {
 // file. Both samples agree on all 93 rows:
 //
 //   - The FIRST row and the LAST row are never modified.
+//
 //   - Every other row is compared FIELD BY FIELD against the row
 //     immediately before it, using the previous row's ORIGINAL bytes:
 //
-//	field 18 (`loaded_customizations`):   equal to prev -> DROPPED
-//	field 16 (`agent_config_resolution`): equal to prev -> SHRUNK to `1a 00`
+//     field 18 (`loaded_customizations`):   equal to prev -> DROPPED
+//     field 16 (`agent_config_resolution`): equal to prev -> SHRUNK to `1a 00`
 //
 // The per-row comparison (not a global "seen anywhere") is what makes the
 // middle rows of a long run collapse while a late row that restores an

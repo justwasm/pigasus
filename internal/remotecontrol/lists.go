@@ -87,6 +87,11 @@ type ModelInfo struct {
 	Backend         string `json:"backend"`
 	EffortSupported bool   `json:"effort_supported"`
 	Default         bool   `json:"default"`
+	// EffortGroup identifies a model family independently of its display label
+	// or upstream id. Tier rows retain their own ID for request routing.
+	EffortGroup      string `json:"effort_group,omitempty"`
+	EffortGroupLabel string `json:"effort_group_label,omitempty"`
+	DefaultEffort    string `json:"default_effort,omitempty"`
 	// SupportsImages is the model's own word about pictures. It is
 	// omitted when the model says nothing: nil means "not stated",
 	// and the catalogue's family table decides then (model_mime_types.go).

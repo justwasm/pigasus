@@ -172,20 +172,21 @@ func (m *RootModel) updateToolStepMsg(msg toolsteps.ToolStepMsg) {
 	}
 }
 
-func (m *RootModel) updateBackendChunkMsg(msg backendChunkMsg) {
+// updateBackendChunkMsg records every delta while pacing expensive markdown work.
+func (m *RootModel) updateBackendChunkMsg(msg backendChunkMsg) tea.Cmd {
 	if m.conversation.thinking {
 		m.finishLiveThinking()
 	}
 	chunk := string(msg)
 	if chunk == "" || m.conversation.discardTurn {
-		return
+		return nil
 	}
 	// The cancelled turn's own stream error — the loop reports the
 	// cancellation as a chunk — is not part of the answer either. The
 	// reference's cancelled turn shows the composer's interrupted hint and
 	// nothing else.
 	if m.conversation.turnInterrupted && chunk == context.Canceled.Error() {
-		return
+		return nil
 	}
 	if m.conversation.replyStart < 0 {
 		m.conversation.response = transcript.BlankBefore(m.conversation.response)
@@ -198,11 +199,17 @@ func (m *RootModel) updateBackendChunkMsg(msg backendChunkMsg) {
 	} else {
 		m.session.appendMessageContent(m.conversation.liveReplyIdx, chunk)
 	}
+	m.saveSessionStreamDebounced()
+	return m.queueReplyPaint(time.Now())
+}
+
+// renderLiveReply replaces only the current reply's rows with its latest text.
+func (m *RootModel) renderLiveReply() {
 	styled := mdrender.RenderMarkdown(m.conversation.liveReplyBuf, m.viewport.width)
 	lines := strings.Split(styled, "\n")
 	m.conversation.response = transcript.ReplaceRange(m.conversation.response, m.conversation.replyStart, m.conversation.replyStart+m.conversation.liveTextLines, lines)
 	m.conversation.liveTextLines = len(lines)
-	m.saveSessionStreamDebounced()
+	m.invalidateViewCache()
 }
 
 func (m *RootModel) saveSessionStreamDebounced() {
@@ -355,8 +362,7 @@ func (m *RootModel) updateStreamingMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.updateBrowserAgentDoneMsg(msg)
 		return m, nil, true
 	case backendChunkMsg:
-		m.updateBackendChunkMsg(msg)
-		return m, nil, true
+		return m, m.updateBackendChunkMsg(msg), true
 	case voiceUserSpeechInterimMsg:
 		m.handleVoiceUserSpeechInterim(msg.text)
 		return m, nil, true

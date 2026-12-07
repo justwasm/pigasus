@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -570,6 +571,11 @@ func (c *Conversation) Transcript() []Step {
 type ChatTurn struct {
 	Role string
 	Text string
+	// ToolID, ToolName and ToolArgs identify a paired tool exchange when
+	// Role is "tool"; Text is its recorded result. ChatTurns omits these.
+	ToolID   string
+	ToolName string
+	ToolArgs string
 }
 
 // Checkpoint returns the latest checkpoint step, or nil.
@@ -590,10 +596,21 @@ func (c *Conversation) Checkpoint() *Step {
 }
 
 // ChatTurns flattens the conversation into alternating user/assistant messages
-// for replaying into a new model call. Tool calls and notices are omitted: the
-// clone does not reproduce the reference's tool-result format, so feeding it
-// half a transcript would be worse than feeding the prose.
+// for prose-only consumers. Tool calls and notices are omitted; ContextTurns
+// is the structured replay path that also restores paired tool evidence.
 func (c *Conversation) ChatTurns() []ChatTurn {
+	return c.contextTurns(false)
+}
+
+// ContextTurns restores the complete post-checkpoint conversation, including
+// paired tool calls/results. Capacity is handled by the runtime's checkpoint
+// policy, not by silently dropping a fixed number of messages at this seam.
+func (c *Conversation) ContextTurns() []ChatTurn {
+	return c.contextTurns(true)
+}
+
+// contextTurns shares checkpoint and prose filtering between replay formats.
+func (c *Conversation) contextTurns(includeTools bool) []ChatTurn {
 	var out []ChatTurn
 	start := int64(0)
 	if cp := c.Checkpoint(); cp != nil {
@@ -616,6 +633,10 @@ func (c *Conversation) ChatTurns() []ChatTurn {
 			if t := strings.TrimSpace(s.Text); t != "" {
 				out = append(out, ChatTurn{Role: "user", Text: t})
 			}
+		case "tool":
+			if includeTools && strings.TrimSpace(s.ToolName) != "" {
+				out = append(out, storedToolTurn(s))
+			}
 		case "model":
 			if t := strings.TrimSpace(s.Text); t != "" {
 				if IsLeakedAssistantError(t) {
@@ -626,6 +647,60 @@ func (c *Conversation) ChatTurns() []ChatTurn {
 		}
 	}
 	return out
+}
+
+// storedToolTurn pairs recorded evidence without claiming an unfinished call
+// succeeded. Legacy display-only arguments stay prose rather than invalid JSON.
+func storedToolTurn(s Step) ChatTurn {
+	const storedStatusDone = 3 // Cortex status in the conversation database.
+	args := strings.TrimSpace(s.ToolArgs)
+	if args == "" {
+		args = "{}"
+	}
+	result := storedToolResult(s)
+	if result == "" && s.Status != storedStatusDone {
+		result = "[No recorded tool result. Do not assume success or that a background task is still running.]"
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(args), &object); err != nil || object == nil {
+		return ChatTurn{Role: "assistant", Text: "[Stored tool record: " + s.ToolName + "]\nArguments: " + args + "\nResult: " + result}
+	}
+	return ChatTurn{
+		Role: "tool", Text: result,
+		ToolID:   "stored_" + strconv.FormatInt(s.Idx, 10),
+		ToolName: s.ToolName, ToolArgs: args,
+	}
+}
+
+// storedToolResult restores original evidence rather than the display text,
+// whose normalization can remove exit codes and command-result metadata.
+func storedToolResult(s Step) string {
+	render := s.RawRenderInfo
+	for _, field := range protoFields(protoBytes(protoFields(s.RawPayload), 140)) {
+		if field.num != 2 || field.wire != 2 {
+			continue
+		}
+		result := protoFields(field.data)
+		if output := protoText(result, 1); output != "" {
+			return output
+		}
+		if len(render) == 0 {
+			render = protoBytes(result, 3)
+		}
+	}
+	for _, field := range protoFields(render) {
+		if field.num != 10 || field.wire != 2 {
+			continue
+		}
+		block := protoFields(field.data)
+		if output := protoText(protoFields(protoBytes(block, 3)), 4); output != "" {
+			return output
+		}
+		if output := protoText(block, 1); output != "" {
+			return output
+		}
+	}
+	return s.ToolResult
 }
 
 // IsLeakedAssistantError reports whether content is a leaked transport/auth

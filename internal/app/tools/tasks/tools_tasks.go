@@ -10,12 +10,15 @@ import (
 	"time"
 
 	agystep "github.com/justwasm/pigasus/internal/app/prompt/step"
+	taskregistry "github.com/justwasm/pigasus/internal/app/task"
 	"github.com/justwasm/pigasus/internal/app/tools"
 	"github.com/justwasm/pigasus/internal/app/tools/shell"
 )
 
 // CommandStatus — Source: tools.command_status.
-type CommandStatus struct{}
+type CommandStatus struct {
+	TaskRegistry *taskregistry.Registry
+}
 
 func (c *CommandStatus) Name() string { return "command_status" }
 func (c *CommandStatus) Schema() json.RawMessage {
@@ -28,7 +31,7 @@ func (c *CommandStatus) Run(ctx context.Context, args json.RawMessage) (any, err
 	if err := tools.ArgsOf(args, &p); err != nil {
 		return nil, err
 	}
-	t, ok := shell.FindBackgroundTask(p.ID)
+	t, ok := shell.FindBackgroundTaskForRegistry(p.ID, c.TaskRegistry)
 	if !ok {
 		return nil, fmt.Errorf("command_status: unknown command id %q", p.ID)
 	}
@@ -45,7 +48,9 @@ func (c *CommandStatus) Run(ctx context.Context, args json.RawMessage) (any, err
 // with code N." each appear exactly once in `strings -a ~/.local/bin/agy`,
 // inside that template file — so this is the reference's rendering, not a
 // guess. See internal/app/prompt/step.
-type SendCommandInput struct{}
+type SendCommandInput struct {
+	TaskRegistry *taskregistry.Registry
+}
 
 func (s *SendCommandInput) Name() string { return "send_command_input" }
 func (s *SendCommandInput) Schema() json.RawMessage {
@@ -61,7 +66,7 @@ func (s *SendCommandInput) Run(ctx context.Context, args json.RawMessage) (any, 
 	if err := tools.ArgsOf(args, &p); err != nil {
 		return nil, err
 	}
-	t, ok := shell.FindBackgroundTask(p.ID)
+	t, ok := shell.FindBackgroundTaskForRegistry(p.ID, s.TaskRegistry)
 	if !ok {
 		return nil, fmt.Errorf("send_command_input: unknown command id %q", p.ID)
 	}
@@ -100,7 +105,9 @@ func (s *SendCommandInput) Run(ctx context.Context, args json.RawMessage) (any, 
 // conversation's background commands; the schedules a conversation owns
 // are listed by the /tasks panel (internal/cliapp), which is where the
 // reference puts them too.
-type ManageTask struct{}
+type ManageTask struct {
+	TaskRegistry *taskregistry.Registry
+}
 
 func (m *ManageTask) Name() string { return "manage_task" }
 func (m *ManageTask) Schema() json.RawMessage {
@@ -121,7 +128,7 @@ func (m *ManageTask) Run(ctx context.Context, args json.RawMessage) (any, error)
 	}
 	switch p.Action {
 	case "list":
-		all := shell.ListBackgroundTasks()
+		all := shell.ListBackgroundTasksForRegistry(m.TaskRegistry)
 		if len(all) == 0 {
 			// 【一手】 1.4.4 (standard and custom-agent turns):
 			// "No background tasks are currently running."
@@ -137,7 +144,7 @@ func (m *ManageTask) Run(ctx context.Context, args json.RawMessage) (any, error)
 		if p.ID == "" {
 			return nil, fmt.Errorf("manage_task: id is required for kill")
 		}
-		t, ok := shell.FindBackgroundTask(p.ID)
+		t, ok := shell.FindBackgroundTaskForRegistry(p.ID, m.TaskRegistry)
 		if !ok {
 			return nil, fmt.Errorf("manage_task: unknown task id %q", p.ID)
 		}
@@ -150,7 +157,7 @@ func (m *ManageTask) Run(ctx context.Context, args json.RawMessage) (any, error)
 		if p.ID == "" {
 			return nil, fmt.Errorf("manage_task: id is required for status")
 		}
-		t, ok := shell.FindBackgroundTask(p.ID)
+		t, ok := shell.FindBackgroundTaskForRegistry(p.ID, m.TaskRegistry)
 		if !ok {
 			return nil, fmt.Errorf("manage_task: unknown task id %q", p.ID)
 		}
@@ -159,7 +166,7 @@ func (m *ManageTask) Run(ctx context.Context, args json.RawMessage) (any, error)
 		if p.ID == "" {
 			return nil, fmt.Errorf("manage_task: id is required for send_input")
 		}
-		t, ok := shell.FindBackgroundTask(p.ID)
+		t, ok := shell.FindBackgroundTaskForRegistry(p.ID, m.TaskRegistry)
 		if !ok {
 			return nil, fmt.Errorf("manage_task: unknown task id %q", p.ID)
 		}
@@ -232,6 +239,7 @@ func (f *FinishTool) Run(ctx context.Context, args json.RawMessage) (any, error)
 // reference's text verbatim. Nothing fires when the delay elapses; that gap is
 // recorded in docs/cycles/cycle-293-model-tool-surface/deliverable.md.
 type ScheduleTool struct {
+	TaskRegistry *taskregistry.Registry
 	// ConversationID scopes the brain/ log path. The reference uses the
 	// live conversation id; when a caller cannot supply one, the tool
 	// falls back to the OPENAGY_CONVERSATION_ID env var and then to a
@@ -363,6 +371,7 @@ func (s *ScheduleTool) Run(ctx context.Context, args json.RawMessage) (any, erro
 	})
 
 	_, _ = shell.StartScheduledTask(shell.ScheduledTaskOptions{
+		TaskRegistry:   s.TaskRegistry,
 		Home:           s.Home,
 		ConvID:         conversationID,
 		TaskID:         taskID,

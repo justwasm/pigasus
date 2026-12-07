@@ -28,7 +28,7 @@ type scriptedClient struct {
 	calls int
 	// onStream, when set, is invoked on each call and returns the channel/err to
 	// surface. When nil, scriptedChunks is replayed.
-	onStream      func(ctx context.Context, req backend.StreamRequest) (<-chan backend.StreamChunk, error)
+	onStream       func(ctx context.Context, req backend.StreamRequest) (<-chan backend.StreamChunk, error)
 	scriptedChunks []backend.StreamChunk
 }
 

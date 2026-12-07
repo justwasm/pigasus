@@ -1,7 +1,10 @@
 package lsproto
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -20,10 +23,57 @@ func newTestCodec(t *testing.T) *Codec {
 	return c
 }
 
+// TestEmbeddedSchemaMatchesActiveExtraction prevents silent baseline drift.
+func TestEmbeddedSchemaMatchesActiveExtraction(t *testing.T) {
+	active, err := os.ReadFile("../out/ide-language-server/protos/frontend.protoset")
+	if err != nil {
+		t.Fatalf("read active frontend descriptor: %v", err)
+	}
+	if !bytes.Equal(protoset, active) {
+		t.Fatal("embedded schema differs from the active App frontend extraction")
+	}
+}
+
+// TestRPCInventoryMatchesEmbeddedSchema keeps the versioned signature fixture live.
+func TestRPCInventoryMatchesEmbeddedSchema(t *testing.T) {
+	c := newTestCodec(t)
+	data, err := os.ReadFile("../internal/remotecontrol/testdata/language_server_rpcs_2.38.0.txt")
+	if err != nil {
+		t.Fatalf("read RPC inventory: %v", err)
+	}
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 3 {
+			t.Fatalf("invalid inventory row: %q", line)
+		}
+		name := fields[0]
+		if seen[name] {
+			t.Fatalf("duplicate inventory method: %s", name)
+		}
+		seen[name] = true
+		method, ok := c.methods[name]
+		if !ok {
+			t.Errorf("inventory method %s is absent from embedded schema", name)
+			continue
+		}
+		if fields[1] != "."+string(method.Input().FullName()) || fields[2] != "."+string(method.Output().FullName()) {
+			t.Errorf("inventory signature differs from embedded schema: %s", line)
+		}
+	}
+	if len(seen) != c.MethodCount() {
+		t.Errorf("inventory has %d methods, schema has %d", len(seen), c.MethodCount())
+	}
+}
+
 // TestServiceMethodCount pins the size of the surface the web UI speaks.
 //
-// 【一手】 The reference's LanguageServerService declares 370 RPCs at
-// Antigravity 2.36.0, down from 378 at 2.34.0. That is a NET figure over a
+// 【一手】 App 2.38.0 declares 378 RPCs: 13 added and 5 removed from
+// 2.36.0's 370. The 2.36.0 history below describes the previous reshuffle.
+// Antigravity 2.36.0 was down from 378 at 2.34.0. That is a NET figure over a
 // large reshuffle, measured by diffing the two descriptor sets:
 //
 //	added   43 methods, almost all of them agent/remote-agent surface
@@ -40,8 +90,8 @@ func newTestCodec(t *testing.T) *Codec {
 // the tree), so the drop is a contract change to record, not a breakage.
 func TestServiceMethodCount(t *testing.T) {
 	c := newTestCodec(t)
-	if got := c.MethodCount(); got != 370 {
-		t.Fatalf("MethodCount = %d, want 370", got)
+	if got := c.MethodCount(); got != 378 {
+		t.Fatalf("MethodCount = %d, want 378", got)
 	}
 	// Check new methods across releases:
 	for _, m := range []string{
@@ -60,6 +110,13 @@ func TestServiceMethodCount(t *testing.T) {
 		"WatchAgentRemoteSession", "CreateAgentRemoteSession",
 		"ListAgentRemoteSessions", "ListAgentSidecars",
 		"ManageConversationSidecar", "ListAvailableModels",
+		// New at App 2.38.0; presence asserts the schema, not implementation.
+		"DeleteRemoteUserCredential", "GetAgentRemoteSession",
+		"GetAgentRemoteSessionAttachment", "GetChatskiNotificationCount",
+		"GetGeminiApiKeyStatus", "GetRemoteUserCredentialsConfig",
+		"ListAgentParticipants", "ListRemoteUserCredentials",
+		"PreviewAgentRemoteTopicRoute", "SaveRemoteUserCredential",
+		"SetGeminiApiKey", "StreamModelResponse", "UploadAgentRemoteSessionAttachment",
 	} {
 		if !c.HasMethod(m) {
 			t.Errorf("expected method %s to exist", m)
@@ -68,6 +125,9 @@ func TestServiceMethodCount(t *testing.T) {
 	// Check removed methods:
 	for _, m := range []string{
 		"GetResolvedCascadeConfig", "GetWorkspaceGitHubPullRequests",
+		// Removed at App 2.38.0.
+		"DeleteCascadeMemory", "GetAllCustomAgentConfigs", "GetCascadeMemories",
+		"SendAllQueuedMessages", "SendStepsToBackground",
 		// Removed at 2.36.0 and NOT relocated anywhere in the closure.
 		"AcceptTermsOfService", "SkipOnboarding", "ResetOnboarding",
 		"GetUserMemories", "GetUserTrajectory", "WellSupportedLanguages",
@@ -78,7 +138,7 @@ func TestServiceMethodCount(t *testing.T) {
 		"StreamCascadePanelReactiveUpdates", "UpdateCascadeMemory",
 	} {
 		if c.HasMethod(m) {
-			t.Errorf("%s should have been removed at 2.36.0", m)
+			t.Errorf("%s should be absent from the current descriptor", m)
 		}
 	}
 	// The seven that MOVED to ApiServerService rather than vanishing are

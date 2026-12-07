@@ -173,9 +173,8 @@ func runAttachedTUI(w io.Writer, fs *flag.FlagSet, args cli.TUIArgs) error {
 	altScreen := resolveAltScreen(fs)
 	m, watchCancel := initTUIRootModel(fs, nil, modelName, "", altScreen)
 	defer watchCancel()
-	if m.viewport.pluginWatcher != nil {
-		defer pluginWatcherPtr.Store(nil)
-		defer m.viewport.pluginWatcher.Close()
+	if m.viewport.releasePluginWatcher != nil {
+		defer m.viewport.releasePluginWatcher()
 	}
 	// The turn runs on the server: the local engine would run it here.
 	m.turn.engine = agentturn.NewRemote(client)
@@ -218,9 +217,8 @@ func runAttachedTUI_AHP(w io.Writer, fs *flag.FlagSet, addr string, args cli.TUI
 	altScreen := resolveAltScreen(fs)
 	m, watchCancel := initTUIRootModel(fs, nil, modelName, "", altScreen)
 	defer watchCancel()
-	if m.viewport.pluginWatcher != nil {
-		defer pluginWatcherPtr.Store(nil)
-		defer m.viewport.pluginWatcher.Close()
+	if m.viewport.releasePluginWatcher != nil {
+		defer m.viewport.releasePluginWatcher()
 	}
 
 	// The turn runs on the AHP server.
@@ -249,9 +247,8 @@ func runAttachedTUI_ACP(w io.Writer, fs *flag.FlagSet, addr string, args cli.TUI
 	altScreen := resolveAltScreen(fs)
 	m, watchCancel := initTUIRootModel(fs, nil, modelName, "", altScreen)
 	defer watchCancel()
-	if m.viewport.pluginWatcher != nil {
-		defer pluginWatcherPtr.Store(nil)
-		defer m.viewport.pluginWatcher.Close()
+	if m.viewport.releasePluginWatcher != nil {
+		defer m.viewport.releasePluginWatcher()
 	}
 
 	// The turn runs on the ACP server.
@@ -305,9 +302,8 @@ func runAttachedTUI_Driver(w io.Writer, fs *flag.FlagSet, driver agentturn.Drive
 	altScreen := resolveAltScreen(fs)
 	m, watchCancel := initTUIRootModel(fs, nil, modelName, "", altScreen)
 	defer watchCancel()
-	if m.viewport.pluginWatcher != nil {
-		defer pluginWatcherPtr.Store(nil)
-		defer m.viewport.pluginWatcher.Close()
+	if m.viewport.releasePluginWatcher != nil {
+		defer m.viewport.releasePluginWatcher()
 	}
 
 	m.turn.engine = remote
@@ -335,9 +331,8 @@ func runAttachedTUI_ACPAgent(w io.Writer, fs *flag.FlagSet, agentID string, args
 	altScreen := resolveAltScreen(fs)
 	m, watchCancel := initTUIRootModel(fs, nil, modelName, "", altScreen)
 	defer watchCancel()
-	if m.viewport.pluginWatcher != nil {
-		defer pluginWatcherPtr.Store(nil)
-		defer m.viewport.pluginWatcher.Close()
+	if m.viewport.releasePluginWatcher != nil {
+		defer m.viewport.releasePluginWatcher()
 	}
 
 	m.turn.engine = remote
@@ -370,9 +365,8 @@ func runAttachedTUI_ACPCmd(w io.Writer, fs *flag.FlagSet, args cli.TUIArgs) erro
 	altScreen := resolveAltScreen(fs)
 	m, watchCancel := initTUIRootModel(fs, nil, modelName, "", altScreen)
 	defer watchCancel()
-	if m.viewport.pluginWatcher != nil {
-		defer pluginWatcherPtr.Store(nil)
-		defer m.viewport.pluginWatcher.Close()
+	if m.viewport.releasePluginWatcher != nil {
+		defer m.viewport.releasePluginWatcher()
 	}
 
 	m.turn.engine = remote
@@ -400,9 +394,8 @@ func runAttachedTUI_ACPManifest(w io.Writer, fs *flag.FlagSet, args cli.TUIArgs)
 	altScreen := resolveAltScreen(fs)
 	m, watchCancel := initTUIRootModel(fs, nil, modelName, "", altScreen)
 	defer watchCancel()
-	if m.viewport.pluginWatcher != nil {
-		defer pluginWatcherPtr.Store(nil)
-		defer m.viewport.pluginWatcher.Close()
+	if m.viewport.releasePluginWatcher != nil {
+		defer m.viewport.releasePluginWatcher()
 	}
 
 	m.turn.engine = remote

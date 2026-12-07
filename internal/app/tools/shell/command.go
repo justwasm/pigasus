@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/justwasm/pigasus/actor"
+	taskregistry "github.com/justwasm/pigasus/internal/app/task"
 	"github.com/justwasm/pigasus/internal/app/tools"
 )
 
@@ -268,7 +269,8 @@ var RunCommandSchema = json.RawMessage(`{"type":"object","properties":{` +
 // error — `zsh:1: unmatched "` with exit 1 — not a clone-side parse error,
 // which is what the reference returns (一手, live 1.4.2 turn).
 type RunCommand struct {
-	Workspace string
+	TaskRegistry *taskregistry.Registry
+	Workspace    string
 	// ConversationID scopes the spilled output file under
 	// brain/<conv>/.system_generated/steps/<n>/output.txt. Empty falls back
 	// to OPENAGY_CONVERSATION_ID, then the process id (as ReadURLContent).
@@ -403,7 +405,7 @@ func (r *RunCommand) runWithAsyncWindow(ctx context.Context, p runCommandParams)
 	// The task is created before the command starts: the command's
 	// output is the task's output, and the task may yet become a
 	// background task.
-	t, err := backgroundTasks.newTask(fullID, logPath, p.Command, cmd)
+	t, err := backgroundTasks.newTask(fullID, logPath, p.Command, cmd, r.TaskRegistry)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +469,7 @@ func (r *RunCommand) sendToBackground(ctx context.Context, p runCommandParams) (
 		return nil, err
 	}
 	t, err := backgroundTasks.start(r.Workspace, fullID, logPath, p.Command,
-		DefaultShellArgv(p.Command), tools.SecondsToDuration(p.Timeout))
+		DefaultShellArgv(p.Command), tools.SecondsToDuration(p.Timeout), r.TaskRegistry)
 	if err != nil {
 		return nil, err
 	}

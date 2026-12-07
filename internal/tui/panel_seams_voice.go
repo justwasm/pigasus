@@ -85,10 +85,10 @@ func (r liveRouter) SendText(text string) error { return r.router.SendText(text)
 type voiceProgressSink struct{ m *RootModel }
 
 func (s voiceProgressSink) send(msg tea.Msg) {
-	if s.m == nil || s.m.turn.prog == nil {
+	if s.m == nil {
 		return
 	}
-	s.m.turn.prog.Send(msg)
+	s.m.turn.Send(msg)
 }
 
 func (s voiceProgressSink) UserSpeechInterim(text string) {
@@ -369,7 +369,7 @@ func (m *RootModel) RunThinkerTaskWithContext(ctx context.Context, task string, 
 	engine := NewEngineBridge(BridgeOptions{
 		Engine:    m.turnEngine(),
 		Program:   m.turn.prog,
-		PromptMgr: DefaultPermissionPrompts,
+		PromptMgr: m.permissionPrompts(),
 		OnUsage:   m.recordTurnUsage,
 		OnFrame: func(f agentlink.Frame) {
 			if f.Tool != nil && onProgress != nil {
@@ -385,6 +385,10 @@ func (m *RootModel) RunThinkerTaskWithContext(ctx context.Context, task string, 
 		HookPost:     m.hookPostInvocation,
 		SessionEpoch: func() uint64 { return m.session.epoch() },
 	})
+
+	if m.turn.CanSend() {
+		engine.SetSend(m.turn.send)
+	}
 
 	turnCtx, endTurn := engine.turns.Begin(ctx)
 	defer endTurn()

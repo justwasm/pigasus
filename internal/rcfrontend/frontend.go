@@ -222,6 +222,11 @@ func NewServerHandler(opts Options) *Server {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if isDebugPath(r.URL.Path) {
+		s.serveDebug(w, r)
+		return
+	}
+
 	cleanPath := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/"))
 
 	// API endpoints expected by web bundle & touch patches

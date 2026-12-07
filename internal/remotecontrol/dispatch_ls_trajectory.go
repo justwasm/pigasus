@@ -85,7 +85,7 @@ func lsTrajectoryJSON(snap lsSnapshot) map[string]any {
 		"trajectoryId": snap.TrajectoryID,
 		"cascadeId":    snap.ConversationID,
 		"steps":        steps,
-		"metadata":     map[string]any{},
+		"metadata":     lsSnapshotMetadata(snap),
 	}
 }
 
@@ -105,6 +105,9 @@ func lsUserTrajectoryJSON(snap lsSnapshot) map[string]any {
 	}
 	if snap.InitStateID != "" {
 		metadata["initializationStateId"] = snap.InitStateID
+	}
+	for key, value := range snap.Metadata {
+		metadata[key] = value
 	}
 	out["metadata"] = metadata
 	return out
@@ -300,6 +303,9 @@ func (d *Dispatcher) lsWorkspace() string {
 // so historical conversations answer GetCascadeTrajectory, GetTrajectoryTurns,
 // and GetConversationMetadata without failing.
 func (d *Dispatcher) lsSnapshot(conversationID string) (lsSnapshot, bool) {
+	if snap, ok := d.subagentSnapshot(conversationID); ok {
+		return snap, true
+	}
 	if d == nil || d.trajectories == nil {
 		return lsSnapshot{}, false
 	}
@@ -312,7 +318,7 @@ func (d *Dispatcher) lsSnapshot(conversationID string) (lsSnapshot, bool) {
 		traj = d.trajectories.Get(conversationID)
 		traj.Seed(stored)
 	}
-	return traj.Snapshot(), true
+	return d.lsWorkspaceSnapshot(traj.Snapshot()), true
 }
 
 // lsSnapshotByTrajectory is the trajectory of one trajectory id.
@@ -320,6 +326,9 @@ func (d *Dispatcher) lsSnapshot(conversationID string) (lsSnapshot, bool) {
 // The store is keyed by the conversation id and the trajectory id is
 // derived from it, so the lookup walks the store.
 func (d *Dispatcher) lsSnapshotByTrajectory(trajectoryID string) (lsSnapshot, bool) {
+	if snap, ok := d.subagentSnapshot(strings.TrimPrefix(trajectoryID, "traj-")); ok {
+		return snap, true
+	}
 	if d == nil || d.trajectories == nil {
 		return lsSnapshot{}, false
 	}
@@ -333,7 +342,7 @@ func (d *Dispatcher) lsSnapshotByTrajectory(trajectoryID string) (lsSnapshot, bo
 		}
 		return lsSnapshot{}, false
 	}
-	return traj.Snapshot(), true
+	return d.lsWorkspaceSnapshot(traj.Snapshot()), true
 }
 
 // lsMostRecentSnapshot is the trajectory of the conversation that was
@@ -342,7 +351,8 @@ func (d *Dispatcher) lsMostRecentSnapshot() (lsSnapshot, bool) {
 	if d == nil || d.trajectories == nil {
 		return lsSnapshot{}, false
 	}
-	return d.trajectories.MostRecent()
+	snap, ok := d.trajectories.MostRecent()
+	return d.lsWorkspaceSnapshot(snap), ok
 }
 
 // lsSnapshots is every trajectory the clone holds.
@@ -350,5 +360,14 @@ func (d *Dispatcher) lsSnapshots() []lsSnapshot {
 	if d == nil || d.trajectories == nil {
 		return nil
 	}
-	return d.trajectories.Snapshots()
+	snapshots := d.trajectories.Snapshots()
+	for i := range snapshots {
+		snapshots[i] = d.lsWorkspaceSnapshot(snapshots[i])
+	}
+	for _, child := range d.subagentSessions() {
+		if snap, ok := d.subagentSnapshot(child.ConversationID); ok {
+			snapshots = append(snapshots, snap)
+		}
+	}
+	return snapshots
 }

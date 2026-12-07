@@ -20,12 +20,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/justwasm/pigasus/geminicode"
-	"github.com/justwasm/pigasus/internal/core/netproxy"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/justwasm/pigasus/geminicode"
+	"github.com/justwasm/pigasus/internal/core/netproxy"
 
 	"github.com/justwasm/pigasus/endpoints"
 )

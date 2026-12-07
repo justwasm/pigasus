@@ -896,7 +896,7 @@ func (m *RootModel) editPromptCmd() tea.Cmd {
 		return nil
 	}
 	c := exec.Command(name, append(args, path)...)
-	return tea.ExecProcess(c, func(err error) tea.Msg {
+	return m.execProcess(c, func(err error) tea.Msg {
 		return editorFinishedMsg{err: err, tempPath: path}
 	})
 }

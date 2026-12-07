@@ -24,30 +24,31 @@ import (
 
 // streamingMethods are the reference's server-streaming methods. The
 // list comes from the IDE's own service descriptor, recovered from the
-// frontend bundle (out/ide-language-server/extract_ls_descriptor.py).
+// frontend bundle (scripts/re/extract_ls_frontend.py).
 var streamingMethods = map[string]bool{
-	"GetSidecarLogs":                        true,
-	"HandleStreamingCommand":                true,
-	"JetboxSubscribeToGcertState":           true,
-	"JetboxSubscribeToOAuthState":           true,
-	"JetboxSubscribeToState":                true,
-	"JetboxSubscribeToSummaries":            true,
-	"ProjectUpdatesStream":                  true,
-	"SetupJetskiChat":                       true,
-	"StartNarration":                        true,
-	"StreamAgentStateUpdates":               true,
-	"StreamAudioTranscription":              true,
-	"StreamCascadeReactiveUpdates":          true,
-	"StreamSearchCode":                      true,
-	"StreamTerminalOutput":                  true,
-	"SubscribeToAgentBrowserRequests":       true,
-	"SubscribeToMcpServerStates":            true,
-	"SubscribeToPlugins":                    true,
-	"SubscribeToRemoteControlLocations":     true,
-	"SubscribeToSidecars":                   true,
-	"WatchAgentRemoteSession":               true,
-	"WatchDirectory":                        true,
-	"WatchVersionControlState":              true,
+	"GetSidecarLogs":                    true,
+	"HandleStreamingCommand":            true,
+	"JetboxSubscribeToGcertState":       true,
+	"JetboxSubscribeToOAuthState":       true,
+	"JetboxSubscribeToState":            true,
+	"JetboxSubscribeToSummaries":        true,
+	"ProjectUpdatesStream":              true,
+	"SetupJetskiChat":                   true,
+	"StartNarration":                    true,
+	"StreamAgentStateUpdates":           true,
+	"StreamAudioTranscription":          true,
+	"StreamCascadeReactiveUpdates":      true,
+	"StreamModelResponse":               true,
+	"StreamSearchCode":                  true,
+	"StreamTerminalOutput":              true,
+	"SubscribeToAgentBrowserRequests":   true,
+	"SubscribeToMcpServerStates":        true,
+	"SubscribeToPlugins":                true,
+	"SubscribeToRemoteControlLocations": true,
+	"SubscribeToSidecars":               true,
+	"WatchAgentRemoteSession":           true,
+	"WatchDirectory":                    true,
+	"WatchVersionControlState":          true,
 }
 
 // isStreamingMethod reports whether the reference serves the method as a
@@ -110,10 +111,9 @@ func pumpEnvelopes(r io.Reader, emit func(json.RawMessage) error) error {
 	for {
 		flags, payload, err := remotetransport.ReadConnectEnvelope(br)
 		if err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				// The stream ended — at an envelope boundary or
-				// inside a header. Either way there is no more
-				// message to hand over.
+			if errors.Is(err, io.EOF) {
+				// Preserve compatibility with peers that close at a
+				// message boundary without an end-stream envelope.
 				return nil
 			}
 			if errors.Is(err, remotetransport.ErrTruncatedMessage) {
@@ -123,7 +123,19 @@ func pumpEnvelopes(r io.Reader, emit func(json.RawMessage) error) error {
 			return err
 		}
 		if flags&remotetransport.ConnectFlagEndStream != 0 {
-			return nil
+			var end struct {
+				Error json.RawMessage `json:"error"`
+			}
+			if err := json.Unmarshal(payload, &end); err != nil {
+				return err
+			}
+			if len(end.Error) == 0 || string(end.Error) == "null" {
+				return nil
+			}
+			if err := decodeConnectError(end.Error); err != nil {
+				return err
+			}
+			return errors.New("refbackend: invalid Connect end-stream error")
 		}
 		if err := emit(json.RawMessage(payload)); err != nil {
 			return err

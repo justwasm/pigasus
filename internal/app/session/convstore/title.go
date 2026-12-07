@@ -20,10 +20,8 @@ package convstore
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
 )
@@ -34,13 +32,11 @@ func WriteAnnotationTitle(id, title string) error {
 	if id == "" || title == "" {
 		return nil
 	}
-	annDir := filepath.Join(StoreDir(), "annotations")
-	if err := os.MkdirAll(annDir, 0o755); err != nil {
+	raw, err := json.Marshal(map[string]string{"title": title})
+	if err != nil {
 		return err
 	}
-	content := fmt.Sprintf("title:%s\n", strconv.Quote(title))
-	annPath := filepath.Join(annDir, id+".pbtxt")
-	return os.WriteFile(annPath, []byte(content), 0o644)
+	return UpdateConversationAnnotations([]string{id}, raw, true)
 }
 
 // WriteSummariesTitle overrides the title / preview columns of the

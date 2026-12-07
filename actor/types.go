@@ -179,6 +179,10 @@ type CheckpointDecision struct {
 	Model string
 	// Strategy is CHECKPOINT_STRATEGY_SAME_MODEL / SINGLE_PROMPT / ...
 	Strategy string
+	// Reason names what triggered the checkpoint (a token threshold, the
+	// assistant-message count, or a provider refusing the history), so a host
+	// can report why a context was replaced instead of only that it was.
+	Reason string
 	// IncludedThroughStep is the global step index folded into ResumeText.
 	IncludedThroughStep int
 	// KeepRecent is the number of most recent steps left outside the summary.

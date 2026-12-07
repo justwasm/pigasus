@@ -92,8 +92,9 @@ type permissionRunner struct {
 	// permission prompt; a headless caller passes a seam that answers
 	// without a user, so a Strict policy's Ask becomes the documented
 	// soft-deny instead of blocking forever.
-	ask      func(ctx context.Context, call backend.ToolCall) (bool, error)
-	onPrompt func(permissionprompt.Request)
+	ask       func(ctx context.Context, call backend.ToolCall) (bool, error)
+	onPrompt  func(permissionprompt.Request)
+	promptMgr *PermissionPromptState
 }
 
 func (r *permissionRunner) Run(ctx context.Context, call backend.ToolCall) (string, error) {
@@ -112,83 +113,15 @@ func (r *permissionRunner) Run(ctx context.Context, call backend.ToolCall) (stri
 		}
 	}
 	denials := len(r.Denials)
+
 	runner := toolrunner.PermissionRunner{
-		Inner:   r.inner,
-		Policy:  policy,
-		Sandbox: r.sandbox,
-		Denials: r.Denials,
-		PromptAmend: func(ctx context.Context, call *backend.ToolCall) (bool, error) {
-			if r.ask != nil {
-				return r.ask(ctx, *call)
-			}
-			kind := permissionprompt.KindDefault
-			switch call.Name {
-			case "write_to_file", "write_file":
-				kind = permissionprompt.KindFileCreate
-			case "replace_file_content", "edit_file":
-				kind = permissionprompt.KindFileEdit
-			}
-			var args map[string]any
-			if len(call.Arguments) > 0 {
-				_ = json.Unmarshal(call.Arguments, &args)
-			}
-			req := permissionprompt.Request{
-				Tool: call.Name,
-				Kind: kind,
-				Args: args,
-			}
-			if r.onPrompt != nil {
-				r.onPrompt(req)
-			}
-			p := RaisePermissionPrompt(req)
-			res, err := p.Wait(ctx)
-			if err != nil {
-				return false, err
-			}
-			if res.AmendedCommand != "" && (call.Name == "run_command" || call.Name == "run_shell_command") {
-				var m map[string]any
-				_ = json.Unmarshal(call.Arguments, &m)
-				if m == nil {
-					m = make(map[string]any)
-				}
-				if _, ok := m["CommandLine"]; ok {
-					m["CommandLine"] = res.AmendedCommand
-				} else {
-					m["command"] = res.AmendedCommand
-				}
-				call.Arguments, _ = json.Marshal(m)
-			}
-			return res.IsApproved(), nil
-		},
+		Inner:       r.inner,
+		Policy:      policy,
+		Sandbox:     r.sandbox,
+		Denials:     r.Denials,
+		PromptAmend: r.promptPermission,
 		PromptUser: func(ctx context.Context, call backend.ToolCall) (bool, error) {
-			if r.ask != nil {
-				return r.ask(ctx, call)
-			}
-			kind := permissionprompt.KindDefault
-			switch call.Name {
-			case "write_to_file", "write_file":
-				kind = permissionprompt.KindFileCreate
-			case "replace_file_content", "edit_file":
-				kind = permissionprompt.KindFileEdit
-			}
-			var args map[string]any
-			if len(call.Arguments) > 0 {
-				_ = json.Unmarshal(call.Arguments, &args)
-			}
-			req := permissionprompt.Request{
-				Tool: call.Name,
-				Kind: kind,
-				Args: args,
-			}
-			if r.onPrompt != nil {
-				r.onPrompt(req)
-			}
-			p := RaisePermissionPrompt(req)
-			res, err := p.Wait(ctx)
-			if err != nil {
-				return false, err
-			}
-			return res.IsApproved(), nil
+			return r.promptPermission(ctx, &call)
 		},
 	}
 	res, err := runner.Run(ctx, call)
@@ -199,6 +132,55 @@ func (r *permissionRunner) Run(ctx context.Context, call backend.ToolCall) (stri
 		r.post(ctx, call, err)
 	}
 	return res, err
+}
+
+// promptPermission asks this runner's session and applies any command amendment.
+func (r *permissionRunner) promptPermission(ctx context.Context, call *backend.ToolCall) (bool, error) {
+	if r.ask != nil {
+		return r.ask(ctx, *call)
+	}
+	kind := permissionprompt.KindDefault
+	switch call.Name {
+	case "write_to_file", "write_file":
+		kind = permissionprompt.KindFileCreate
+	case "replace_file_content", "edit_file":
+		kind = permissionprompt.KindFileEdit
+	}
+	var args map[string]any
+	if len(call.Arguments) > 0 {
+		_ = json.Unmarshal(call.Arguments, &args)
+	}
+	req := permissionprompt.Request{
+		Tool: call.Name,
+		Kind: kind,
+		Args: args,
+	}
+	if r.onPrompt != nil {
+		r.onPrompt(req)
+	}
+	mgr := r.promptMgr
+	if mgr == nil {
+		mgr = DefaultPermissionPrompts
+	}
+	p := mgr.Raise(req)
+	res, err := p.Wait(ctx)
+	if err != nil {
+		return false, err
+	}
+	if res.AmendedCommand != "" && (call.Name == "run_command" || call.Name == "run_shell_command") {
+		var m map[string]any
+		_ = json.Unmarshal(call.Arguments, &m)
+		if m == nil {
+			m = make(map[string]any)
+		}
+		if _, ok := m["CommandLine"]; ok {
+			m["CommandLine"] = res.AmendedCommand
+		} else {
+			m["command"] = res.AmendedCommand
+		}
+		call.Arguments, _ = json.Marshal(m)
+	}
+	return res.IsApproved(), nil
 }
 
 // RenderTUI prints the static TUI snapshot to w.

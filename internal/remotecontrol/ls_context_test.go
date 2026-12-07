@@ -147,8 +147,8 @@ func TestAResumedConversationCarriesItsHistory(t *testing.T) {
 func TestTheFirstMessageHasNoHistory(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_HOME", t.TempDir())
 
-	if got := lsConversationHistory("c-unknown"); got != nil {
-		t.Errorf("the history of an unknown conversation = %v, want none", got)
+	if got, err := lsConversationHistory("c-unknown"); got != nil || err != nil {
+		t.Errorf("the history of an unknown conversation = %v, %v, want none", got, err)
 	}
 }
 

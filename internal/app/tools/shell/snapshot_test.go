@@ -12,7 +12,7 @@ import (
 func TestRunningTaskSnapshots_MatchTheReferenceShape(t *testing.T) {
 	conv := "43966145-9669-4114-ac5c-91e08c7cd05b"
 	started := time.Date(2026, 11, 3, 4, 5, 44, 24_948_000, time.UTC)
-	task, err := backgroundTasks.newTask(conv+"/task-23437", "/tmp/brain/task-23437.log", "serve proxy", nil)
+	task, err := backgroundTasks.newTask(conv+"/task-23437", "/tmp/brain/task-23437.log", "serve proxy", nil, nil)
 	if err != nil {
 		t.Fatalf("newTask: %v", err)
 	}
@@ -24,7 +24,7 @@ func TestRunningTaskSnapshots_MatchTheReferenceShape(t *testing.T) {
 	task.stepIndex = 23437
 
 	// A second task of another conversation must not leak into the section.
-	other, err := backgroundTasks.newTask("other-conv/task-1", "/tmp/other.log", "ignore", nil)
+	other, err := backgroundTasks.newTask("other-conv/task-1", "/tmp/other.log", "ignore", nil, nil)
 	if err != nil {
 		t.Fatalf("newTask: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestRunningTaskSnapshots_MatchTheReferenceShape(t *testing.T) {
 // reporting a task the conversation no longer has running.
 func TestRunningTaskSnapshots_SkipFinishedAndForeignTasks(t *testing.T) {
 	conv := "conv-finished"
-	done, err := backgroundTasks.newTask(conv+"/task-1", "/tmp/done.log", "done", nil)
+	done, err := backgroundTasks.newTask(conv+"/task-1", "/tmp/done.log", "done", nil, nil)
 	if err != nil {
 		t.Fatalf("newTask: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestRunningTaskSnapshots_SkipFinishedAndForeignTasks(t *testing.T) {
 	done.completed = true
 	done.mu.Unlock()
 
-	killed, err := backgroundTasks.newTask(conv+"/task-2", "/tmp/killed.log", "killed", nil)
+	killed, err := backgroundTasks.newTask(conv+"/task-2", "/tmp/killed.log", "killed", nil, nil)
 	if err != nil {
 		t.Fatalf("newTask: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestProtoJSONTimestamp(t *testing.T) {
 func TestAllRunningTaskSnapshots(t *testing.T) {
 	convA := "conv-all-a"
 	convB := "conv-all-b"
-	tA, err := backgroundTasks.newTask(convA+"/task-1", "/tmp/a.log", "sleep 10", nil)
+	tA, err := backgroundTasks.newTask(convA+"/task-1", "/tmp/a.log", "sleep 10", nil, nil)
 	if err != nil {
 		t.Fatalf("newTask A: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestAllRunningTaskSnapshots(t *testing.T) {
 	tA.toolName = "run_command"
 	tA.toolSummary = "Run sleep A"
 
-	tB, err := backgroundTasks.newTask(convB+"/task-2", "/tmp/b.log", "sleep 20", nil)
+	tB, err := backgroundTasks.newTask(convB+"/task-2", "/tmp/b.log", "sleep 20", nil, nil)
 	if err != nil {
 		t.Fatalf("newTask B: %v", err)
 	}

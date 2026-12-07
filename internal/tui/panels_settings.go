@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/justwasm/pigasus/internal/cli"
-	plugins "github.com/justwasm/pigasus/internal/features/plugins/core"
 	"github.com/justwasm/pigasus/internal/tui/panels"
 	"github.com/justwasm/pigasus/internal/ui/tuilib"
 	"github.com/justwasm/pigasus/internal/ui/views/adddirpanel"
@@ -42,7 +41,6 @@ func (m *RootModel) hooksPanel() *hookspanel.Panel {
 }
 
 // Plugins
-var pluginWatcherPtr = &plugins.WatcherPtr
 
 func (m *RootModel) newPluginPanel() *pluginsui.Panel { return panels.NewPluginPanel(m) }
 func (m *RootModel) pluginPanel() *pluginsui.Panel {
