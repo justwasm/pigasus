@@ -11,6 +11,8 @@ import (
 	"github.com/justwasm/pigasus/internal/core/backend"
 	termcolor "github.com/justwasm/pigasus/internal/ui/render/color"
 	voiceviews "github.com/justwasm/pigasus/internal/ui/views/voice"
+	"github.com/justwasm/pigasus/internal/ui/voicebridge"
+	"github.com/justwasm/pigasus/internal/ui/voicetest"
 	voicebackend "github.com/justwasm/pigasus/internal/voice"
 )
 
@@ -108,7 +110,7 @@ func TestVoiceLive_TypedPromptRoutesToLiveSession(t *testing.T) {
 	// Hook up mock live backend and session to RootModel
 	mockBackend := voicebackend.NewMockLiveBackend()
 	handler := m.NewLiveHandler()
-	liveSess := voicebackend.NewNativeLiveSession(mockBackend, handler)
+	liveSess := voicetest.SessionFactory(t)(mockBackend, handler)
 	m.SetLiveSession(liveSess)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -220,6 +222,7 @@ func TestVoiceLive_ContextIntegratedWithTextChat(t *testing.T) {
 
 	// 2. Start /voice live — verify sysPrompt gets seeded with prior conversation history
 	t.Setenv("PIGASUS_MOCK_VOICE", "interim")
+	m.audio.bridge = newMockLiveBridge(t, m, voicebridge.Config{})
 	if err := m.StartLiveVoice(); err != nil {
 		t.Fatalf("StartLiveVoice failed: %v", err)
 	}
@@ -320,7 +323,7 @@ func TestVoiceLive_QueuedMessageDispatchedOnAgentDone(t *testing.T) {
 
 	mockBackend := voicebackend.NewMockLiveBackend()
 	handler := m.NewLiveHandler()
-	liveSess := voicebackend.NewNativeLiveSession(mockBackend, handler)
+	liveSess := voicetest.SessionFactory(t)(mockBackend, handler)
 	m.SetLiveSession(liveSess)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -371,7 +374,7 @@ func TestVoiceLive_QueuedMessageDispatchedOnThinkerDone(t *testing.T) {
 
 	mockBackend := voicebackend.NewMockLiveBackend()
 	handler := m.NewLiveHandler()
-	liveSess := voicebackend.NewNativeLiveSession(mockBackend, handler)
+	liveSess := voicetest.SessionFactory(t)(mockBackend, handler)
 	m.SetLiveSession(liveSess)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

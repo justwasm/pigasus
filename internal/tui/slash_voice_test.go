@@ -13,6 +13,8 @@ import (
 	"github.com/justwasm/pigasus/internal/rcaudio"
 	termcolor "github.com/justwasm/pigasus/internal/ui/render/color"
 	"github.com/justwasm/pigasus/internal/ui/views/voice"
+	"github.com/justwasm/pigasus/internal/ui/voicebridge"
+	"github.com/justwasm/pigasus/internal/ui/voicetest"
 	voicebackend "github.com/justwasm/pigasus/internal/voice"
 )
 
@@ -105,7 +107,7 @@ func TestSlashVoice_ThinkerHandoffDispatch(t *testing.T) {
 	m := diffTestModel()
 	mockBackend := voicebackend.NewMockLiveBackend()
 	handler := m.NewLiveHandler()
-	liveSess := voicebackend.NewNativeLiveSession(mockBackend, handler)
+	liveSess := voicetest.SessionFactory(t)(mockBackend, handler)
 	m.SetLiveSession(liveSess)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -138,6 +140,7 @@ func TestSlashVoice_ThinkerHandoffDispatch(t *testing.T) {
 func TestSlashVoice_LiveComposerActiveAndKeybindings(t *testing.T) {
 	t.Setenv("PIGASUS_MOCK_VOICE", "1")
 	m := diffTestModel()
+	m.audio.bridge = newMockLiveBridge(t, m, voicebridge.Config{})
 	initRootModelInput(m)
 	m.prompt.input.Focus()
 	m.audio.Surface = m.newVoiceSurface()

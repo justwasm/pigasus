@@ -16,6 +16,7 @@ import (
 	"github.com/justwasm/pigasus/actor"
 	"github.com/justwasm/pigasus/internal/features/tools/clipboard"
 	"github.com/justwasm/pigasus/internal/ui/editor/composer"
+	"github.com/justwasm/pigasus/internal/ui/voicetest"
 	"github.com/justwasm/pigasus/internal/voice"
 )
 
@@ -227,7 +228,7 @@ func TestLiveChatModel_WordNavigationAndMultiLine(t *testing.T) {
 
 func TestLiveChatModel_DebugWireStatusBar(t *testing.T) {
 	mockBackend := voice.NewMockLiveBackend()
-	sess := voice.NewNativeLiveSession(mockBackend, nil)
+	sess := voicetest.SessionFactory(t)(mockBackend, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -251,7 +252,7 @@ func TestLiveChatModel_DebugWireStatusBar(t *testing.T) {
 
 func TestLiveChatModel_GboardModeIndicators(t *testing.T) {
 	mockBackend := voice.NewMockLiveBackend()
-	sess := voice.NewNativeLiveSession(mockBackend, nil)
+	sess := voicetest.SessionFactory(t)(mockBackend, nil)
 	m := newLiveChatModel(sess, nil, "/tmp/testws", "Puck", "gemini-2.5-flash", false)
 	_, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
@@ -375,10 +376,12 @@ func TestLiveChatModel_ReconnectionStateAndStatusBar(t *testing.T) {
 
 func TestLiveChatModel_InputQueuedDuringReconnecting(t *testing.T) {
 	mockBackend := voice.NewMockLiveBackend()
-	sess := voice.NewNativeLiveSession(mockBackend, nil)
+	sess := voicetest.SessionFactory(t)(mockBackend, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	_ = sess.Start(ctx, voice.LiveSessionConfig{Voice: "Aoede"})
+	if err := sess.Start(ctx, voice.LiveSessionConfig{Voice: "Aoede"}); err != nil {
+		t.Fatal(err)
+	}
 	defer sess.HangUp()
 
 	m := newLiveChatModel(sess, nil, "/tmp/testws", "Aoede", "gemini-3.8-live", false)
@@ -936,7 +939,7 @@ func TestLiveChatModel_ResumeCLIWorkflow(t *testing.T) {
 
 func TestNativeLiveSession_RehydrateResumeContext(t *testing.T) {
 	mockB := voice.NewMockLiveBackend()
-	sess := voice.NewNativeLiveSession(mockB, nil)
+	sess := voicetest.SessionFactory(t)(mockB, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -1059,11 +1062,13 @@ func TestLiveChatModel_ViewportScrolling(t *testing.T) {
 
 func TestLiveChatModel_VoiceCatalogAndSwitch(t *testing.T) {
 	mockB := voice.NewMockLiveBackend()
-	sess := voice.NewNativeLiveSession(mockB, nil)
+	sess := voicetest.SessionFactory(t)(mockB, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	_ = sess.Start(ctx, voice.LiveSessionConfig{Voice: "Aoede"})
+	if err := sess.Start(ctx, voice.LiveSessionConfig{Voice: "Aoede"}); err != nil {
+		t.Fatal(err)
+	}
 	defer sess.HangUp()
 
 	m := newLiveChatModel(sess, nil, "/tmp/testws", "Fola", "gemini-3.8-live")
@@ -1139,7 +1144,7 @@ func TestLiveChatModel_ProactiveWatcherToggleAndDebounce(t *testing.T) {
 
 func TestLiveChatModel_ContinuousReconnectionAndOfflineQueue(t *testing.T) {
 	mockBackend := voice.NewMockLiveBackend()
-	sess := voice.NewNativeLiveSession(mockBackend, nil)
+	sess := voicetest.SessionFactory(t)(mockBackend, nil)
 	m := newLiveChatModel(sess, nil, "/tmp/testws", "Puck", "gemini-2.5-flash")
 	_, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
@@ -1199,7 +1204,7 @@ func TestLiveChatModel_ContinuousReconnectionAndOfflineQueue(t *testing.T) {
 
 func TestLiveChatModel_ManualRetrySlashCommand(t *testing.T) {
 	mockBackend := voice.NewMockLiveBackend()
-	sess := voice.NewNativeLiveSession(mockBackend, nil)
+	sess := voicetest.SessionFactory(t)(mockBackend, nil)
 	m := newLiveChatModel(sess, nil, "/tmp/testws", "Puck", "gemini-2.5-flash")
 	_, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
@@ -1265,7 +1270,7 @@ func TestLiveChatModel_SlashPickerVisibilityAndNavigation(t *testing.T) {
 
 func TestLiveChatModel_VoiceAutocompletionAffordance(t *testing.T) {
 	mockBackend := voice.NewMockLiveBackend()
-	sess := voice.NewNativeLiveSession(mockBackend, nil)
+	sess := voicetest.SessionFactory(t)(mockBackend, nil)
 	m := newLiveChatModel(sess, nil, "/tmp/testws", "Fola", "gemini-3.8-live")
 	_, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 
@@ -1568,7 +1573,7 @@ func TestLiveChatHandlerBridge_OnToolCall_SearchWeb(t *testing.T) {
 
 	mockB := voice.NewMockLiveBackend()
 	bridge := &liveChatHandlerBridge{workspace: "/tmp"}
-	sess := voice.NewNativeLiveSession(mockB, bridge)
+	sess := voicetest.SessionFactory(t)(mockB, bridge)
 	bridge.sess = sess
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -1854,7 +1859,7 @@ func TestLiveChat_AltBackendProxyIntegration(t *testing.T) {
 
 func TestLiveChatHandlerBridge_OnThinkerCancel(t *testing.T) {
 	mockBackend := voice.NewMockLiveBackend()
-	sess := voice.NewNativeLiveSession(mockBackend, nil)
+	sess := voicetest.SessionFactory(t)(mockBackend, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := sess.Start(ctx, voice.LiveSessionConfig{Voice: "Aoede"}); err != nil {
@@ -1932,7 +1937,7 @@ func TestLiveChatSystemPromptMatchesVoiceDirectTools(t *testing.T) {
 
 	mockB := voice.NewMockLiveBackend()
 	bridge := &liveChatHandlerBridge{workspace: "/tmp/ws"}
-	sess := voice.NewNativeLiveSession(mockB, bridge)
+	sess := voicetest.SessionFactory(t)(mockB, bridge)
 	bridge.sess = sess
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -1991,7 +1996,7 @@ func TestLiveChatHandlerBridge_ThinkerBridge_SearchWebAndFinalAnswer(t *testing.
 	mockB := voice.NewMockLiveBackend()
 	ws := t.TempDir()
 	bridge := &liveChatHandlerBridge{workspace: ws}
-	sess := voice.NewNativeLiveSession(mockB, bridge)
+	sess := voicetest.SessionFactory(t)(mockB, bridge)
 	bridge.sess = sess
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -2083,7 +2088,7 @@ func TestLiveChatHandlerBridge_ThinkerBridge_OnThinkerCancel(t *testing.T) {
 	mockB := voice.NewMockLiveBackend()
 	ws := t.TempDir()
 	bridge := &liveChatHandlerBridge{workspace: ws}
-	sess := voice.NewNativeLiveSession(mockB, bridge)
+	sess := voicetest.SessionFactory(t)(mockB, bridge)
 	bridge.sess = sess
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

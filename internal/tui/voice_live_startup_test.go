@@ -10,8 +10,19 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/justwasm/pigasus/internal/infra/livevoice"
 	"github.com/justwasm/pigasus/internal/ui/voicebridge"
+	"github.com/justwasm/pigasus/internal/ui/voicetest"
 	voicebackend "github.com/justwasm/pigasus/internal/voice"
 )
+
+// newMockLiveBridge keeps normal Live host wiring while replacing audio devices.
+func newMockLiveBridge(t *testing.T, m *RootModel, cfg voicebridge.Config) *voicebridge.Model {
+	t.Helper()
+	newSession := voicetest.SessionFactory(t)
+	cfg.NewLiveSession = func(backend voicebackend.LiveBackend, handler voicebackend.NativeLiveHandler) voicebridge.LiveSession {
+		return newSession(backend, handler)
+	}
+	return voicebridge.New(m.voicePorts(), cfg)
+}
 
 // startMockLiveHost exercises the normal bridge startup rather than adoption.
 func startMockLiveHost(t *testing.T) (*RootModel, *voicebackend.MockLiveBackend) {
@@ -19,7 +30,7 @@ func startMockLiveHost(t *testing.T) (*RootModel, *voicebackend.MockLiveBackend)
 	m := newRootModel(nil, "user@test", "model", "tier1", t.TempDir(), false)
 	m.viewport.width, m.viewport.height = 110, 32
 	backend := voicebackend.NewMockLiveBackend()
-	m.audio.bridge = voicebridge.New(m.voicePorts(), voicebridge.Config{
+	m.audio.bridge = newMockLiveBridge(t, m, voicebridge.Config{
 		Env: func() voicebridge.Env { return voicebridge.Env{MockVoice: true} },
 		ResolveBackend: func(livevoice.Options) (voicebackend.LiveBackend, error) {
 			return backend, nil

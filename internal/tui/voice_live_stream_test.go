@@ -11,6 +11,7 @@ import (
 	"github.com/justwasm/pigasus/internal/tui/panels"
 	termcolor "github.com/justwasm/pigasus/internal/ui/render/color"
 	"github.com/justwasm/pigasus/internal/ui/views/voice"
+	"github.com/justwasm/pigasus/internal/ui/voicetest"
 	voicebackend "github.com/justwasm/pigasus/internal/voice"
 )
 
@@ -193,7 +194,7 @@ func (e *mockVoiceThinkerEngine) Close() error { return nil }
 
 func TestTuiLiveHandler_OnThinkerCancel(t *testing.T) {
 	mockBackend := voicebackend.NewMockLiveBackend()
-	sess := voicebackend.NewNativeLiveSession(mockBackend, nil)
+	sess := voicetest.SessionFactory(t)(mockBackend, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := sess.Start(ctx, voicebackend.LiveSessionConfig{Voice: "Aoede"}); err != nil {
@@ -235,7 +236,7 @@ func TestTuiLiveHandler_OnThinkerCancel(t *testing.T) {
 
 func TestVoiceLiveStream_NotifyWaitingOnUser(t *testing.T) {
 	mockBackend := voicebackend.NewMockLiveBackend()
-	sess := voicebackend.NewNativeLiveSession(mockBackend, nil)
+	sess := voicetest.SessionFactory(t)(mockBackend, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := sess.Start(ctx, voicebackend.LiveSessionConfig{Voice: "Aoede"}); err != nil {
@@ -267,7 +268,7 @@ func TestVoiceLiveStream_NotifyWaitingOnUser(t *testing.T) {
 
 func TestVoiceLiveStream_ThinkerHandoffSendsBothCompleteHandoffAndAnswer(t *testing.T) {
 	mockBackend := voicebackend.NewMockLiveBackend()
-	sess := voicebackend.NewNativeLiveSession(mockBackend, nil)
+	sess := voicetest.SessionFactory(t)(mockBackend, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := sess.Start(ctx, voicebackend.LiveSessionConfig{Voice: "Aoede"}); err != nil {

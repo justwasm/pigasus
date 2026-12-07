@@ -109,7 +109,7 @@ func TestRootModel_WireHUD_VoiceTelemetryRendered(t *testing.T) {
 			TurnComplete:    true,
 		},
 	})
-	m.audio.bridge = voicebridge.New(m.voicePorts(), voicebridge.Config{
+	m.audio.bridge = newMockLiveBridge(t, m, voicebridge.Config{
 		Env: func() voicebridge.Env { return voicebridge.Env{MockVoice: true} },
 		ResolveBackend: func(livevoice.Options) (voicebackend.LiveBackend, error) {
 			return mockBackend, nil
